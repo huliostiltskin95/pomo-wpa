@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Più orari di inizio sulla stessa riga della daily, separati da spazi. Per esempio +15 +18 oppure +1530 +1830."
+            --notes "Il conteggio nelle note di studio riconosce titoli e alias univoci e recupera le righe leggibili delle daily con un errore di programmazione."

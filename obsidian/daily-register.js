@@ -106,7 +106,7 @@ export function applyRegister(state,plan){
 }
 
 // Build both views from one row per session. History also holds slots without a clock.
-export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedIntervals=true,dailyOnly=false}={}){
+export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedIntervals=true,dailyOnly=false,partialDays=[]}={}){
  const totals=new Map(),records=new Map(state.history.map(h=>[h.sessionId,h]));
  for(const s of state.sessions)if(!records.get(s.id)?.registerBlock||records.get(s.id)?.planned)records.set(s.id,s);
  const estimates=state.defaults.simple.noteEstimates||{};
@@ -131,6 +131,8 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
    const bounds=sessionBounds(s);
    add(s.linkedNotes?.[0]?.path,(bounds.end-bounds.start)/1000,bindingPath(s.noteBlockId),s.area);
   }
+  for(const [source,slots] of partialDays)for(const slot of slots)
+   add(slot.linkedNotes?.[0]?.path,slot.minutes*60,source,slot.area);
   return totals;
  }
  for(const r of records.values()){

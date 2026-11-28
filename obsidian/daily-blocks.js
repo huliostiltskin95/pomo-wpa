@@ -1,5 +1,5 @@
 import {flexibleAllocation} from './plain-syntax.js';
-import {matchBudgetHeading} from './area-register.js';
+import {matchBudgetHeading,readableCreditSlots} from './area-register.js';
 import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {creditedWork} from './daily-register.js';
@@ -38,7 +38,7 @@ export function restoreRowIds(original,edited){
  }).join('\n');
 }
 export class DailyBlocks {
- constructor(plugin){this.plugin=plugin;this.children=new Set();this.chain=Promise.resolve();this.destroyed=false;this.applying=false;this.timers=new Map();this.errors=new Map();this.detached=new Set();this.ledgerVersions=new Map();this.allocationsByDay=new Map();}
+ constructor(plugin){this.plugin=plugin;this.children=new Set();this.chain=Promise.resolve();this.destroyed=false;this.applying=false;this.timers=new Map();this.errors=new Map();this.detached=new Set();this.ledgerVersions=new Map();this.partialDays=new Map();this.allocationsByDay=new Map();}
  get bindings(){return this.plugin.dailyNotes;}
  start(){
   for(const language of ['TEMPVS','tempvs','TEMPUS','tempus'])this.plugin.registerMarkdownCodeBlockProcessor(language,(source,el,ctx)=>ctx.addChild(new DailyBlock(el,this,ctx,source)));
@@ -60,6 +60,7 @@ export class DailyBlocks {
    this.plugin.registerEvent(vault.on('modify',file=>{if(file.extension==='md')this.schedule(file.path);}));
    this.plugin.registerEvent(vault.on('delete',file=>{
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
+    if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     const id=this.bindingId(file.path);
     if(id)this.queue(async()=>{applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
     this.plugin.refresh?.(true);
@@ -71,6 +72,16 @@ export class DailyBlocks {
    }));
   }
   if(vault?.on)this.plugin.registerEvent(vault.on('create',file=>{if(file.extension==='md'){this.schedule(file.path);this.queue(()=>this.syncLedgers()).catch(error=>new Notice(error.message));}}));
+  const cache=this.plugin.app.metadataCache;
+  if(cache?.on){
+   for(const event of ['changed','deleted','resolved']){
+    this.plugin.registerEvent(cache.on(event,()=>{
+     this.creditAliases=null;
+     clearTimeout(this.creditRefresh);
+     this.creditRefresh=setTimeout(()=>this.queue(()=>this.syncLedgers()).catch(()=>{}),350);
+    }));
+   }
+  }
   // Daily Markdown owns each session; detaching would leave an orphan.
 
   this.plugin.addCommand({id:'plan-daily-note',name:'Pianifica la giornata',callback:async()=>{
@@ -277,6 +288,7 @@ export class DailyBlocks {
   const resolve=(path,source)=>cache?.getFirstLinkpathDest?.(path,source);
   const move=(path,source='')=>movedTarget(path,oldPath,newPath,source,resolve);
   const relocated=path=>path===oldPath||path.startsWith(oldPath+'/')?newPath+path.slice(oldPath.length):path;
+  for(const path of [...this.partialDays.keys()])if(relocated(path)!==path){this.partialDays.delete(path);this.schedule(relocated(path));}
   return this.rewriteReferences(move,relocated);
  }
  async rewriteReferences(move,relocated=path=>path){
@@ -324,11 +336,32 @@ export class DailyBlocks {
   clearTimeout(this.timers.get(path));
   this.timers.set(path,setTimeout(()=>{this.timers.delete(path);this.syncFile(path).catch(error=>{this.errors.set(path,error.message);this.plugin.refresh?.(true);this.refresh(path);});},350));
  }
+ resolveCreditPath(path,source){
+  const {metadataCache,vault}=this.plugin.app;
+  const destination=metadataCache?.getFirstLinkpathDest?.(path,source);
+  if(destination)return destination.path;
+  if(!metadataCache?.getFileCache||!path||path.includes('/'))return;
+  if(!this.creditAliases){
+   const index=new Map();
+   for(const file of vault.getMarkdownFiles()){
+    const fm=metadataCache.getFileCache(file)?.frontmatter;
+    const aliases=Array.isArray(fm?.aliases)?fm.aliases:[fm?.aliases];
+    for(const value of [fm?.title,...aliases]){
+     if(typeof value!=='string')continue;
+     const key=value.trim().normalize().toLowerCase();
+     if(index.has(key)&&index.get(key)!==file.path)index.set(key,null);
+     else index.set(key,file.path);
+    }
+   }
+   this.creditAliases=index;
+  }
+  return this.creditAliases.get(path.trim().normalize().toLowerCase());
+ }
  async syncLedgers(forcePath){
   const {app,state}=this.plugin,vault=app.vault;
   if(!vault?.process||this.indexing||this.unreadDays?.size)return;
   const totals=new Map();
-  creditedWork(state,(path,source)=>app.metadataCache?.getFirstLinkpathDest?.(path,source)?.path,id=>this.bindings[id]?.path,totals,{dailyOnly:true});
+  creditedWork(state,(path,source)=>this.resolveCreditPath(path,source),id=>this.bindings[id]?.path,totals,{dailyOnly:true,partialDays:this.partialDays});
   const paths=forcePath?[forcePath]:new Set([...totals.keys(),...this.ledgerVersions.keys()]);
   for(const path of paths){
    const areas=totals.get(path)||new Map(),version=JSON.stringify([...areas]);
@@ -359,9 +392,10 @@ export class DailyBlocks {
    let markdown;
    try{markdown=await this.readMarkdown(file);}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);continue;}
    if(!/tempvs|tempus/i.test(markdown))continue;
+   if(findDailyBlocks(markdown).some(block=>isLedger(block.source)))this.ledgerVersions.set(file.path,null);
    try{if(/tempvs-assegnazioni/i.test(markdown))await this.migrateAllocationBlock(file);}
    catch(error){new Notice('TEMPVS: blocco precedente conservato in '+file.path+'. '+error.message);}
-   try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);}
+   try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.partialDays.has(file.path)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
   }
   this.indexing=false;
   await this.plugin.persist?.();
@@ -474,7 +508,8 @@ export class DailyBlocks {
    if(context?.date||!target||target.path===file.path)await this.loadAllocations(date,file);
   }
   if(!context){
-   this.unreadDays?.delete(path);
+   const hadPartial=this.partialDays.delete(path);
+   const wasUnread=this.unreadDays?.delete(path);
    const id=this.bindingId(path);
    if(id){
     this.applying=true;
@@ -484,7 +519,7 @@ export class DailyBlocks {
      delete this.bindings[id];
     });}finally{this.applying=false;}
    }
-   await this.syncEstimate(null,path);if(id)await this.syncLedgers();return;
+   await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();return;
   }
   if(context.kind==='ledger'){
    await this.syncEstimate(null,path);
@@ -498,7 +533,17 @@ export class DailyBlocks {
   this.validateBinding(blockId,path,context.date);
   const binding=this.bindings[blockId];
   if(!force&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
-  const plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+  let plan;
+  try{
+   plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+  }catch(error){
+   if(!binding){
+    this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas));
+    this.unreadDays?.delete(path);
+    await this.syncLedgers();
+   }
+   throw error;
+  }
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:true});
   this.errors.delete(path);
   if(this.unreadDays?.delete(path))await this.syncLedgers();
@@ -567,6 +612,7 @@ export class DailyBlocks {
     throw error;
    }
   }finally{this.applying=false;this.refresh(prepared.file.path);}
+  this.partialDays.delete(prepared.file.path);
   await this.syncLedgers();
   return canonical;
  }
@@ -672,7 +718,7 @@ export class DailyBlocks {
   });
  }
 
- destroy(){this.destroyed=true;for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();for(const child of this.children)child.disposed=true;this.children.clear();}
+ destroy(){this.destroyed=true;clearTimeout(this.creditRefresh);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();for(const child of this.children)child.disposed=true;this.children.clear();}
 }
 class DailyBlock extends MarkdownRenderChild {
  constructor(el,controller,ctx,source){super(el);this.controller=controller;this.ctx=ctx;this.source=source;this.disposed=false;}

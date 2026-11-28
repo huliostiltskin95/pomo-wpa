@@ -72,7 +72,7 @@ export class NoteEstimates {
  }
  totals(includePlannedIntervals=true){
   const cache=this.plugin.app.metadataCache;
-  return creditedWork(this.plugin.state,(p,source)=>cache?.getFirstLinkpathDest?.(p,source)?.path,id=>this.plugin.dailyNotes?.[id]?.path,undefined,{includePlannedIntervals,dailyOnly:true});
+  return creditedWork(this.plugin.state,(p,source)=>this.plugin.daily?.resolveCreditPath?this.plugin.daily.resolveCreditPath(p,source):cache?.getFirstLinkpathDest?.(p,source)?.path,id=>this.plugin.dailyNotes?.[id]?.path,undefined,{includePlannedIntervals,dailyOnly:true,partialDays:this.plugin.daily?.partialDays});
  }
  liveProgress(note,totals){
   return {estimated:estimatedSeconds(note),done:totals.get(note.path)||0};

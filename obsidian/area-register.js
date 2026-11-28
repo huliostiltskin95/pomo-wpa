@@ -37,7 +37,7 @@ function appendTimedSlots(output,match,budget,areas,sourceRow){
   budget?{name:budget.area,id:budget.areaId}:areas[0];
  if(!area)throw Error('Indica un’area valida.');
  const linkedNotes=noteLinks(link);
- if(ranges.startsWith('+')){
+ if(ranges.startsWith('+')&&!ranges.includes('-')){
   const starts=ranges.trim().split(/\s+/).map(token=>{
    const match=/^\+([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(token);
    if(!match)throw Error('Indica ogni inizio con +HH o +HHMM, per esempio +15 +1830.');
@@ -51,7 +51,7 @@ function appendTimedSlots(output,match,budget,areas,sourceRow){
  if(parts.length!==1&&parts.length!==Number(count))throw Error('Usa una fascia complessiva oppure una fascia per ciascuna sessione.');
  let afterMidnight=false;
  const slots=parts.map(part=>{
-  const range=clockRange.exec(part.trim());
+  const range=clockRange.exec(part.trim().replace(/^\+/,''));
   if(!range||range[1]===range[2])throw Error('Usa fasce HH:MM-HH:MM con inizio e fine distinti.');
   const [,start,end]=range,delta=minuteOf(end)-minuteOf(start);
   const dayOffset=afterMidnight?1:0;
@@ -159,4 +159,21 @@ export function parseAreaRegister(source,areas){
   if(target)target.assigned+=Math.round(slot.minutes*60);
  }
  return {budgets,slots};
+}
+
+// A malformed agenda can still contain independent, unambiguous study entries.
+export function readableCreditSlots(source,areas){
+ if(!isAreaRegister(source))return [];
+ const slots=[];
+ let heading='';
+ for(const line of source.split(/\r?\n/)){
+  if(matchBudgetHeading(line)){heading=line;continue;}
+  if(!line.includes('[['))continue;
+  try{
+   slots.push(...parseAreaRegister([heading,line].join('\n'),areas).slots);
+  }catch{
+   // Keep the planner's original error. Never infer a duration from an invalid row.
+  }
+ }
+ return slots;
 }

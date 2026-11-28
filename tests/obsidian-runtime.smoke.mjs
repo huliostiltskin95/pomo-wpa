@@ -345,3 +345,32 @@ test('a dated project note outside the configured daily location cannot contribu
  assert.equal(p.estimates.totals().get('Libro.md'),1800);
  await p.onunload();
 });
+
+test('a malformed daily row does not block valid credits in the same or other days',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const book=await vault.create('Libro.md','```TEMPVS\n@Studio 4 -30m\n```\n\n```TEMPVS\nT: 8h @Studio\n```');
+ const bad=await vault.create('2099-12-01.md','```TEMPVS\nStudio = 4h\n- [[Altra]] @1h = +08:00\n- [[Libro#Capitolo|Leggi]] @1h = 2 +14:00\n```');
+ await vault.create('2099-12-02.md','```TEMPVS\nStudio = 1h\n- [[Libro]] @30m = 2 +21:00-21:30\n```');
+ await p.onload();await p.daily.initialize();
+ assert.match(book.text,/T: 90m @Studio/);
+ assert.equal(p.estimates.totals().get(book.path),5400);
+ assert.ok(p.daily.errors.has(bad.path));
+ bad.text=bad.text.replace('= +08:00','= 1 +08:00');
+ await p.daily.syncFile(bad.path);
+ assert.match(book.text,/T: 90m @Studio/);
+ assert.equal(p.daily.errors.has(bad.path),false);
+ await p.onunload();
+});
+
+
+test('a unique bibliographic title or alias credits the existing reading note',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const book=await vault.create('letture/capitolo.md','Testo');
+ const title='Manuale (2024): capitolo 1';
+ p.app.metadataCache={getFileCache:file=>file===book?{frontmatter:{title,aliases:[title,'Capitolo primo']}}:null};
+ await vault.create('2099-12-01.md','```TEMPVS\nStudio = 2h\n- [['+title+']] @90m = 3\n- [[Capitolo primo#Pagina]] @30m = 1\n```');
+ await p.onload();await p.daily.initialize();
+ assert.match(book.text,/T: 2h @Studio/);
+ assert.equal(p.estimates.totals().get(book.path),7200);
+ await p.onunload();
+});
