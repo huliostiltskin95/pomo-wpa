@@ -8006,13 +8006,22 @@ var taskLine = new RegExp("^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@" + quantity + "\\
 var timedTask = new RegExp("^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@" + quantity + "\\s*=\\s*(\\d+)\\s+(\\d[^@]*?)(?:\\s+@(.+))?$", "i");
 var clockRange = new RegExp("^" + time + "\\s*-\\s*" + time + "$");
 var minuteOf = (clock3) => Number(clock3.slice(0, 2)) * 60 + Number(clock3.slice(3));
-function timedSlots(match, budget, areas, sourceRow) {
+function appendCycles(slots, slot, seconds, count) {
+  if (count < 1 || count > seconds || count > 86400) throw Error("Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).");
+  let offset = 0;
+  for (let i = 0; i < count; i++) {
+    const duration2 = Math.floor(seconds / count) + Number(i < seconds % count);
+    slots.push({ ...slot, minutes: duration2 / 60, offset });
+    offset += duration2;
+  }
+}
+function appendTimedSlots(output, match, budget, areas, sourceRow) {
   const [, link, value, unit, count, ranges, areaName] = match;
   const area = areaName ? areas.find((a) => a.name.toLowerCase() === areaName.toLowerCase()) : budget ? { name: budget.area, id: budget.areaId } : areas[0];
   if (!area) throw Error("Indica un\u2019area valida.");
   const linkedNotes = noteLinks(link);
   const parts = ranges.split(";");
-  if (parts.length !== Number(count)) throw Error("Il numero di fasce orarie deve corrispondere al numero di sessioni.");
+  if (parts.length !== 1 && parts.length !== Number(count)) throw Error("Usa una fascia complessiva oppure una fascia per ciascuna sessione.");
   let afterMidnight = false;
   const slots = parts.map((part) => {
     const range2 = clockRange.exec(part.trim());
@@ -8022,9 +8031,14 @@ function timedSlots(match, budget, areas, sourceRow) {
     if (delta < 0) afterMidnight = true;
     return { area: area.name, areaId: area.id, linkedNotes, sourceRow, start, end, dayOffset, minutes: delta < 0 ? 1440 + delta : delta };
   });
-  if (slots.reduce((total, slot) => total + slot.minutes * 60, 0) !== secondsOf(value, unit))
+  const seconds = secondsOf(value, unit);
+  if (slots.reduce((total, slot) => total + slot.minutes * 60, 0) !== seconds)
     throw Error("La somma delle fasce orarie deve corrispondere alla durata lorda della riga.");
-  return slots;
+  if (parts.length === 1) {
+    appendCycles(output, slots[0], seconds, Number(count));
+  } else {
+    for (const slot of slots) output.push(slot);
+  }
 }
 var plannedTask = /^-\s*(?:(\[\[[^\]\[]+\]\])\s+)?@(\d+(?:[.,]\d+)?)([hms]?)(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d(?:\.\d{1,3})?))?)?(?:\s+-(\d+)m)?(?:\s+~(\d+)m)?(?:\s+!(\d+)m)?(?:\s+(\+1d))?(?:\s+@(.+?))?$/i;
 var compactTask = /^-\s*((?:\[\[[^\[\]]+\]\]\s+)+)(\d+(?:[.,]\d+)?)([hms])(?:\s*=\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s+@(.+?)$/i;
@@ -8069,12 +8083,12 @@ function parseAreaRegister(source, areas) {
       }
       const timed = line.match(timedTask);
       if (timed) {
-        slots.push(...timedSlots(timed, budget, areas, index));
+        appendTimedSlots(slots, timed, budget, areas, index);
         continue;
       }
       const planned = line.match(plannedTask);
       if (planned) {
-        const [, link2, value2, unit2, start2, secondsPart, cycle, focus, pause, nextDay, explicitArea] = planned;
+        const [, link2, value2, unit2, start, secondsPart, cycle, focus, pause, nextDay, explicitArea] = planned;
         const area2 = explicitArea ? areas.find((item) => item.name.toLowerCase() === explicitArea.trim().toLowerCase()) : budget;
         if (!area2) throw Error("Indica un\u2019area valida sopra l\u2019assegnazione o sulla stessa riga.");
         const seconds2 = secondsOf(value2, unit2), minutes2 = seconds2 / 60;
@@ -8087,7 +8101,7 @@ function parseAreaRegister(source, areas) {
           areaId: area2.id || area2.areaId,
           minutes: minutes2,
           linkedNotes: linkedNotes2,
-          start: start2 || null,
+          start: start || null,
           planned: true,
           sourceRow: index,
           offset: Number(secondsPart || 0),
@@ -8123,14 +8137,7 @@ function parseAreaRegister(source, areas) {
       const [, link, value, unit, countText] = task, linkedNotes = noteLinks(link);
       if (!linkedNotes.length) throw Error("Indica una nota tra parentesi quadre doppie.");
       const seconds = secondsOf(value, unit), count = Number(countText ?? 1);
-      if (count < 1 || count > seconds || count > 86400) throw Error("Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).");
-      const start = task[5];
-      let offset = 0;
-      for (let i = 0; i < count; i++) {
-        const duration2 = Math.floor(seconds / count) + Number(i < seconds % count);
-        slots.push({ area: area.name || area.area, areaId: area.id || area.areaId, sourceRow: index, minutes: duration2 / 60, linkedNotes, start: start || null, offset });
-        offset += duration2;
-      }
+      appendCycles(slots, { area: area.name || area.area, areaId: area.id || area.areaId, sourceRow: index, linkedNotes, start: task[5] || null }, seconds, count);
     } catch (error) {
       throw Error("Riga " + (index + 1) + ": " + error.message);
     }
@@ -8215,7 +8222,6 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
       area: slot.area,
       areaId: slot.areaId,
       start: startTime && start.getSeconds() ? startTime + ":" + String(start.getSeconds()).padStart(2, "0") : startTime,
-      ...slot.end ? { end: slot.end } : {},
       minutes: slot.minutes,
       measured: !slot.planned,
       linkedNotes: slot.linkedNotes,
@@ -8225,6 +8231,7 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
     const chosenCycle = slot.cycleMinutes !== void 0 ? grossCycle(slot.cycleMinutes) : null;
     if (slot.start) {
       const end = new Date(+start + Math.round(slot.minutes * 6e4));
+      if (slot.end) record.end = clock3(end) + (end.getSeconds() ? ":" + String(end.getSeconds()).padStart(2, "0") : "");
       const precise = { timerStartedAt: start.toISOString(), timerEndsAt: end.toISOString() };
       const cycle = Number.isInteger(slot.minutes) && slot.minutes < 1440 ? { cycleMinutes: slot.minutes, workMinutes: slot.minutes * 5 / 6 } : { workMinutes: 25 };
       const plannedCycle = slot.planned ? chosenCycle ? { cycleMinutes: slot.cycleMinutes, workMinutes: chosenCycle.focusMinutes, breakEnabled: true } : {
