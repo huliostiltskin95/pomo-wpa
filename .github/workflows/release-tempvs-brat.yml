@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Fasce orarie facoltative per le attività della daily e colori delle aree nel riepilogo, esclusa la modalità e-ink."
+            --notes "Una fascia complessiva nella daily può contenere più sessioni consecutive. Restano disponibili le fasce separate e il solo orario di inizio."

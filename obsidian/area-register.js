@@ -17,14 +17,24 @@ const timedTask=new RegExp('^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@'+quantity+'\\s*=
 const clockRange=new RegExp('^'+time+'\\s*-\\s*'+time+'$');
 const minuteOf=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3));
 
-function timedSlots(match,budget,areas,sourceRow){
+function appendCycles(slots,slot,seconds,count){
+ if(count<1||count>seconds||count>86400)throw Error('Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).');
+ let offset=0;
+ for(let i=0;i<count;i++){
+  const duration=Math.floor(seconds/count)+Number(i<seconds%count);
+  slots.push({...slot,minutes:duration/60,offset});
+  offset+=duration;
+ }
+}
+
+function appendTimedSlots(output,match,budget,areas,sourceRow){
  const [,link,value,unit,count,ranges,areaName]=match;
  const area=areaName?areas.find(a=>a.name.toLowerCase()===areaName.toLowerCase()):
   budget?{name:budget.area,id:budget.areaId}:areas[0];
  if(!area)throw Error('Indica un’area valida.');
  const linkedNotes=noteLinks(link);
  const parts=ranges.split(';');
- if(parts.length!==Number(count))throw Error('Il numero di fasce orarie deve corrispondere al numero di sessioni.');
+ if(parts.length!==1&&parts.length!==Number(count))throw Error('Usa una fascia complessiva oppure una fascia per ciascuna sessione.');
  let afterMidnight=false;
  const slots=parts.map(part=>{
   const range=clockRange.exec(part.trim());
@@ -34,9 +44,14 @@ function timedSlots(match,budget,areas,sourceRow){
   if(delta<0)afterMidnight=true;
   return {area:area.name,areaId:area.id,linkedNotes,sourceRow,start,end,dayOffset,minutes:delta<0?1440+delta:delta};
  });
- if(slots.reduce((total,slot)=>total+slot.minutes*60,0)!==secondsOf(value,unit))
+ const seconds=secondsOf(value,unit);
+ if(slots.reduce((total,slot)=>total+slot.minutes*60,0)!==seconds)
   throw Error('La somma delle fasce orarie deve corrispondere alla durata lorda della riga.');
- return slots;
+ if(parts.length===1){
+  appendCycles(output,slots[0],seconds,Number(count));
+ }else{
+  for(const slot of slots)output.push(slot);
+ }
 }
 const plannedTask=/^-\s*(?:(\[\[[^\]\[]+\]\])\s+)?@(\d+(?:[.,]\d+)?)([hms]?)(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d(?:\.\d{1,3})?))?)?(?:\s+-(\d+)m)?(?:\s+~(\d+)m)?(?:\s+!(\d+)m)?(?:\s+(\+1d))?(?:\s+@(.+?))?$/i;
 const compactTask=/^-\s*((?:\[\[[^\[\]]+\]\]\s+)+)(\d+(?:[.,]\d+)?)([hms])(?:\s*=\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s+@(.+?)$/i;
@@ -79,7 +94,7 @@ export function parseAreaRegister(source,areas){
     budgets.push(budget);continue;
    }
    const timed=line.match(timedTask);
-   if(timed){slots.push(...timedSlots(timed,budget,areas,index));continue;}
+   if(timed){appendTimedSlots(slots,timed,budget,areas,index);continue;}
    const planned=line.match(plannedTask);
    if(planned){
     const [,link,value,unit,start,secondsPart,cycle,focus,pause,nextDay,explicitArea]=planned;
@@ -121,15 +136,7 @@ export function parseAreaRegister(source,areas){
    const [,link,value,unit,countText]=task,linkedNotes=noteLinks(link);
    if(!linkedNotes.length)throw Error('Indica una nota tra parentesi quadre doppie.');
    const seconds=secondsOf(value,unit),count=Number(countText??1);
-   if(count<1||count>seconds||count>86400)throw Error('Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).');
-
-   const start=task[5];
-   let offset=0;
-   for(let i=0;i<count;i++){
-    const duration=Math.floor(seconds/count)+Number(i<seconds%count);
-    slots.push({area:area.name||area.area,areaId:area.id||area.areaId,sourceRow:index,minutes:duration/60,linkedNotes,start:start||null,offset});
-    offset+=duration;
-   }
+   appendCycles(slots,{area:area.name||area.area,areaId:area.id||area.areaId,sourceRow:index,linkedNotes,start:task[5]||null},seconds,count);
   }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
  }
  const byArea=new Map(budgets.map(item=>[item.areaId,item]));

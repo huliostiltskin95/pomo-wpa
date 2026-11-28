@@ -171,7 +171,13 @@ test('fasce distinte della stessa attività, budget, credito e modifica',()=>{
  assert.deepEqual(moved.sessions.map(s=>[s.date,s.area,s.registerMinutes]),[
   ['2026-11-28','Personale',20],['2026-11-29','Personale',40]]);
  assert.equal(plan(row+times).sessions.length,2);
- assert.throws(()=>plan(row+'10:00-11:00'),/numero di fasce/);
+ const compact=plan(row+'15:00-16:00');
+ assert.deepEqual(compact.records.map(r=>[r.start,r.end,r.minutes]),[['15:00','15:30',30],['15:30','16:00',30]]);
+ assert.deepEqual(compact.sessions,plan(row+'+15:00').sessions);
+ assert.deepEqual(plan(row+'23:45-00:45').records.map(r=>[r.date,r.start,r.end]),[
+  ['2026-11-28','23:45','00:15'],['2026-11-29','00:15','00:45']]);
+ assert.throws(()=>plan(row+'15:00-15:45'),/somma/);
+ assert.throws(()=>plan(row+'15:00-15:20; 16:00-16:20; 17:00-17:20'),/una fascia per ciascuna/);
  assert.throws(()=>plan(row+'10:00-10:30; 12:30-12:40'),/somma/);
  assert.throws(()=>plan(row+'10:00-10:30; 10:20-10:50'),/sovrappongono/);
  assert.throws(()=>plan(row+'10:00-10:30; 25:00-25:30'),/HH:MM/);
