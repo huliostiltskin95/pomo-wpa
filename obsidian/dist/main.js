@@ -8003,15 +8003,19 @@ function matchBudgetHeading(line) {
   return { name: name.trim(), value, unit, legacy: operator === "@" };
 }
 var taskLine = new RegExp("^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@" + quantity + "\\s*=\\s*(\\d+)(?:\\s+\\+" + time + ")?$", "i");
-var timedTask = new RegExp("^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@" + quantity + "\\s*=\\s*(\\d+)\\s+(\\d[^@]*?)(?:\\s+@(.+))?$", "i");
+var timedTask = new RegExp("^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@" + quantity + "\\s*=\\s*(\\d+)\\s+([+\\d][^@]*?)(?:\\s+@(.+))?$", "i");
 var clockRange = new RegExp("^" + time + "\\s*-\\s*" + time + "$");
 var minuteOf = (clock3) => Number(clock3.slice(0, 2)) * 60 + Number(clock3.slice(3));
-function appendCycles(slots, slot, seconds, count) {
+function appendCycles(slots, slot, seconds, count, starts = []) {
   if (count < 1 || count > seconds || count > 86400) throw Error("Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).");
   let offset = 0;
   for (let i = 0; i < count; i++) {
     const duration2 = Math.floor(seconds / count) + Number(i < seconds % count);
-    slots.push({ ...slot, minutes: duration2 / 60, offset });
+    if (starts.length > 1) {
+      slots.push({ ...slot, start: starts[i], minutes: duration2 / 60, offset: 0 });
+    } else {
+      slots.push({ ...slot, minutes: duration2 / 60, offset });
+    }
     offset += duration2;
   }
 }
@@ -8020,6 +8024,16 @@ function appendTimedSlots(output, match, budget, areas, sourceRow) {
   const area = areaName ? areas.find((a) => a.name.toLowerCase() === areaName.toLowerCase()) : budget ? { name: budget.area, id: budget.areaId } : areas[0];
   if (!area) throw Error("Indica un\u2019area valida.");
   const linkedNotes = noteLinks(link);
+  if (ranges.startsWith("+")) {
+    const starts = ranges.trim().split(/\s+/).map((token) => {
+      const match2 = /^\+([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(token);
+      if (!match2) throw Error("Indica ogni inizio con +HH o +HHMM, per esempio +15 +1830.");
+      return match2[1] + ":" + (match2[2] || "00");
+    });
+    if (starts.length !== 1 && starts.length !== Number(count)) throw Error("Indica un solo inizio oppure uno per ciascuna sessione.");
+    appendCycles(output, { area: area.name, areaId: area.id, linkedNotes, sourceRow, start: starts[0], showEnd: starts.length > 1 }, secondsOf(value, unit), Number(count), starts);
+    return;
+  }
   const parts = ranges.split(";");
   if (parts.length !== 1 && parts.length !== Number(count)) throw Error("Usa una fascia complessiva oppure una fascia per ciascuna sessione.");
   let afterMidnight = false;
@@ -8231,7 +8245,7 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
     const chosenCycle = slot.cycleMinutes !== void 0 ? grossCycle(slot.cycleMinutes) : null;
     if (slot.start) {
       const end = new Date(+start + Math.round(slot.minutes * 6e4));
-      if (slot.end) record.end = clock3(end) + (end.getSeconds() ? ":" + String(end.getSeconds()).padStart(2, "0") : "");
+      if (slot.end || slot.showEnd) record.end = clock3(end) + (end.getSeconds() ? ":" + String(end.getSeconds()).padStart(2, "0") : "");
       const precise = { timerStartedAt: start.toISOString(), timerEndsAt: end.toISOString() };
       const cycle = Number.isInteger(slot.minutes) && slot.minutes < 1440 ? { cycleMinutes: slot.minutes, workMinutes: slot.minutes * 5 / 6 } : { workMinutes: 25 };
       const plannedCycle = slot.planned ? chosenCycle ? { cycleMinutes: slot.cycleMinutes, workMinutes: chosenCycle.focusMinutes, breakEnabled: true } : {
