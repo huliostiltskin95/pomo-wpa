@@ -13,16 +13,20 @@ export function matchBudgetHeading(line){
  return {name:name.trim(),value,unit,legacy:operator==='@'};
 }
 const taskLine=new RegExp('^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@'+quantity+'\\s*=\\s*(\\d+)(?:\\s+\\+'+time+')?$','i');
-const timedTask=new RegExp('^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@'+quantity+'\\s*=\\s*(\\d+)\\s+(\\d[^@]*?)(?:\\s+@(.+))?$','i');
+const timedTask=new RegExp('^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@'+quantity+'\\s*=\\s*(\\d+)\\s+([+\\d][^@]*?)(?:\\s+@(.+))?$','i');
 const clockRange=new RegExp('^'+time+'\\s*-\\s*'+time+'$');
 const minuteOf=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3));
 
-function appendCycles(slots,slot,seconds,count){
+function appendCycles(slots,slot,seconds,count,starts=[]){
  if(count<1||count>seconds||count>86400)throw Error('Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).');
  let offset=0;
  for(let i=0;i<count;i++){
   const duration=Math.floor(seconds/count)+Number(i<seconds%count);
-  slots.push({...slot,minutes:duration/60,offset});
+  if(starts.length>1){
+   slots.push({...slot,start:starts[i],minutes:duration/60,offset:0});
+  }else{
+   slots.push({...slot,minutes:duration/60,offset});
+  }
   offset+=duration;
  }
 }
@@ -33,6 +37,16 @@ function appendTimedSlots(output,match,budget,areas,sourceRow){
   budget?{name:budget.area,id:budget.areaId}:areas[0];
  if(!area)throw Error('Indica un’area valida.');
  const linkedNotes=noteLinks(link);
+ if(ranges.startsWith('+')){
+  const starts=ranges.trim().split(/\s+/).map(token=>{
+   const match=/^\+([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(token);
+   if(!match)throw Error('Indica ogni inizio con +HH o +HHMM, per esempio +15 +1830.');
+   return match[1]+':'+(match[2]||'00');
+  });
+  if(starts.length!==1&&starts.length!==Number(count))throw Error('Indica un solo inizio oppure uno per ciascuna sessione.');
+  appendCycles(output,{area:area.name,areaId:area.id,linkedNotes,sourceRow,start:starts[0],showEnd:starts.length>1},secondsOf(value,unit),Number(count),starts);
+  return;
+ }
  const parts=ranges.split(';');
  if(parts.length!==1&&parts.length!==Number(count))throw Error('Usa una fascia complessiva oppure una fascia per ciascuna sessione.');
  let afterMidnight=false;

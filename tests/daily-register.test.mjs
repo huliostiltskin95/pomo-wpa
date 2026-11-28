@@ -182,3 +182,16 @@ test('fasce distinte della stessa attività, budget, credito e modifica',()=>{
  assert.throws(()=>plan(row+'10:00-10:30; 10:20-10:50'),/sovrappongono/);
  assert.throws(()=>plan(row+'10:00-10:30; 25:00-25:30'),/HH:MM/);
 });
+
+test('inizi separati da spazi con ore o ore e minuti',()=>{
+ const state=normalizeArchive({sessions:[]});
+ let id=0;
+ const plan=ending=>prepareDailyPlan({state,source:'-[[Studiare]] @2h = 2 '+ending,date:'2026-11-28',blockId:'daily',id:()=>String(++id)});
+ const rows=ending=>plan(ending).records.map(r=>[r.start,r.end,r.minutes,r.linkedNotes[0].path]);
+ assert.deepEqual(rows('+15 +18'),[['15:00','16:00',60,'Studiare'],['18:00','19:00',60,'Studiare']]);
+ assert.deepEqual(rows('+1530 +1830'),rows('+15:30 +18:30'));
+ assert.deepEqual(plan('+15').sessions.map(s=>s.start),['15:00','16:00']);
+ assert.throws(()=>plan('+15 +18 +20'),/ciascuna/);
+ assert.throws(()=>plan('+1560 +18'),/inizio/);
+ assert.throws(()=>plan('+15 +1530'),/sovrappongono/);
+});

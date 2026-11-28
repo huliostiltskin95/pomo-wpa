@@ -72,7 +72,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   const chosenCycle=slot.cycleMinutes!==undefined?grossCycle(slot.cycleMinutes):null;
   if(slot.start){
    const end=new Date(+start+Math.round(slot.minutes*60000));
-   if(slot.end)record.end=clock(end)+(end.getSeconds()?':'+String(end.getSeconds()).padStart(2,'0'):'');
+   if(slot.end||slot.showEnd)record.end=clock(end)+(end.getSeconds()?':'+String(end.getSeconds()).padStart(2,'0'):'');
    const precise={timerStartedAt:start.toISOString(),timerEndsAt:end.toISOString()};
    const cycle=Number.isInteger(slot.minutes)&&slot.minutes<1440?{cycleMinutes:slot.minutes,workMinutes:slot.minutes*5/6}:{workMinutes:25};
    const plannedCycle=slot.planned?(chosenCycle?

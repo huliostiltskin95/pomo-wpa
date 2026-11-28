@@ -7,6 +7,8 @@ Studio = 8h
 
 Con più fasce separate da punto e virgola, ogni fascia crea una sessione. Le due mezz’ore valgono insieme un’ora per la nota e per Studio. Le fasce possono avere durate diverse e attraversare la mezzanotte. In alternativa, scrivi una fascia complessiva. Con `@1h = 2 15:00-16:00` ottieni due sessioni consecutive, dalle 15:00 alle 15:30 e dalle 15:30 alle 16:00. La fascia complessiva o la somma delle singole fasce deve coprire la durata dichiarata. Con il solo inizio, per esempio `@1h = 2 +16:00`, TEMPVS calcola la fine alle 17:00. Puoi omettere tutte le fasce per registrare la durata senza fissare gli orari. Con le fasce puoi anche indicare l’area in fondo alla riga con `@Studio`. Se mancano sia l’intestazione sia l’area esplicita, viene usata la prima area nelle impostazioni.
 
+Per fissare un inizio per sessione, separa gli orari con uno spazio. La riga `-[[Studiare]] @2h = 2 +15 +18` programma le 15–16 e le 18–19. Per indicare i minuti scrivi `+1530 +1830`. È valida anche la forma `+15:30 +18:30`. Con un solo inizio, le sessioni sono consecutive.
+
 ## TEMPVS 0.6.0 per Obsidian
 
 Lo sviluppo di TEMPVS prosegue sul plugin Obsidian. Per installarlo o aggiornarlo con BRAT usa `huliostiltskin95/pomo-wpa`.
