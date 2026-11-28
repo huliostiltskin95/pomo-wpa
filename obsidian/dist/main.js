@@ -8024,7 +8024,7 @@ function appendTimedSlots(output, match, budget, areas, sourceRow) {
   const area = areaName ? areas.find((a) => a.name.toLowerCase() === areaName.toLowerCase()) : budget ? { name: budget.area, id: budget.areaId } : areas[0];
   if (!area) throw Error("Indica un\u2019area valida.");
   const linkedNotes = noteLinks(link);
-  if (ranges.startsWith("+")) {
+  if (ranges.startsWith("+") && !ranges.includes("-")) {
     const starts = ranges.trim().split(/\s+/).map((token) => {
       const match2 = /^\+([01]\d|2[0-3])(?::?([0-5]\d))?$/.exec(token);
       if (!match2) throw Error("Indica ogni inizio con +HH o +HHMM, per esempio +15 +1830.");
@@ -8038,7 +8038,7 @@ function appendTimedSlots(output, match, budget, areas, sourceRow) {
   if (parts.length !== 1 && parts.length !== Number(count)) throw Error("Usa una fascia complessiva oppure una fascia per ciascuna sessione.");
   let afterMidnight = false;
   const slots = parts.map((part) => {
-    const range2 = clockRange.exec(part.trim());
+    const range2 = clockRange.exec(part.trim().replace(/^\+/, ""));
     if (!range2 || range2[1] === range2[2]) throw Error("Usa fasce HH:MM-HH:MM con inizio e fine distinti.");
     const [, start, end] = range2, delta = minuteOf(end) - minuteOf(start);
     const dayOffset = afterMidnight ? 1 : 0;
@@ -8162,6 +8162,23 @@ function parseAreaRegister(source, areas) {
     if (target) target.assigned += Math.round(slot.minutes * 60);
   }
   return { budgets, slots };
+}
+function readableCreditSlots(source, areas) {
+  if (!isAreaRegister(source)) return [];
+  const slots = [];
+  let heading = "";
+  for (const line of source.split(/\r?\n/)) {
+    if (matchBudgetHeading(line)) {
+      heading = line;
+      continue;
+    }
+    if (!line.includes("[[")) continue;
+    try {
+      slots.push(...parseAreaRegister([heading, line].join("\n"), areas).slots);
+    } catch {
+    }
+  }
+  return slots;
 }
 
 // obsidian/daily-register.js
@@ -8292,7 +8309,7 @@ function applyRegister(state, plan) {
     state.syncDeleted[key2] = [.../* @__PURE__ */ new Set([...state.syncDeleted[key2] || [], ...removed])].filter((id) => !live.includes(id));
   }
 }
-function creditedWork(state, resolve, bindingPath, byArea, { includePlannedIntervals = true, dailyOnly = false } = {}) {
+function creditedWork(state, resolve, bindingPath, byArea, { includePlannedIntervals = true, dailyOnly = false, partialDays = [] } = {}) {
   const totals = /* @__PURE__ */ new Map(), records = new Map(state.history.map((h) => [h.sessionId, h]));
   for (const s of state.sessions) if (!records.get(s.id)?.registerBlock || records.get(s.id)?.planned) records.set(s.id, s);
   const estimates = state.defaults.simple.noteEstimates || {};
@@ -8318,6 +8335,8 @@ function creditedWork(state, resolve, bindingPath, byArea, { includePlannedInter
       const bounds = sessionBounds(s);
       add(s.linkedNotes?.[0]?.path, (bounds.end - bounds.start) / 1e3, bindingPath(s.noteBlockId), s.area);
     }
+    for (const [source, slots] of partialDays) for (const slot of slots)
+      add(slot.linkedNotes?.[0]?.path, slot.minutes * 60, source, slot.area);
     return totals;
   }
   for (const r of records.values()) {
@@ -9198,7 +9217,7 @@ var NoteEstimates = class {
   }
   totals(includePlannedIntervals = true) {
     const cache = this.plugin.app.metadataCache;
-    return creditedWork(this.plugin.state, (p, source) => cache?.getFirstLinkpathDest?.(p, source)?.path, (id) => this.plugin.dailyNotes?.[id]?.path, void 0, { includePlannedIntervals, dailyOnly: true });
+    return creditedWork(this.plugin.state, (p, source) => this.plugin.daily?.resolveCreditPath ? this.plugin.daily.resolveCreditPath(p, source) : cache?.getFirstLinkpathDest?.(p, source)?.path, (id) => this.plugin.dailyNotes?.[id]?.path, void 0, { includePlannedIntervals, dailyOnly: true, partialDays: this.plugin.daily?.partialDays });
   }
   liveProgress(note, totals) {
     return { estimated: estimatedSeconds(note), done: totals.get(note.path) || 0 };
@@ -9531,6 +9550,7 @@ var DailyBlocks = class {
     this.errors = /* @__PURE__ */ new Map();
     this.detached = /* @__PURE__ */ new Set();
     this.ledgerVersions = /* @__PURE__ */ new Map();
+    this.partialDays = /* @__PURE__ */ new Map();
     this.allocationsByDay = /* @__PURE__ */ new Map();
   }
   get bindings() {
@@ -9560,6 +9580,7 @@ var DailyBlocks = class {
       }));
       this.plugin.registerEvent(vault.on("delete", (file) => {
         for (const [day, entries] of this.allocationsByDay) if (entries.some((entry) => entry.file.path === file.path)) this.allocationsByDay.delete(day);
+        if (this.partialDays.delete(file.path) || this.unreadDays?.delete(file.path)) this.queue(() => this.syncLedgers());
         const id = this.bindingId(file.path);
         if (id) this.queue(async () => {
           applyRegister(this.plugin.state, { blockId: id, sessions: [], records: [], removeIds: this.plugin.state.sessions.filter((s) => s.noteBlockId === id).map((s) => s.id) });
@@ -9583,6 +9604,17 @@ var DailyBlocks = class {
         this.queue(() => this.syncLedgers()).catch((error) => new import_obsidian4.Notice(error.message));
       }
     }));
+    const cache = this.plugin.app.metadataCache;
+    if (cache?.on) {
+      for (const event of ["changed", "deleted", "resolved"]) {
+        this.plugin.registerEvent(cache.on(event, () => {
+          this.creditAliases = null;
+          clearTimeout(this.creditRefresh);
+          this.creditRefresh = setTimeout(() => this.queue(() => this.syncLedgers()).catch(() => {
+          }), 350);
+        }));
+      }
+    }
     this.plugin.addCommand({ id: "plan-daily-note", name: "Pianifica la giornata", callback: async () => {
       try {
         new DailyPlannerModal(this, await this.plannerTarget()).open();
@@ -9813,6 +9845,10 @@ var DailyBlocks = class {
     const resolve = (path, source) => cache?.getFirstLinkpathDest?.(path, source);
     const move = (path, source = "") => movedTarget(path, oldPath, newPath, source, resolve);
     const relocated = (path) => path === oldPath || path.startsWith(oldPath + "/") ? newPath + path.slice(oldPath.length) : path;
+    for (const path of [...this.partialDays.keys()]) if (relocated(path) !== path) {
+      this.partialDays.delete(path);
+      this.schedule(relocated(path));
+    }
     return this.rewriteReferences(move, relocated);
   }
   async rewriteReferences(move, relocated = (path) => path) {
@@ -9883,11 +9919,32 @@ var DailyBlocks = class {
       });
     }, 350));
   }
+  resolveCreditPath(path, source) {
+    const { metadataCache, vault } = this.plugin.app;
+    const destination = metadataCache?.getFirstLinkpathDest?.(path, source);
+    if (destination) return destination.path;
+    if (!metadataCache?.getFileCache || !path || path.includes("/")) return;
+    if (!this.creditAliases) {
+      const index = /* @__PURE__ */ new Map();
+      for (const file of vault.getMarkdownFiles()) {
+        const fm = metadataCache.getFileCache(file)?.frontmatter;
+        const aliases = Array.isArray(fm?.aliases) ? fm.aliases : [fm?.aliases];
+        for (const value of [fm?.title, ...aliases]) {
+          if (typeof value !== "string") continue;
+          const key2 = value.trim().normalize().toLowerCase();
+          if (index.has(key2) && index.get(key2) !== file.path) index.set(key2, null);
+          else index.set(key2, file.path);
+        }
+      }
+      this.creditAliases = index;
+    }
+    return this.creditAliases.get(path.trim().normalize().toLowerCase());
+  }
   async syncLedgers(forcePath) {
     const { app, state } = this.plugin, vault = app.vault;
     if (!vault?.process || this.indexing || this.unreadDays?.size) return;
     const totals = /* @__PURE__ */ new Map();
-    creditedWork(state, (path, source) => app.metadataCache?.getFirstLinkpathDest?.(path, source)?.path, (id) => this.bindings[id]?.path, totals, { dailyOnly: true });
+    creditedWork(state, (path, source) => this.resolveCreditPath(path, source), (id) => this.bindings[id]?.path, totals, { dailyOnly: true, partialDays: this.partialDays });
     const paths = forcePath ? [forcePath] : /* @__PURE__ */ new Set([...totals.keys(), ...this.ledgerVersions.keys()]);
     for (const path of paths) {
       const areas = totals.get(path) || /* @__PURE__ */ new Map(), version = JSON.stringify([...areas]);
@@ -9931,6 +9988,7 @@ var DailyBlocks = class {
         continue;
       }
       if (!/tempvs|tempus/i.test(markdown2)) continue;
+      if (findDailyBlocks(markdown2).some((block) => isLedger(block.source))) this.ledgerVersions.set(file.path, null);
       try {
         if (/tempvs-assegnazioni/i.test(markdown2)) await this.migrateAllocationBlock(file);
       } catch (error) {
@@ -9940,7 +9998,7 @@ var DailyBlocks = class {
         await this.syncFile(file.path, { force: true });
       } catch (error) {
         this.errors.set(file.path, error.message);
-        if (this.panelDay(file)) this.unreadDays.add(file.path);
+        if (this.panelDay(file) && !this.partialDays.has(file.path) && !this.bindingId(file.path)) this.unreadDays.add(file.path);
       }
     }
     this.indexing = false;
@@ -10075,7 +10133,8 @@ var DailyBlocks = class {
         if (context?.date || !target || target.path === file.path) await this.loadAllocations(date, file);
       }
       if (!context) {
-        this.unreadDays?.delete(path);
+        const hadPartial = this.partialDays.delete(path);
+        const wasUnread = this.unreadDays?.delete(path);
         const id = this.bindingId(path);
         if (id) {
           this.applying = true;
@@ -10090,7 +10149,7 @@ var DailyBlocks = class {
           }
         }
         await this.syncEstimate(null, path);
-        if (id) await this.syncLedgers();
+        if (id || hadPartial || wasUnread) await this.syncLedgers();
         return;
       }
       if (context.kind === "ledger") {
@@ -10123,7 +10182,17 @@ var DailyBlocks = class {
         this.refresh(path);
         return;
       }
-      const plan = prepareDailyPlan({ source: context.block.source, date: context.date, blockId, previousSource: binding?.source, protectedBlockIds: this.protectedBlocks(blockId), state: this.plugin.state });
+      let plan;
+      try {
+        plan = prepareDailyPlan({ source: context.block.source, date: context.date, blockId, previousSource: binding?.source, protectedBlockIds: this.protectedBlocks(blockId), state: this.plugin.state });
+      } catch (error) {
+        if (!binding) {
+          this.partialDays.set(path, readableCreditSlots(context.block.source, this.plugin.config.areas));
+          this.unreadDays?.delete(path);
+          await this.syncLedgers();
+        }
+        throw error;
+      }
       await this.commit({ ...context, ...plan, originalSource: context.block.source, keepSource: true });
       this.errors.delete(path);
       if (this.unreadDays?.delete(path)) await this.syncLedgers();
@@ -10201,6 +10270,7 @@ var DailyBlocks = class {
       this.applying = false;
       this.refresh(prepared.file.path);
     }
+    this.partialDays.delete(prepared.file.path);
     await this.syncLedgers();
     return canonical;
   }
@@ -10332,6 +10402,7 @@ var DailyBlocks = class {
   }
   destroy() {
     this.destroyed = true;
+    clearTimeout(this.creditRefresh);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     for (const child of this.children) child.disposed = true;
