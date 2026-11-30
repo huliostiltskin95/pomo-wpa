@@ -1,4 +1,5 @@
 import {CalendarImport,calendarRows,calendarAddress,changeRow} from './google-calendar.js';
+import {agendaTotals} from './agenda-totals.js';
 import {requestUrl} from 'obsidian';
 import {validDay} from './daily-plan.js';
 import {syntaxExtension} from './syntax-editor.js';
@@ -383,11 +384,7 @@ class TempvsView extends ItemView {
     const registered=plugin.state.history.filter(h=>h.registerBlock&&h.registerDay===this.day&&!h.planned);
     const binding=Object.values(plugin.dailyNotes||{}).find(b=>b.date===this.day);
     const events=calendarRows(binding?.source);
-    const budgets=(binding?.budgets||[]).map(b=>{
-      const area=plugin.config.areas.find(a=>a.name===b.area);
-      const minutes=events.filter(e=>e.area===area?.id).reduce((n,e)=>n+e.minutes,0);
-      return {...b,assigned:b.assigned+minutes*60};
-    });
+    const budgets=binding?.budgets||[];
     for(const b of budgets){
       const difference=b.seconds-b.assigned;
       list.createEl('p',{text:b.area+' · '+readableDuration(b.assigned)+' su '+readableDuration(b.seconds)+
@@ -406,16 +403,16 @@ class TempvsView extends ItemView {
     for(const group of groupSessions(sessions,plugin.estimates?.notes||[])){
       timeline.push({group,start:+sessionBounds(group.sessions[0]).start});
     }
-    for(const event of events){
-      const time=event.time==='Tutto il giorno'?'00:00':event.time.slice(0,5);
-      timeline.push({event,start:+new Date(this.day+'T'+time)});
-    }
     timeline.sort((a,b)=>a.start-b.start);
-    let body;
-    for(const {record,group,event} of timeline){
-      if(event){
-        body=null;
-        const item=list.createDiv({cls:"tempvs-session tempvs-calendar-event"});
+    const columns=events.length||timeline.length?list.createDiv({cls:"tempvs-agenda-columns"}):null;
+    const tempvs=timeline.length?columns.createEl("section",{cls:"tempvs-agenda-column"}):null;
+    if(events.length&&timeline.length)tempvs.createEl("h4",{text:"Sessioni TEMPVS"});
+    if(events.length){
+      const calendar=columns.createEl("section",{cls:"tempvs-agenda-column"});
+      calendar.createEl("h4",{text:"Google Calendar"});
+      const ordered=[...events].sort((a,b)=>(a.time==='Tutto il giorno'?'':a.time).localeCompare(b.time==='Tutto il giorno'?'':b.time));
+      for(const event of ordered){
+        const item=calendar.createDiv({cls:"tempvs-session tempvs-calendar-event"});
         tint(item,event.area);
         const info=item.createDiv({cls:"tempvs-session-info"});
         info.createEl("strong",{text:event.time+" · "+event.title});
@@ -425,11 +422,13 @@ class TempvsView extends ItemView {
         area.value=event.area;
         area.onchange=()=>plugin.editCalendarEvent(binding,event.key,area.value).catch(e=>{area.value=event.area;new Notice(e.message);});
         iconButton(item,"trash-2","Rimuovi dalla daily "+event.title,()=>plugin.editCalendarEvent(binding,event.key,null));
-        continue;
       }
+    }
+    let body;
+    for(const {record,group} of timeline){
       if(record){
         if(!body){
-          const table=list.createEl('table'),head=table.createEl('thead').createEl('tr');
+          const table=tempvs.createEl('table'),head=table.createEl('thead').createEl('tr');
           for(const label of ['Area','Orario','Nota','Durata'])head.createEl('th',{text:label});
           body=table.createEl('tbody');
         }
@@ -444,7 +443,7 @@ class TempvsView extends ItemView {
       }
       body=null;
       const first=group.sessions[0],last=group.sessions.at(-1),ids=group.sessions.map(s=>s.id);
-      const item=list.createDiv({cls:"tempvs-session tempvs-session-group"});
+      const item=tempvs.createDiv({cls:"tempvs-session tempvs-session-group"});
       const info=item.createDiv({cls:"tempvs-session-info"});
       const heading=info.createDiv({cls:"tempvs-session-heading"});
       heading.createEl("strong",{text:first.start+"–"+last.end});
@@ -470,14 +469,12 @@ class TempvsView extends ItemView {
         iconButton(item,"trash-2","Elimina sessione "+(first.area||first.title),()=>plugin.removeSession(first.id));
       }
     }
-    if(registered.length||events.some(e=>e.area&&e.minutes)){
-      const totals=new Map();
-      for(const r of registered)totals.set(r.area,(totals.get(r.area)||0)+r.minutes);
-      for(const e of events){
-        const name=plugin.config.areas.find(a=>a.id===e.area)?.name;
-        if(e.minutes&&name)totals.set(name,(totals.get(name)||0)+e.minutes);
-      }
-      if(!budgets.length&&totals.size)list.createEl('small',{text:[...totals].map(([area,min])=>area+' '+min+' min').join(' · ')});
+    const {byArea,chronological}=agendaTotals(this.day,plugin.state.sessions,registered,events);
+    if(byArea.size){
+      list.createEl('p',{text:'Sessioni per area · '+[...byArea].map(([area,seconds])=>area+' '+readableDuration(seconds)).join(' · ')});
+    }
+    if(chronological>0){
+      list.createEl('p',{text:'Tempo cronologico · '+readableDuration(chronological)});
     }
     for(const allocation of plugin.allocatedOn(this.day)){
       const item=list.createDiv({cls:"tempvs-session tempvs-allocation"});

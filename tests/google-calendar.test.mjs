@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {calendarRows,calendarAddress,changeRow,expandCalendar,reconcile,CalendarImport} from '../obsidian/google-calendar.js';
-import {findDailyBlocks,parseDailySource} from '../obsidian/daily-plan.js';
+import {normalizeArchive} from '../core/tempo-simple.js';
+import {agendaTotals} from '../obsidian/agenda-totals.js';
+import {findDailyBlocks,parseDailySource,prepareDailyPlan} from '../obsidian/daily-plan.js';
 
 const calendar='school%40example.org';
 const url='https://calendar.google.com/calendar/ical/'+calendar+'/private-012345/basic.ics';
@@ -54,4 +56,39 @@ test('imports only selected feeds into existing eligible daily notes, including 
  body=feed(appointment);await importer.sync();
  assert.equal(calendarRows(source(files[0].text)).length,0);
  assert.throws(()=>calendarAddress('https://example.com/basic.ics'));
+});
+
+test('calendar overlaps with planned and registered daily sessions without consuming their area budget',()=>{
+ const state=normalizeArchive({sessions:[]});
+ const studio=state.defaults.simple.areas.find(area=>area.name==='Studio');
+ const imported=expandCalendar(feed(appointment),calendar,[day]).get(day);
+ const markdown=['```TEMPVS','Studio = 2h','10:45 30m Studio [[Greco]]','- [[Latino]] @30m +11:30 @Studio','30m Studio [[Storia]]','```'].join('\n');
+ const daily=source(reconcile(markdown,calendar,imported));
+ const event=calendarRows(daily)[0];
+ const assigned=changeRow(daily,event.key,studio.id);
+ let nextId=0;
+ const plan=prepareDailyPlan({source:assigned,date:day,blockId:'daily',state,id:()=>String(++nextId)});
+ const registered=plan.records.filter(record=>!record.planned);
+ const events=calendarRows(assigned);
+ assert.equal(plan.budgets[0].assigned,90*60);
+ assert.equal(plan.sessions.length,2);
+ assert.equal(registered.length,2);
+ assert.deepEqual(agendaTotals(day,plan.sessions,registered,events),{
+  byArea:new Map([['Studio',90*60]]),chronological:75*60
+ });
+ assert.throws(()=>prepareDailyPlan({source:assigned.replace('+11:30','+11:00'),date:day,blockId:'daily',state}),
+  /sovrappongono/);
+});
+
+test('the chronological total unions timed intervals at midnight and ignores all-day events',()=>{
+ const sessions=[{date:day,start:'23:55',end:'00:15',area:'Studio'}];
+ const events=calendarRows([
+  'Calendar · 00:05–00:20 · Arrivo <!-- gcal:1 -->',
+  'Calendar · 00:08–00:12 · Promemoria <!-- gcal:2 -->',
+  'Calendar · 23:50–24:00 · Partenza <!-- gcal:3 -->',
+  'Calendar · Tutto il giorno · Festa <!-- gcal:4 -->'
+ ].join('\n'));
+ assert.deepEqual(agendaTotals(next,sessions,[],events),{
+  byArea:new Map(),chronological:30*60
+ });
 });

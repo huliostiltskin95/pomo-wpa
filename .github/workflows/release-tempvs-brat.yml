@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Il conteggio nelle note di studio riconosce titoli e alias univoci e recupera le righe leggibili delle daily con un errore di programmazione."
+            --notes "Gli eventi Google Calendar convivono con le sessioni TEMPVS in una sezione dedicata. L’agenda mostra i totali delle sessioni per area e il tempo cronologico senza contare due volte gli intervalli sovrapposti."

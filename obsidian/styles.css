@@ -216,3 +216,12 @@
   background-color: color-mix(in srgb, var(--tempvs-area-color) 12%, var(--background-primary));
   box-shadow: inset 3px 0 var(--tempvs-area-color);
 }
+
+.tempvs-agenda-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--size-4-3, 12px);
+}
+.tempvs-agenda-column { min-width: 0; overflow-wrap: anywhere; }
+.tempvs-agenda-column h4 { margin: 0 0 var(--size-4-2, 8px); }
+.tempvs-agenda-column table { width: 100%; }
