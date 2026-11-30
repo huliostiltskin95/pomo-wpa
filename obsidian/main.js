@@ -1,4 +1,4 @@
-import {CalendarImport,calendarRows,calendarAddress,changeRow} from './google-calendar.js';
+import {CalendarImport,calendarRows,calendarAddress} from './google-calendar.js';
 import {agendaTotals} from './agenda-totals.js';
 import {requestUrl} from 'obsidian';
 import {validDay} from './daily-plan.js';
@@ -413,15 +413,7 @@ class TempvsView extends ItemView {
       const ordered=[...events].sort((a,b)=>(a.time==='Tutto il giorno'?'':a.time).localeCompare(b.time==='Tutto il giorno'?'':b.time));
       for(const event of ordered){
         const item=calendar.createDiv({cls:"tempvs-session tempvs-calendar-event"});
-        tint(item,event.area);
-        const info=item.createDiv({cls:"tempvs-session-info"});
-        info.createEl("strong",{text:event.time+" · "+event.title});
-        const area=info.createEl("select",{attr:{"aria-label":"Area per "+event.title}});
-        area.createEl("option",{text:"Area da assegnare",attr:{value:""}});
-        for(const a of plugin.config.areas)area.createEl("option",{text:a.name,attr:{value:a.id}});
-        area.value=event.area;
-        area.onchange=()=>plugin.editCalendarEvent(binding,event.key,area.value).catch(e=>{area.value=event.area;new Notice(e.message);});
-        iconButton(item,"trash-2","Rimuovi dalla daily "+event.title,()=>plugin.editCalendarEvent(binding,event.key,null));
+        item.createEl("strong",{text:event.time+" · "+event.title});
       }
     }
     let body;
@@ -745,14 +737,6 @@ export default class TempvsPlugin extends Plugin {
   updateCalendarInterval(){
     if(this.calendarInterval)window.clearInterval(this.calendarInterval);
     this.calendarInterval=this.calendar.urls.length?window.setInterval(this.syncCalendars,15*60*1000):null;
-  }
-  async editCalendarEvent(binding,key,area){
-    await this.daily.queue(async()=>{
-      const context=await this.daily.context(binding.path);
-      if(!context?.date||!calendarRows(context.block.source).some(e=>e.key===key))throw Error("L’evento è cambiato.");
-      await this.daily.writeSource(context.file,null,context.block.source,changeRow(context.block.source,key,area),context.block.lineStart);
-    });
-    await this.daily.syncFile(binding.path);
   }
   get config() { return this.state.defaults.simple; }
   setEink(value){

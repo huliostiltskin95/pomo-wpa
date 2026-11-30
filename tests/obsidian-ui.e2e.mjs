@@ -368,7 +368,7 @@ try {
   await page.waitForFunction(()=>screenshotNote.includes('16:00-17:00 30m Studio [[Platone]]'));
   await page.evaluate(async()=>{
     window.screenshotNote=['```TEMPVS','Studio = 2h','10:45 30m Studio [[Greco]]',
-      '- [[Latino]] @30m +11:30 @Studio','Calendar · 11:00–12:00 · Viaggio <!-- gcal:test -->','```'].join('\n');
+      '- [[Latino]] @30m +11:30 @Studio','Google Calendar · 11:00–12:00 · Viaggio','```'].join('\n');
     await plugin.daily.syncFile('agenda/15 novembre 2026.md');plugin.refresh(true);
   });
   const calendarColumn=page.locator('.tempvs-agenda-column').filter({hasText:'Google Calendar'});
@@ -376,16 +376,11 @@ try {
   assert.match(await calendarColumn.textContent(),/11:00–12:00 · Viaggio/);
   assert.match(await sessionColumn.textContent(),/10:45.*Greco/);
   assert.match(await sessionColumn.textContent(),/11:30–12:00.*Latino/);
-  const studyAreaId=await page.evaluate(()=>plugin.config.areas.find(area=>area.name==='Studio').id);
-  await calendarColumn.getByLabel('Area per Viaggio').selectOption(studyAreaId);
-  await page.waitForFunction(()=>screenshotNote.includes('gcal:test area:'));
+  assert.equal(await calendarColumn.locator('button, select, input').count(),0);
+  assert.match(await page.locator('.linked-daily code').textContent(),/Google Calendar · 11:00–12:00 · Viaggio/);
   assert.equal(await page.getByText('Sessioni per area · Studio 1 h',{exact:true}).count(),1);
   assert.equal(await page.getByText('Tempo cronologico · 1 h 15 min',{exact:true}).count(),1);
   assert.equal(await page.getByText('Studio · 1 h su 2 h · 1 h disponibili',{exact:true}).count(),1);
-  await calendarColumn.getByRole('button',{name:'Rimuovi dalla daily Viaggio'}).click();
-  await page.waitForFunction(()=>!screenshotNote.includes('gcal:test'));
-  assert.equal(await page.getByText('Tempo cronologico · 1 h',{exact:true}).count(),1);
-  assert.equal(await page.getByText('Sessioni per area · Studio 1 h',{exact:true}).count(),1);
   assert.deepEqual(errors,[]);
   assert.deepEqual(await page.evaluate(()=>notices.filter(n=>/errore|invalid|sovrappost/i.test(n))),[]);
   console.log('Obsidian UI: creation, planning, pause/resume, finish, volume, Escape, drafts and responsive layouts passed.');

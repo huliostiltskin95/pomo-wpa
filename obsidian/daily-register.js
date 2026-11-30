@@ -7,7 +7,8 @@ import {isAreaRegister,parseAreaRegister} from './area-register.js';
 const clock='(?:[01]\\d|2[0-3]):[0-5]\\d';
 const header=new RegExp('^(.+?)\\s+@(\\d+(?:[.,]\\d+)?)\\s*([hm])(?:\\s+('+clock+'))?\\s*=\\s*(\\d+)$','i');
 const assignment=new RegExp('^-\\s*(?:('+clock+')\\s*)?(\\[\\[[^\\]\\n]+\\]\\])?$');
-export const isRegister=source=>isAreaRegister(source)||/^\s*[^\n]+\s+@[\d.,]+\s*[hm]\b[^\n]*=\s*\d+\s*$/im.test(source||'');
+export const isRegister=source=>isAreaRegister(source)||(source||'').split(/\r?\n/).some(line=>
+ !isReminder(line)&&/^\s*.+\s+@[\d.,]+\s*[hm]\b.*=\s*\d+\s*$/i.test(line));
 const minutesOf=time=>Number(time.slice(0,2))*60+Number(time.slice(3));
 
 export function parseRegister(source,areas){

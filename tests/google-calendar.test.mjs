@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {calendarRows,calendarAddress,changeRow,expandCalendar,reconcile,CalendarImport} from '../obsidian/google-calendar.js';
+import {calendarRows,calendarAddress,expandCalendar,reconcile,CalendarImport} from '../obsidian/google-calendar.js';
 import {normalizeArchive} from '../core/tempo-simple.js';
 import {agendaTotals} from '../obsidian/agenda-totals.js';
 import {findDailyBlocks,parseDailySource,prepareDailyPlan} from '../obsidian/daily-plan.js';
@@ -12,21 +12,29 @@ const event=(props)=>['BEGIN:VEVENT',...props,'END:VEVENT'].join('\r\n');
 const feed=(...events)=>['BEGIN:VCALENDAR','VERSION:2.0',...events,'END:VCALENDAR'].join('\r\n');
 const appointment=event(['UID:1','DTSTART:20261128T110000','DTEND:20261128T120000','SUMMARY:Consiglio']);
 const source=text=>findDailyBlocks(text)[0]?.source;
-test('daily edits survive refresh, deletion and restart',()=>{
- const a=expandCalendar(feed(appointment),calendar,[day]).get(day);
- const first=reconcile('Appunti  \n',calendar,a);
+test('refresh migrates calendar metadata and preserves the other daily content',()=>{
+ const events=[...expandCalendar(feed(appointment),calendar,[day]).get(day).values()];
+ const first=reconcile('Appunti  \n',events);
  assert.ok(first.startsWith('Appunti  \n'));
  const [e]=calendarRows(source(first));
- assert.equal(e.title,'Consiglio');assert.equal(e.minutes,60);
+ assert.deepEqual(e,{title:'Consiglio',time:'11:00–12:00',minutes:60});
  assert.deepEqual(parseDailySource(source(first),[]),[]);
- const assigned=first.replace(e.line,changeRow(e.line,e.key,'lavoro'));
- assert.equal(reconcile(assigned,calendar,a),assigned);
- const latest=expandCalendar(feed(appointment.replace('Consiglio','Riunione')),calendar,[day]).get(day);
- const updated=reconcile(assigned,calendar,latest);
- assert.equal(calendarRows(source(updated))[0].area,'lavoro');
- const deleted=updated.replace(calendarRows(source(updated))[0].line,'');
- assert.equal(reconcile(deleted,calendar,latest),deleted);
- assert.equal(calendarRows(source(reconcile(first,calendar,new Map()))).length,0);
+ assert.equal(reconcile(first,events),first);
+ const old=['# Daily','```TEMPVS','Studio = 2h','Calendar · 11:00–12:00 · Consiglio <!-- gcal:key area:studio -->','```',
+  '<!-- tempvs-gcal-seen:prefix key -->','\\<!-- tempvs-gcal-seen:other key -->','Appunti'].join('\r\n');
+ const updated=reconcile(old,events);
+ assert.equal(updated,['# Daily','```TEMPVS','Studio = 2h','Google Calendar · 11:00–12:00 · Consiglio','```','Appunti'].join('\r\n'));
+ assert.equal(reconcile(updated,events),updated);
+ assert.equal(calendarRows(source(reconcile(updated,[]))).length,0);
+});
+test('event titles resembling TEMPVS syntax remain plain calendar entries',()=>{
+ const state=normalizeArchive({sessions:[]});
+ for(const title of ['Treno 30m','Compito @2h = 1']){
+  const source='Studio +10:00-11:00 -30m\nGoogle Calendar · 10:15–10:45 · '+title;
+  const plan=prepareDailyPlan({source,date:day,blockId:'daily',state});
+  assert.equal(plan.sessions.length,2);
+  assert.equal(plan.records,undefined);
+ }
 });
 test('recurrences, detached changes, skipped dates, all-day and overnight events',()=>{
  const days=[day,next,'2026-11-30'];
@@ -48,45 +56,42 @@ test('imports only selected feeds into existing eligible daily notes, including 
  const importer=new CalendarImport(p,async requested=>{assert.equal(requested,url);return body;});
  await importer.sync();
  assert.ok(files[0].text);assert.ok(files.slice(1).every(f=>!f.text));
- const row=calendarRows(source(files[0].text))[0];
- files[0].text=files[0].text.replace(row.line,changeRow(row.line,row.key,'studio'));
  body=feed(appointment.replaceAll('20261128','20261129'));await importer.sync();
- assert.equal(calendarRows(source(files[1].text))[0].area,'studio');
- files[1].text=files[1].text.replace(calendarRows(source(files[1].text))[0].line,'');
- body=feed(appointment);await importer.sync();
  assert.equal(calendarRows(source(files[0].text)).length,0);
+ assert.equal(calendarRows(source(files[1].text))[0].title,'Consiglio');
+ const snapshot=files.map(f=>f.text);
+ p.calendar.urls.push(url.replace(calendar,'another'));
+ await assert.rejects(importer.sync(),/Aggiornamento calendari interrotto/);
+ assert.deepEqual(files.map(f=>f.text),snapshot);
  assert.throws(()=>calendarAddress('https://example.com/basic.ics'));
 });
 
 test('calendar overlaps with planned and registered daily sessions without consuming their area budget',()=>{
  const state=normalizeArchive({sessions:[]});
- const studio=state.defaults.simple.areas.find(area=>area.name==='Studio');
  const imported=expandCalendar(feed(appointment),calendar,[day]).get(day);
  const markdown=['```TEMPVS','Studio = 2h','10:45 30m Studio [[Greco]]','- [[Latino]] @30m +11:30 @Studio','30m Studio [[Storia]]','```'].join('\n');
- const daily=source(reconcile(markdown,calendar,imported));
- const event=calendarRows(daily)[0];
- const assigned=changeRow(daily,event.key,studio.id);
+ const daily=source(reconcile(markdown,[...imported.values()]));
  let nextId=0;
- const plan=prepareDailyPlan({source:assigned,date:day,blockId:'daily',state,id:()=>String(++nextId)});
+ const plan=prepareDailyPlan({source:daily,date:day,blockId:'daily',state,id:()=>String(++nextId)});
  const registered=plan.records.filter(record=>!record.planned);
- const events=calendarRows(assigned);
+ const events=calendarRows(daily);
  assert.equal(plan.budgets[0].assigned,90*60);
  assert.equal(plan.sessions.length,2);
  assert.equal(registered.length,2);
  assert.deepEqual(agendaTotals(day,plan.sessions,registered,events),{
   byArea:new Map([['Studio',90*60]]),chronological:75*60
  });
- assert.throws(()=>prepareDailyPlan({source:assigned.replace('+11:30','+11:00'),date:day,blockId:'daily',state}),
+ assert.throws(()=>prepareDailyPlan({source:daily.replace('+11:30','+11:00'),date:day,blockId:'daily',state}),
   /sovrappongono/);
 });
 
 test('the chronological total unions timed intervals at midnight and ignores all-day events',()=>{
  const sessions=[{date:day,start:'23:55',end:'00:15',area:'Studio'}];
  const events=calendarRows([
-  'Calendar · 00:05–00:20 · Arrivo <!-- gcal:1 -->',
-  'Calendar · 00:08–00:12 · Promemoria <!-- gcal:2 -->',
-  'Calendar · 23:50–24:00 · Partenza <!-- gcal:3 -->',
-  'Calendar · Tutto il giorno · Festa <!-- gcal:4 -->'
+  'Google Calendar · 00:05–00:20 · Arrivo',
+  'Google Calendar · 00:08–00:12 · Promemoria',
+  'Google Calendar · 23:50–24:00 · Partenza',
+  'Google Calendar · Tutto il giorno · Festa'
  ].join('\n'));
  assert.deepEqual(agendaTotals(next,sessions,[],events),{
   byArea:new Map(),chronological:30*60

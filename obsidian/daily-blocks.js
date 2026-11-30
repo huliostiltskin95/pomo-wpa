@@ -1,4 +1,4 @@
-import {flexibleAllocation} from './plain-syntax.js';
+import {flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {matchBudgetHeading,readableCreditSlots} from './area-register.js';
 import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
@@ -752,10 +752,9 @@ class DailyBlock extends MarkdownRenderChild {
     if(index)code.append('\n');
     if(register && !context.kind && (plannedRows.has(index)||records.some(r=>!r.planned&&r.sourceRow===index)))
      code.createSpan({cls:'tempvs-muted',text:plannedRows.has(index)?'Pianificata · ':'Registrata · '});
-    if(line.startsWith('Calendar · ')&&line.includes(' <!-- gcal:')){
-     const areaId=line.match(/ area:([^ ]+) -->$/)?.[1];
-     const area=this.controller.plugin.config.areas.find(a=>a.id===areaId);
-     code.createSpan({text:line.slice(0,line.lastIndexOf(' <!-- gcal:'))+(area?' · '+area.name:'')});
+    const calendar=matchCalendarEntry(line);
+    if(calendar){
+     code.createSpan({text:'Google Calendar · '+calendar[1]+' · '+calendar[2]});
      continue;
     }
     renderSyntaxLine(code,line,this.controller.plugin.config.areas,(target,newLeaf)=>

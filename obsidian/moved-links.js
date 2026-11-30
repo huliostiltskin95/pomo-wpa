@@ -1,3 +1,5 @@
+import {matchCalendarEntry} from './plain-syntax.js';
+
 // Resolve links against the old location while Obsidian already exposes the new one.
 export function movedTarget(target, oldPath, newPath, sourcePath, resolve) {
   const match = /^([^#]+)(#.*)?$/.exec(target);
@@ -30,10 +32,10 @@ export function movedTarget(target, oldPath, newPath, sourcePath, resolve) {
 }
 
 export function moveBlockLinks(source, move) {
-  return source.replace(/\[\[([^\]|\n]+)(\|[^\]\n]*)?\]\]/g, (original, path, alias = '') => {
+  return source.replace(/[^\r\n]+/g,line=>matchCalendarEntry(line)?line:line.replace(/\[\[([^\]|\n]+)(\|[^\]\n]*)?\]\]/g, (original, path, alias = '') => {
     const next = move(path.trim());
     return next === path.trim() ? original : '[[' + next + alias + ']]';
-  });
+  }));
 }
 
 export function archivedLinkResolver(files, estimates, vaultName) {

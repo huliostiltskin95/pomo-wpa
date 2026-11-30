@@ -1,5 +1,6 @@
 import ICAL from 'ical.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
+import {matchCalendarEntry} from './plain-syntax.js';
 import {isLedger} from './note-ledger.js';
 import {isEstimateSource} from '../core/tempo-estimates.js';
 
@@ -7,11 +8,12 @@ const pad=n=>String(n).padStart(2,'0');
 const clock=d=>pad(d.getHours())+':'+pad(d.getMinutes());
 const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
 const safe=s=>String(s??'').replace(/[\r\n\t]+/g,' ').trim();
-const row=/^Calendar · (Tutto il giorno|\d\d:\d\d–\d\d:\d\d) · (.*?) <!-- gcal:([\w-]+)(?: area:([^ ]+))? -->$/;
+const formatRow=({time,title})=>'Google Calendar · '+time+' · '+title;
 export function calendarRows(source=''){
  return source.split(/\r?\n/).flatMap(line=>{
-  const m=row.exec(line);if(!m)return [];
-  return [{line,time:m[1],title:m[2],key:m[3],area:m[4]||'',minutes:m[1].includes('–')?minutes(m[1].slice(6))-minutes(m[1].slice(0,5)):0}];
+  const match=matchCalendarEntry(line);if(!match)return [];
+  const [,time,title]=match;
+  return [{time,title,minutes:time.includes('–')?minutes(time.slice(6))-minutes(time.slice(0,5)):0}];
  });
 }
 export function calendarAddress(raw){
@@ -59,41 +61,21 @@ export function expandCalendar(ics,calendar,days){
  }
  return result;
 }
-function formatRow(e,area=''){
- return 'Calendar · '+e.time+' · '+e.title+' <!-- gcal:'+e.key+(area?' area:'+area:'')+' -->';
-}
-function seenMarker(calendar){
- return new RegExp('^<!-- tempvs-gcal-seen:'+encode(calendar)+' ([\\w,\\-]*) -->$','m');
-}
-export function reconcile(markdown,calendar,events,priorAreas=new Map(),removed=new Set()){
+const legacyMarker=/^\\?<!-- tempvs-gcal-seen:[\w-]+ [\w,-]* -->[ \t]*(?:\r?\n|$)/gm;
+export function reconcile(markdown,events){
  const blocks=findDailyBlocks(markdown).filter(b=>!isLedger(b.source));
  if(blocks.length>1||findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Controlla i blocchi TEMPVS nella daily.');
- const block=blocks[0],source=block?.source||'',prefix=encode(calendar)+'-';
+ const block=blocks[0],source=block?.source||'';
  if(block&&isEstimateSource(source))throw Error('La daily contiene un blocco di stima.');
- const marker=seenMarker(calendar);
- const old=markdown.match(marker),seen=new Set(old?.[1].split(',').filter(Boolean)||[]);
- const added=new Set(),lines=[];
- for(const line of source.split(/\r?\n/)){
-  const m=row.exec(line);
-  if(!m||!m[3].startsWith(prefix)){lines.push(line);continue;}
-  const e=events.get(m[3]);
-  if(e){lines.push(formatRow(e,m[4]));added.add(e.key);seen.add(e.key);}
-  else seen.delete(m[3]);
- }
- for(const [key,e] of events)if(!added.has(key)&&!seen.has(key)&&!removed.has(key)){lines.push(formatRow(e,priorAreas.get(key)));seen.add(key);}
- const next=lines.join('\n').replace(/^\n(?=Calendar · )/,'');
+ const lines=source?source.split(/\r?\n/).filter(line=>!matchCalendarEntry(line)):[];
+ const next=[...lines,...events.map(formatRow)].join('\n');
  let out=markdown;
- if(next!==source)out=block?replaceDailyBlock(out,block,next):out+'\n\n```TEMPVS\n'+next+'\n```\n';
- const stamp='<!-- tempvs-gcal-seen:'+encode(calendar)+' '+[...seen].join(',')+' -->';
- if(!block&&next&&!findDailyBlocks(out).length)throw Error('Chiudi il blocco di codice aperto nella daily.');
- if(old)return out.replace(marker,stamp);
- return seen.size?out+(out.endsWith('\n')?'\n':'\n\n')+stamp+'\n':out;
-}
-export function changeRow(source,key,area){
- return source.split(/\r?\n/).flatMap(line=>{
-  const m=row.exec(line);if(m?.[3]!==key)return [line];
-  return area===null?[]:[formatRow({time:m[1],title:m[2],key},area)];
- }).join('\n');
+ if(next!==source){
+  const newline=markdown.includes('\r\n')?'\r\n':'\n';
+  out=block?replaceDailyBlock(out,block,next):[out,'','```TEMPVS',next,'```',''].join(newline);
+  if(!block&&!findDailyBlocks(out).length)throw Error('Chiudi il blocco di codice aperto nella daily.');
+ }
+ return out.replace(legacyMarker,'');
 }
 export class CalendarImport {
  constructor(plugin,fetchText){this.plugin=plugin;this.fetchText=fetchText;}
@@ -109,31 +91,31 @@ export class CalendarImport {
    if(day&&day>=p.calendar.since&&p.daily.dailyLocation(day).file?.path===file.path)days.set(day,file);
   }
   if(!days.size)return;
-  const failures=[];
-  for(const raw of p.calendar.urls){
+  const urls=[...p.calendar.urls];
+  if(!urls.length)return;
+  // A complete refresh lets the note store plain event lines without feed identifiers.
+  const calendars=await Promise.all(urls.map(async raw=>{
    try{
     const {url,calendar}=calendarAddress(raw);
-    const events=expandCalendar(await this.fetchText(url),calendar,days.keys());
-    const priorAreas=new Map(),removed=new Set();
-    for(const file of days.values()){
-     const text=await p.daily.readMarkdown(file);
-     const rows=calendarRows(findDailyBlocks(text).find(b=>!isLedger(b.source))?.source);
-     const present=new Set(rows.map(e=>e.key));
-     for(const e of rows)if(e.area)priorAreas.set(e.key,e.area);
-     for(const key of text.match(seenMarker(calendar))?.[1].split(',')||[])
-      if(key&&!present.has(key))removed.add(key);
-    }
-    for(const [day,file] of days){
-     if(p.daily.destroyed||!p.calendar.urls.includes(raw))break;
-     await p.daily.queue(async()=>{
-      if(p.daily.destroyed||p.app.vault.getAbstractFileByPath(file.path)!==file)return;
-      const before=await p.daily.readMarkdown(file);
-      const after=reconcile(before,calendar,events.get(day),priorAreas,removed);
-      if(after!==before)await p.daily.replaceAllocationText(file,before,after);
-     });
-    }
-   }catch{failures.push(calendarAddress(raw).calendar);}
+    return expandCalendar(await this.fetchText(url),calendar,days.keys());
+   }catch{
+    throw Error('Aggiornamento calendari interrotto. Verifica gli indirizzi iCal e riprova.');
+   }
+  }));
+  const current=()=>!p.daily.destroyed&&urls.length===p.calendar.urls.length&&urls.every((url,i)=>url===p.calendar.urls[i]);
+  let failures=0;
+  for(const [day,file] of days){
+   if(!current())return;
+   const events=calendars.flatMap(feed=>[...feed.get(day).values()]);
+   try{
+    await p.daily.queue(async()=>{
+     if(!current()||p.app.vault.getAbstractFileByPath(file.path)!==file)return;
+     const before=await p.daily.readMarkdown(file);
+     const after=reconcile(before,events);
+     if(current()&&after!==before)await p.daily.replaceAllocationText(file,before,after);
+    });
+   }catch{failures++;}
   }
-  if(failures.length)throw Error('Aggiornamento incompleto per '+failures.length+' calendari. Verifica i link e riprova dopo il salvataggio delle note.');
+  if(failures)throw Error('Salva le note giornaliere interessate e riprova. Note da verificare: '+failures+'.');
  }
 }

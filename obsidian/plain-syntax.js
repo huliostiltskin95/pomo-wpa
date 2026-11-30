@@ -26,7 +26,11 @@ export function expandRange(line) {
   return line.replace(range, '$1 +$2 -$3');
 }
 
-export const isReminder = line => /^Calendar · .* <!-- gcal:[\w-]+(?: area:[^ ]+)? -->$/.test(line) || /^\s*\[\[[^\[\]\n|]+(?:\|[^\[\]\n]+)?\]\]\s*$/.test(line);
+const calendarTime = String.raw`(Tutto il giorno|\d\d:\d\d–\d\d:\d\d)`;
+const calendarEntry = new RegExp('^Google Calendar · '+calendarTime+' · (.+)$');
+const legacyCalendarEntry = new RegExp('^Calendar · '+calendarTime+String.raw` · (.*?) <!-- gcal:[\w-]+(?: area:[^ ]+)? -->$`);
+export const matchCalendarEntry = line => calendarEntry.exec(line) || legacyCalendarEntry.exec(line);
+export const isReminder = line => Boolean(matchCalendarEntry(line)) || /^\s*\[\[[^\[\]\n|]+(?:\|[^\[\]\n|]+)?\]\]\s*$/.test(line);
 
 // An explicit @area distinguishes a flexible allocation from credited time.
 export function flexibleAllocation(line) {
