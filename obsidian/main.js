@@ -385,6 +385,7 @@ class TempvsView extends ItemView {
     const binding=Object.values(plugin.dailyNotes||{}).find(b=>b.date===this.day);
     const events=calendarRows(binding?.source);
     const budgets=binding?.budgets||[];
+    for(const warning of binding?.warnings||[])list.createEl('p',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
     for(const b of budgets){
       const difference=b.seconds-b.assigned;
       list.createEl('p',{text:b.area+' · '+readableDuration(b.assigned)+' su '+readableDuration(b.seconds)+

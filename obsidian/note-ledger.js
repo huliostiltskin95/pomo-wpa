@@ -45,3 +45,81 @@ export function updateLedger(markdown,totals){
  const nl=markdown.includes('\r\n')?'\r\n':'\n';
  return markdown+(markdown.endsWith(nl)?nl:nl+nl)+'```TEMPVS'+nl+lines.join(nl)+nl+'```'+nl;
 }
+
+
+// Find real ATX headings, never examples inside fenced code or YAML.
+export function ledgerHeadings(markdown){
+ const lines=markdown.match(/[^\n]*\n|[^\n]+$/g)||[];
+ const headings=[];let offset=0,fence=null,yaml=false;
+ for(const [index,raw] of lines.entries()){
+  const line=raw.replace(/\r?\n$/,'');
+  if(index===0&&/^---\s*$/.test(line))yaml=true;
+  else if(yaml){if(/^(?:---|\.\.\.)\s*$/.test(line))yaml=false;}
+  else if(fence){if(new RegExp('^ {0,3}'+fence.char+'{'+fence.length+',}\\s*$').test(line))fence=null;}
+  else{
+   const marker=line.match(/^ {0,3}(\x60{3,}|~{3,})/);
+   if(marker)fence={char:marker[1][0],length:marker[1].length};
+   else{
+    const h=line.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/);
+    if(h)headings.push({level:h[1].length,name:h[2].replace(/[ \t]+#+[ \t]*$/,'').trim(),line:index,start:offset,end:offset+raw.length});
+   }
+  }
+  offset+=raw.length;
+ }
+ return headings;
+}
+const sectionKey=name=>name.trim().normalize('NFC').toLowerCase();
+
+// Whole-file credits remain available in the pre-heading ledger. Section
+// ledgers use exact heading links only, independently of sibling ledgers.
+export function updateSectionLedgers(markdown,totals,sections=new Map()){
+ const blocks=findDailyBlocks(markdown,true);
+ if(blocks.length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiornare il totale.');
+ const headings=ledgerHeadings(markdown);
+ if(!headings.length)return updateLedger(markdown,totals);
+ const ledgers=blocks.filter(b=>isLedger(b.source));
+ const sectionTotals=new Map();
+ for(const [name,areas] of sections){
+  if(!name)continue;
+  const key=sectionKey(name),values=sectionTotals.get(key)||new Map();
+  for(const [area,seconds] of areas)values.set(area,(values.get(area)||0)+seconds);
+  sectionTotals.set(key,values);
+ }
+ const unique=name=>headings.filter(h=>sectionKey(h.name)===name).length===1;
+ const title=headings.filter(h=>h.level===1).length===1&&headings[0].level===1?headings[0]:null;
+ const titleKey=title?sectionKey(title.name):null;
+ const edits=[],seen=new Set();
+ const nl=markdown.includes('\r\n')?'\r\n':'\n';
+ const fenced=source=>'~~~TEMPVS\n'+source+'\n~~~\n';
+ for(const block of ledgers){
+  const heading=headings.filter(h=>h.line<block.lineStart).at(-1);
+  const key=heading?sectionKey(heading.name):'';
+  if(seen.has(key)||heading&&!unique(key))throw Error('Heading TEMPVS ambiguo o più registri T: sotto lo stesso heading: '+(heading?.name||'nota'));
+  seen.add(key);
+  const areas=heading&&heading!==title?(sectionTotals.get(key)||new Map()):totals;
+  const updated=updateLedger(fenced(block.source),areas);
+  const source=findDailyBlocks(updated)[0].source;
+  if(source!==block.source.replace(/\r\n/g,'\n'))edits.push({at:block.start,block,source});
+ }
+ function insert(at,areas){
+  if(!areas.size)return;
+  const source=findDailyBlocks(updateLedger('',areas))[0]?.source;
+  if(!source)return;
+  const fence=String.fromCharCode(96).repeat(3);
+  edits.push({at,text:(at>0&&!markdown.slice(0,at).endsWith('\n')?nl:'')+nl+fence+'TEMPVS'+nl+source.replace(/\r?\n/g,nl)+nl+fence+nl+nl});
+ }
+ for(const [key,areas] of sectionTotals){
+  if(seen.has(key)||!unique(key)||key===titleKey)continue;
+  const heading=headings.find(h=>sectionKey(h.name)===key);
+  insert(heading.end,areas);
+ }
+ // Unqualified links (and unresolved headings) must not be assigned to an
+ // arbitrary subsection. A single leading H1 is the whole-note title.
+ const unmatched=[...sectionTotals.keys()].some(key=>!unique(key));
+ if(!seen.has('')&&!(titleKey&&seen.has(titleKey))&&(sections.get('')?.size||unmatched||sectionTotals.has(titleKey)||(!sectionTotals.size&&totals.size))&&!blocks.some(b=>isActivitySource(b.source)))insert(title?title.end:headings[0].start,totals);
+ let result=markdown;
+ for(const edit of edits.sort((a,b)=>b.at-a.at)){
+  result=edit.block?replaceDailyBlock(result,edit.block,edit.source):result.slice(0,edit.at)+edit.text+result.slice(edit.at);
+ }
+ return result;
+}

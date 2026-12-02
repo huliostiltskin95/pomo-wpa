@@ -3,7 +3,7 @@ import {matchBudgetHeading,readableCreditSlots} from './area-register.js';
 import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {creditedWork} from './daily-register.js';
-import {isLedger,updateLedger} from './note-ledger.js';
+import {isLedger,updateSectionLedgers} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
 import {movedTarget,moveBlockLinks,archivedLinkResolver} from './moved-links.js';
 import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-estimates.js';
@@ -360,20 +360,20 @@ export class DailyBlocks {
  async syncLedgers(forcePath){
   const {app,state}=this.plugin,vault=app.vault;
   if(!vault?.process||this.indexing||this.unreadDays?.size)return;
-  const totals=new Map();
-  creditedWork(state,(path,source)=>this.resolveCreditPath(path,source),id=>this.bindings[id]?.path,totals,{dailyOnly:true,partialDays:this.partialDays});
+  const totals=new Map(),sections=new Map();
+  creditedWork(state,(path,source)=>this.resolveCreditPath(path,source),id=>this.bindings[id]?.path,totals,{dailyOnly:true,partialDays:this.partialDays,bySection:sections});
   const paths=forcePath?[forcePath]:new Set([...totals.keys(),...this.ledgerVersions.keys()]);
   for(const path of paths){
-   const areas=totals.get(path)||new Map(),version=JSON.stringify([...areas]);
+   const areas=totals.get(path)||new Map(),sectionAreas=sections.get(path)||new Map(),version=JSON.stringify([[...areas],[...sectionAreas].map(([key,value])=>[key,[...value]])]);
    if(!forcePath&&version===this.ledgerVersions.get(path))continue;
    const file=vault.getAbstractFileByPath(path);
    if(file?.extension!=='md'||file.path!==path){this.ledgerVersions.delete(path);continue;}
    try{
     const markdown=await this.readMarkdown(file);
-    if(updateLedger(markdown,areas)!==markdown){
+    if(updateSectionLedgers(markdown,areas,sectionAreas)!==markdown){
      await vault.process(file,current=>{
       if(current!==markdown)throw Error('Modifica in corso: attendo il salvataggio della nota.');
-      return updateLedger(current,areas);
+      return updateSectionLedgers(current,areas,sectionAreas);
      });
     }
     this.ledgerVersions.set(path,version);
@@ -450,14 +450,15 @@ export class DailyBlocks {
   }
   return this.plugin.app.vault.read(file);
  }
- async context(path,renderSource){
+ async context(path,renderSource,lineStart){
   const file=this.plugin.app.vault.getAbstractFileByPath(path);
   if(!file||file.extension!=='md')throw Error('La nota Markdown non è più disponibile.');
   const markdown=await this.readMarkdown(file),blocks=findDailyBlocks(markdown);
   if(findDailyBlocks(markdown,true).length!==blocks.length || !blocks.length && this.bindingId(path) && /^ {0,3}(?:`{1,2}|~{1,2})(?:tempvs|tempus)\s*$/im.test(markdown))
    throw Error('Chiudi il blocco TEMPVS. La giornata valida resta in uso.');
-  const ledger=blocks.find(b=>isLedger(b.source));
-  if(ledger&&(blocks.length===1||isLedger(renderSource)))return {file,block:ledger,markdown,kind:'ledger'};
+  const ledgers=blocks.filter(b=>isLedger(b.source));
+  const ledger=ledgers.find(b=>b.lineStart===lineStart)||ledgers.find(b=>b.source===renderSource)||ledgers[0];
+  if(ledger&&(ledgers.length===blocks.length||isLedger(renderSource)))return {file,block:ledger,markdown,kind:'ledger'};
   const plans=blocks.filter(b=>!isLedger(b.source));
   if(!plans.length){
    const value=this.plugin.app.metadataCache?.getFileCache(file)?.frontmatter?.tempvs;
@@ -474,7 +475,7 @@ export class DailyBlocks {
   return {file,block,date,markdown};
  }
  async locate(child){
-  const context=await this.context(child.ctx.sourcePath,child.source);
+  const context=await this.context(child.ctx.sourcePath,child.source,child.ctx.getSectionInfo?.(child.containerEl)?.lineStart);
   if(!context)throw Error('Blocco TEMPVS non trovato.');
   return context;
  }
@@ -603,7 +604,7 @@ export class DailyBlocks {
      applyDailyPlan(this.plugin.state,checked);
      this.plugin.restoreTimerFlags?.(this.plugin.state.sessions,existing);
      this.plugin.state=normalizeArchive(this.plugin.state);
-     this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,unusedMinutes:fresh.unusedMinutes};
+     this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,warnings:fresh.warnings,unusedMinutes:fresh.unusedMinutes};
     });
    }catch(error){
     if(previousBinding)this.bindings[prepared.blockId]=previousBinding;else delete this.bindings[prepared.blockId];
@@ -769,6 +770,7 @@ class DailyBlock extends MarkdownRenderChild {
     const planned=rows.filter(row=>row.planned),registered=rows.filter(row=>!row.planned);
     const summary=(planned.length?minutes(planned)+' min pianificati · ':'')+minutes(registered)+' min registrati, pause comprese';
     el.createEl('small',{text:error||summary,attr:{role:error?'alert':'status'}});
+    if(!error)for(const warning of binding?.warnings||[])el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
     const legacy=lines.map(matchBudgetHeading).find(heading=>heading?.legacy);
     if(legacy&&!error)el.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
     return;

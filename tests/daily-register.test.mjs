@@ -195,3 +195,51 @@ test('inizi separati da spazi con ore o ore e minuti',()=>{
  assert.throws(()=>plan('+1560 +18'),/inizio/);
  assert.throws(()=>plan('+15 +1530'),/sovrappongono/);
 });
+
+
+test('sottorighe numerate: orari indipendenti, intervalli di sessioni e lacune',()=>{
+ const state=normalizeArchive({sessions:[]}),areas=state.defaults.simple.areas;
+ const source='- [[Nota]] @4h = 4\n  - 1 +13:00\n  - 2-3 +18:00\n  - 4 +20:00';
+ let id=0;
+ const plan=source=>prepareDailyPlan({state,source,date:'2099-12-01',blockId:'daily',id:()=>String(++id)});
+ const full=plan(source);
+ assert.deepEqual(full.records.map(r=>[r.sessionNumber,r.start,r.end,r.minutes]),[[1,'13:00','14:00',60],[2,'18:00','19:00',60],[3,'19:00','20:00',60],[4,'20:00','21:00',60]]);
+ assert.equal(full.warnings.length,0);
+ const partial=plan('- [[Nota]] @4h = 4\n\t- 3 +18:00\n  - 1 +13:00\n  - 2');
+ assert.deepEqual(partial.records.map(r=>r.start),['13:00',null,'18:00',null]);
+ assert.equal(partial.records.reduce((n,r)=>n+r.minutes,0),240);
+ assert.ok(partial.warnings.some(w=>w.includes('2 sessioni senza orario')));
+ const malformed=plan(source+'\n  - 5 +22:00\n  - 1 +12:00');
+ assert.equal(malformed.records.length,4);assert.equal(malformed.records[0].start,'13:00');
+ assert.ok(malformed.warnings.some(w=>w.includes('Numerazione fuori')));
+ assert.ok(malformed.warnings.some(w=>w.includes('più volte')));
+ const conflict=plan('- [[Nota]] @2h = 2\n  - 1 +13:00\n  - 2 +13:30');
+ assert.equal(conflict.records.length,2);assert.equal(conflict.sessions.length,1);
+ assert.ok(conflict.warnings.some(w=>w.includes('sovrapposta')));
+ const midnight=plan('- [[Nota]] @2h = 2\n  - 1-2 +23:30');
+ assert.deepEqual(midnight.records.map(r=>[r.date,r.start]),[['2099-12-01','23:30'],['2099-12-02','00:30']]);
+ const inline=parseAreaRegister('- [[Nota]] @4h = 4 +13 +18',areas);
+ assert.deepEqual(inline.slots.map(s=>s.start),['13:00','18:00',null,null]);
+});
+
+test('totali T: per heading, alias, sommario H1 e conservazione delle stime',async()=>{
+ const {updateSectionLedgers}=await import('../obsidian/note-ledger.js');
+ const state=normalizeArchive({sessions:[]});let id=0;
+ const source='- [[Libro#Lettura|Leggi]] @2h = 2\n- [[Libro#Rielaborazione]] @1h = 2\n- [[Libro]] @30m = 1';
+ const plan=prepareDailyPlan({state,source,date:'2099-12-01',blockId:'daily',id:()=>String(++id)});
+ applyDailyPlan(state,plan);
+ const totals=new Map(),sections=new Map();
+ creditedWork(state,p=>p+'.md',()=> 'daily.md',totals,{dailyOnly:true,bySection:sections});
+ const book=totals.get('Libro.md'),perHeading=sections.get('Libro.md');
+ assert.equal(book.get(plan.records[0].area),12600);
+ const fence=String.fromCharCode(96).repeat(3),area=plan.records[0].area;
+ const md=['# Libro',fence+'TEMPVS','T: 0h @'+area,fence,'## Lettura',fence+'TEMPVS','T: 0/7h @'+area,fence,'## Rielaborazione',fence+'TEMPVS','T: 0/4h @'+area,fence,''].join('\n');
+ const updated=updateSectionLedgers(md,book,perHeading);
+ assert.ok(updated.includes('T: 210m @'+area));
+ assert.ok(updated.includes('T: 2/7h @'+area));
+ assert.ok(updated.includes('T: 1/4h @'+area));
+ assert.equal(updateSectionLedgers(updated,book,perHeading),updated);
+ const corrected=updateSectionLedgers(updated,new Map(),new Map());
+ assert.ok(corrected.includes('T: 0/7h @'+area));
+ assert.ok(corrected.includes('T: 0/4h @'+area));
+});

@@ -240,3 +240,17 @@ Ogni quota è registrata subito per intero, pause comprese. Le prime tre note ri
 L’orario sull’area avvia una sequenza. Una riga come `- 16:00 [[Fisica]]` fissa un nuovo inizio e le sessioni successive proseguono da lì. Una riga con il solo trattino lascia la quota all’area. I minuti indivisibili sono distribuiti sulle prime sessioni. Il timer segue gli intervalli con orario. Il registro conserva la durata dichiarata anche con Obsidian chiuso.
 
 Modificare la durata, il numero di quote o un wikilink aggiorna i totali. Le note senza stima compaiono nel pannello con il tempo svolto. Per una stima facoltativa si può usare la proprietà YAML `tempvs: 8h` oppure il blocco di stima `@8h`.
+
+
+## Sessioni numerate e totali per heading (0.8.7)
+
+```tempvs
+- [[Nota]] @4h = 4
+  - 1 +13:00
+  - 2-3 +18:00
+  - 4 +20:00
+```
+
+Le sottorighe non aggiungono durata: assegnano l'inizio a cicli già dichiarati. Un intervallo di numeri usa cicli consecutivi; un numero senza orario è valido. Lacune, numeri fuori intervallo, duplicati e conflitti sono segnalati senza cancellare il resto del registro. Un conflitto di sottoriga mantiene l'orario nel testo, ma non crea un secondo timer sovrapposto. Per scrivere elenchi nel blocco: Invio continua la lista, Tab indenta, Maiusc+Tab riduce il rientro; Invio su un elemento vuoto risale di un livello.
+
+I registri `T:` seguono l'heading superiore, con un H1 iniziale unico come sommario dell'intera nota. Un collegamento `[[Nota#Heading|Alias]]` alimenta il registro della sezione e il totale globale, mentre `[[Nota]]` alimenta solo il totale globale. Le stime dopo la barra sono conservate. Non vengono attribuiti crediti a heading omonimi o non risolti. La nota quotidiana resta l'unica fonte dei tempi.

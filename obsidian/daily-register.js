@@ -48,8 +48,8 @@ export function parseRegister(source,areas){
 
 export function registerPlan({source,date,blockId,state,id,planningKey}){
  const areas=state.defaults.simple.areas;
- const {slots,budgets}=isAreaRegister(source)?parseAreaRegister(source,areas):{slots:parseRegister(source,areas),budgets:[]};
- const sessions=[],records=[],claimed=new Set();
+ const {slots,budgets,warnings=[]}=isAreaRegister(source)?parseAreaRegister(source,areas):{slots:parseRegister(source,areas),budgets:[]};
+ let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
  const previous=state.history.filter(h=>h.registerBlock===blockId);
  for(const [index,slot] of slots.entries()){
   const day=new Date(date+'T12:00:00');day.setDate(day.getDate()+(slot.dayOffset||0));
@@ -69,6 +69,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   claimed.add(sessionId);
   const record={sessionId,registerBlock:blockId,noteBlockId:blockId,slotIndex:index,date:dayText,registerDay:date,sourceRow:slot.sourceRow,
    title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime&&start.getSeconds()?startTime+':'+String(start.getSeconds()).padStart(2,'0'):startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
+  if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
   const chosenCycle=slot.cycleMinutes!==undefined?grossCycle(slot.cycleMinutes):null;
   if(slot.start){
@@ -85,9 +86,20 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   }
  }
  const other=state.sessions.filter(s=>!claimed.has(s.id)&&s.noteBlockId!==blockId&&!s.dailyRetired&&!s.manualSuperseded);
- if(hasSessionOverlaps(sessions)||sessions.some(s=>other.some(t=>sessionsOverlap(s,t))))throw Error('Gli orari si sovrappongono. Correggi gli intervalli indicati.');
+ const ordinary=sessions.filter(s=>!numbered.has(s.id));
+ if(hasSessionOverlaps(ordinary)||ordinary.some(s=>other.some(t=>sessionsOverlap(s,t))))throw Error('Gli orari si sovrappongono. Correggi gli intervalli indicati.');
+ const accepted=[...ordinary];
+ for(const session of sessions.filter(s=>numbered.has(s.id))){
+  if([...other,...accepted].some(s=>sessionsOverlap(session,s))){
+   const record=records.find(r=>r.sessionId===session.id);
+   warnings.push('Riga '+(record.sourceRow+1)+': sessione '+record.sessionNumber+' sovrapposta; orario conservato nella nota, timer non attivato.');
+   record.conflict=true;
+  }else accepted.push(session);
+ }
+ const acceptedIds=new Set(accepted.map(s=>s.id));
+ sessions=sessions.filter(s=>acceptedIds.has(s.id));
  const removeIds=state.sessions.filter(s=>s.noteBlockId===blockId&&!sessions.some(t=>t.id===s.id)).map(s=>s.id);
- return {source,date,blockId,planningKey,sessions,records,budgets,removeIds,retainedIds:[],unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
+ return {source,date,blockId,planningKey,sessions,records,budgets,warnings,removeIds,retainedIds:[],unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
 }
 
 export function applyRegister(state,plan){
@@ -107,13 +119,20 @@ export function applyRegister(state,plan){
 }
 
 // Build both views from one row per session. History also holds slots without a clock.
-export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedIntervals=true,dailyOnly=false,partialDays=[]}={}){
+export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedIntervals=true,dailyOnly=false,partialDays=[],bySection}={}){
  const totals=new Map(),records=new Map(state.history.map(h=>[h.sessionId,h]));
  for(const s of state.sessions)if(!records.get(s.id)?.registerBlock||records.get(s.id)?.planned)records.set(s.id,s);
  const estimates=state.defaults.simple.noteEstimates||{};
  const add=(path,seconds,source,area)=>{
   if(!path||!(seconds>0))return;
-  const target=path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
+  const hash=path.indexOf('#'),target=hash<0?path:path.slice(0,hash),key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
+  if(bySection&&area){
+   const section=hash<0?'':path.slice(hash+1).trim().normalize('NFC');
+   if(!bySection.has(key))bySection.set(key,new Map());
+   const sections=bySection.get(key);
+   if(!sections.has(section))sections.set(section,new Map());
+   const values=sections.get(section);values.set(area,(values.get(area)||0)+seconds);
+  }
   if(byArea&&area){
    if(!byArea.has(key))byArea.set(key,new Map());
    const rows=byArea.get(key);rows.set(area,(rows.get(area)||0)+seconds);

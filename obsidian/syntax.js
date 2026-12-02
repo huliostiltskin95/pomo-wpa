@@ -3,6 +3,13 @@ import {timeFirstArea} from './plain-syntax.js';
 // Offsets refer to the original line so rendering never rewrites Markdown.
 const tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?:-\d{2}:\d{2})?|\bx\d+\b|=\s*\d+|\b\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
 export function syntaxTokens(line){
+  const numbered=/^([ \t]+)(-)(\s*)(\d+(?:\s*[-–]\s*\d+)?)(?:\s+(\+\d\d:\d\d))?\s*$/.exec(line);
+  if(numbered){
+    const from=numbered[1].length,countStart=from+1+numbered[3].length;
+    const result=[{from,to:from+1,kind:'punctuation'},{from:countStart,to:countStart+numbered[4].length,kind:'count'}];
+    if(numbered[5]){const start=line.lastIndexOf(numbered[5]);result.push({from:start,to:start+numbered[5].length,kind:'time'});}
+    return result;
+  }
   const budget=matchBudgetHeading(line);
   if(budget&&!budget.legacy){
     const from=line.search(/\S/);

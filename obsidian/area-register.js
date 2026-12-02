@@ -23,7 +23,7 @@ function appendCycles(slots,slot,seconds,count,starts=[]){
  for(let i=0;i<count;i++){
   const duration=Math.floor(seconds/count)+Number(i<seconds%count);
   if(starts.length>1){
-   slots.push({...slot,start:starts[i],minutes:duration/60,offset:0});
+   slots.push({...slot,start:starts[i]||null,minutes:duration/60,offset:0});
   }else{
    slots.push({...slot,minutes:duration/60,offset});
   }
@@ -43,7 +43,7 @@ function appendTimedSlots(output,match,budget,areas,sourceRow){
    if(!match)throw Error('Indica ogni inizio con +HH o +HHMM, per esempio +15 +1830.');
    return match[1]+':'+(match[2]||'00');
   });
-  if(starts.length!==1&&starts.length!==Number(count))throw Error('Indica un solo inizio oppure uno per ciascuna sessione.');
+  if(starts.length>Number(count))throw Error('Indica al massimo un inizio per ciascuna sessione.');
   appendCycles(output,{area:area.name,areaId:area.id,linkedNotes,sourceRow,start:starts[0],showEnd:starts.length>1},secondsOf(value,unit),Number(count),starts);
   return;
  }
@@ -95,10 +95,17 @@ function suggestion(line){
  return area?area[1]+' = '+area[2]+area[3]:'- [[Nota]] @1h = 2 +14:00';
 }
 export function parseAreaRegister(source,areas){
- const budgets=[],slots=[];let budget;
+ const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
   const line=expandDailyLine(raw.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
+  const sub=/^([ \t]+)-\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s*$/.exec(raw);
+  if(sub){
+   if(parent===null){warnings.push('Riga '+(index+1)+': sottoriga senza attività superiore.');continue;}
+   const list=numbered.get(parent)||[];list.push({index,first:Number(sub[2]),last:Number(sub[3]||sub[2]),start:sub[4]});numbered.set(parent,list);continue;
+  }
+  if(/^\s+-\s*\d/.test(raw)){warnings.push('Riga '+(index+1)+': usa - 1 +13:00 oppure - 2-3 +18:00.');continue;}
   if(isReminder(line)||!line||/^date:\s*\d{4}-\d\d-\d\d$/i.test(line)||/^<!-- tempvs-block:[\w-]+ -->$/.test(line))continue;
+  parent=null;
   try{
    const heading=matchBudgetHeading(line);
    if(heading){
@@ -109,7 +116,7 @@ export function parseAreaRegister(source,areas){
     budgets.push(budget);continue;
    }
    const timed=line.match(timedTask);
-   if(timed){appendTimedSlots(slots,timed,budget,areas,index);continue;}
+   if(timed){appendTimedSlots(slots,timed,budget,areas,index);parent=index;const group=slots.filter(s=>s.sourceRow===index);const missing=group.filter(s=>!s.start).length;if(missing)warnings.push('Riga '+(index+1)+': '+missing+' sessioni senza orario.');continue;}
    const planned=line.match(plannedTask);
    if(planned){
     const [,link,value,unit,start,secondsPart,cycle,focus,pause,nextDay,explicitArea]=planned;
@@ -151,15 +158,40 @@ export function parseAreaRegister(source,areas){
    const [,link,value,unit,countText]=task,linkedNotes=noteLinks(link);
    if(!linkedNotes.length)throw Error('Indica una nota tra parentesi quadre doppie.');
    const seconds=secondsOf(value,unit),count=Number(countText??1);
-   appendCycles(slots,{area:area.name||area.area,areaId:area.id||area.areaId,sourceRow:index,linkedNotes,start:task[5]||null},seconds,count);
+   appendCycles(slots,{area:area.name||area.area,areaId:area.id||area.areaId,sourceRow:index,linkedNotes,start:task[5]||null},seconds,count);parent=index;
   }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
+ }
+ // Subrows assign existing cycles; no extra duration is generated.
+ for(const [row,items] of numbered){
+  const group=slots.filter(slot=>slot.sourceRow===row),assigned=new Set();
+  for(const [i,slot] of group.entries()){
+   slot.numbered=true;slot.sessionNumber=i+1;
+   // An explicit child list replaces the implicit continuous start for this row.
+   slot.start=null;slot.offset=0;slot.dayOffset=0;delete slot.end;slot.showEnd=true;
+  }
+  for(const item of items){
+   const warn=message=>warnings.push('Riga '+(item.index+1)+': '+message);
+   if(item.first<1||item.last<item.first||item.last>group.length){warn('Numerazione fuori dalle '+group.length+' sessioni dichiarate.');continue;}
+   let elapsed=0;
+   for(let n=item.first;n<=item.last;n++){
+    const slot=group[n-1];
+    if(assigned.has(n)){warn('Sessione '+n+' indicata più volte.');}
+    else{
+     assigned.add(n);
+     if(item.start){slot.start=item.start;slot.offset=elapsed;}
+    }
+    elapsed+=Math.round(slot.minutes*60);
+   }
+  }
+  const missing=group.filter(slot=>!slot.start).length;
+  if(missing)warnings.push('Riga '+(row+1)+': '+missing+' sessioni senza orario su '+group.length+'.');
  }
  const byArea=new Map(budgets.map(item=>[item.areaId,item]));
  for(const slot of slots){
   const target=byArea.get(slot.areaId);
   if(target)target.assigned+=Math.round(slot.minutes*60);
  }
- return {budgets,slots};
+ return {budgets,slots,warnings};
 }
 
 // A malformed agenda can still contain independent, unambiguous study entries.
@@ -167,11 +199,15 @@ export function readableCreditSlots(source,areas){
  if(!isAreaRegister(source))return [];
  const slots=[];
  let heading='';
- for(const line of source.split(/\r?\n/)){
+ const lines=source.split(/\r?\n/);
+ for(let i=0;i<lines.length;i++){
+  const line=lines[i];
   if(matchBudgetHeading(line)){heading=line;continue;}
   if(!line.includes('[['))continue;
+  const group=[line];
+  while(i+1<lines.length&&/^\s+-\s*\d/.test(lines[i+1]))group.push(lines[++i]);
   try{
-   slots.push(...parseAreaRegister([heading,line].join('\n'),areas).slots);
+   slots.push(...parseAreaRegister([heading,...group].join('\n'),areas).slots);
   }catch{
    // Keep the planner's original error. Never infer a duration from an invalid row.
   }
