@@ -1,4 +1,4 @@
-import {findDailyBlocks} from './daily-plan.js';
+import {physicalDailyBlocks} from './daily-plan.js';
 import {syntaxTokens,wikiTokens} from './syntax.js';
 
 export function syntaxExtension(){
@@ -10,7 +10,7 @@ export function syntaxExtension(){
     }
     rebuild(view,documentChanged){
       const doc=view.state.doc;
-      if(documentChanged)this.blocks=findDailyBlocks(doc.toString(),true);
+      if(documentChanged)this.blocks=physicalDailyBlocks(doc.toString(),true);
       const marks=[];
       for(const block of this.blocks){
         for(const visible of view.visibleRanges){

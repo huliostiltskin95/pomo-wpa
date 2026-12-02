@@ -1,3 +1,4 @@
+import {isLedger as isLedgerSource} from './note-ledger.js';
 import {isReminder} from './plain-syntax.js';
 import {expandRange,usesTimeRange} from './plain-syntax.js';
 import {isRegister,registerPlan,applyRegister} from './daily-register.js';
@@ -35,23 +36,53 @@ export function resolveDailyDate(source,file,{format='YYYY-MM-DD',moment,frontma
  throw Error('Data della daily note non riconosciuta. Aggiungi «date: YYYY-MM-DD» al blocco TEMPVS.');
 }
 // Parse only top-level fences; never interpret an example inside another code fence.
-export function findDailyBlocks(markdown,includeUnclosed=false,language=/^(tempvs|tempus)$/i){
+const dailyLanguage=/^(tempvs|tempus)$/i;
+export function physicalDailyBlocks(markdown,includeUnclosed=false,language=dailyLanguage){
  const lines=markdown.match(/[^\n]*\n|[^\n]+$/g)||[];let fence=null,offset=0;const blocks=[];
  for(let i=0;i<lines.length;i++){
   const line=lines[i].replace(/\r?\n$/,'');
   if(!fence){
    const match=line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/);
-   if(match){fence={char:match[1][0],length:match[1].length,start:offset+lines[i].length,line:i,isTempvs:language.test(match[2].trim())};}
+   if(match){
+    const header=language===dailyLanguage && /^(?:tempvs|tempus)\s+@(.+?)\s*=\s*(\d+(?:[.,]\d+)?[hms])$/i.exec(match[2].trim());
+    fence={heading:header ? header[1].trim()+' = '+header[2] : null,char:match[1][0],length:match[1].length,start:offset+lines[i].length,line:i,isTempvs:!!header||language.test(match[2].trim())};}
   }else if(new RegExp('^ {0,3}'+fence.char+'{'+fence.length+',}\\s*$').test(line)){
-   if(fence.isTempvs)blocks.push({start:fence.start,end:offset,lineStart:fence.line,source:markdown.slice(fence.start,offset).replace(/\r?\n$/,'')});
+   if(fence.isTempvs)blocks.push({heading:fence.heading,start:fence.start,end:offset,lineStart:fence.line,source:markdown.slice(fence.start,offset).replace(/\r?\n$/,'')});
    fence=null;
   }
   offset+=lines[i].length;
  }
- if(includeUnclosed&&fence?.isTempvs)blocks.push({start:fence.start,end:markdown.length,lineStart:fence.line,source:markdown.slice(fence.start)});
+ if(includeUnclosed&&fence?.isTempvs)blocks.push({heading:fence.heading,start:fence.start,unclosed:true,end:markdown.length,lineStart:fence.line,source:markdown.slice(fence.start)});
  return blocks;
 }
+// The planning engine binds one agenda per day. Preserve physical offsets for edits.
+export function findDailyBlocks(markdown,includeUnclosed=false,language=dailyLanguage){
+ const blocks=physicalDailyBlocks(markdown,includeUnclosed,language);
+ const scoped=blocks.filter(block=>block.heading && !block.unclosed);
+ if(!scoped.length)return blocks;
+ const legacy=blocks.filter(block=>!block.heading && !block.unclosed && !isLedgerSource(block.source));
+ if(legacy.length>1)return blocks;
+ const parts=[...legacy,...scoped];
+ const source=parts.map(part=>part.heading?[part.heading,part.source].join('\n'):part.source).join('\n');
+ return [{...parts[0],parts,source},...blocks.filter(block=>!parts.includes(block))];
+}
 export function replaceDailyBlock(markdown,block,source){
+ if(block.parts){
+  const lines=source.replace(/\r\n/g,'\n').split('\n');
+  let cursor=0;
+  const edits=[];
+  for(const [index,part] of block.parts.entries()){
+   if(part.heading && lines[cursor++]!==part.heading)throw Error('Modifica il budget nell’intestazione del blocco TEMPVS.');
+   const next=block.parts[index+1];
+   const end=next?lines.indexOf(next.heading,cursor):lines.length;
+   if(end<cursor)throw Error('Le intestazioni delle aree TEMPVS sono cambiate.');
+   const body=lines.slice(cursor,end).join('\n');
+   if(body!==part.source.replace(/\r\n/g,'\n'))edits.push({part,body});
+   cursor=end;
+  }
+  for(const {part,body} of edits.sort((a,b)=>b.part.start-a.part.start))markdown=replaceDailyBlock(markdown,part,body);
+  return markdown;
+ }
  const newline=markdown.includes('\r\n')?'\r\n':'\n';
  return markdown.slice(0,block.start)+source.replace(/\r?\n/g,newline)+newline+markdown.slice(block.end);
 }

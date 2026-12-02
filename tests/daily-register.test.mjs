@@ -243,3 +243,19 @@ test('totali T: per heading, alias, sommario H1 e conservazione delle stime',asy
  assert.ok(corrected.includes('T: 0/7h @'+area));
  assert.ok(corrected.includes('T: 0/4h @'+area));
 });
+
+test('area fences preserve prose and attach a note to the existing timer',async()=>{
+ const {findDailyBlocks,replaceDailyBlock}=await import('../obsidian/daily-plan.js');
+ const md=['~~~TEMPVS @Studio = 8h','@2h +10:00','~~~','Testo libero','~~~TEMPVS @Personale = 1h','@30m +15:00','~~~'].join('\n');
+ const [block]=findDailyBlocks(md);
+ const state=normalizeArchive({sessions:[]});
+ const prepare=source=>prepareDailyPlan({source,state,date:'2026-12-03',blockId:'daily'});
+ const first=prepare(block.source);
+ assert.deepEqual(first.sessions.map(s=>[s.area,s.start,s.end]),[['Studio','10:00','12:00'],['Personale','15:00','15:30']]);
+ applyDailyPlan(state,first);
+ const edited=block.source.replace('@2h +10:00','@2h +10:00 [[Storia]]');
+ assert.equal(replaceDailyBlock(md,block,edited),md.replace('@2h +10:00','@2h +10:00 [[Storia]]'));
+ const next=prepare(edited);
+ assert.equal(next.sessions[0].id,first.sessions[0].id);
+ assert.equal(next.sessions[0].linkedNotes[0].path,'Storia');
+});

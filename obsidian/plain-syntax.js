@@ -49,6 +49,8 @@ export function flexibleAllocation(line) {
 }
 
 export function expandDailyLine(line) {
+  const timer = /^(@\d+(?:[.,]\d+)?[hm])\s+(\+(?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\[\[[^\[\]]+\]\]))?$/i.exec(line.trim());
+  if (timer) return ['-', timer[3], timer[1], timer[2]].filter(Boolean).join(' ');
   const allocation = flexibleAllocation(line);
   if (allocation) return allocation;
   const expanded = expandRange(line);

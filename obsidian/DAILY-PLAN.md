@@ -254,3 +254,15 @@ Modificare la durata, il numero di quote o un wikilink aggiorna i totali. Le not
 Le sottorighe non aggiungono durata: assegnano l'inizio a cicli già dichiarati. Un intervallo di numeri usa cicli consecutivi; un numero senza orario è valido. Lacune, numeri fuori intervallo, duplicati e conflitti sono segnalati senza cancellare il resto del registro. Un conflitto di sottoriga mantiene l'orario nel testo, ma non crea un secondo timer sovrapposto. Per scrivere elenchi nel blocco: Invio continua la lista, Tab indenta, Maiusc+Tab riduce il rientro; Invio su un elemento vuoto risale di un livello.
 
 I registri `T:` seguono l'heading superiore, con un H1 iniziale unico come sommario dell'intera nota. Un collegamento `[[Nota#Heading|Alias]]` alimenta il registro della sezione e il totale globale, mentre `[[Nota]]` alimenta solo il totale globale. Le stime dopo la barra sono conservate. Non vengono attribuiti crediti a heading omonimi o non risolti. La nota quotidiana resta l'unica fonte dei tempi.
+
+## Blocchi per area
+
+~~~markdown
+```TEMPVS @Studio = 8h
+@2h +10:00
+@30m +15:00 [[Storia]]
+```
+~~~
+
+Il budget indica il tempo lordo previsto per l’area. Ogni riga crea un timer.
+Puoi aggiungere il wikilink in fondo alla riga anche in seguito e inserire un altro blocco per un’altra area.
