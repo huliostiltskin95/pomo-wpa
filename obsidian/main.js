@@ -1,3 +1,4 @@
+import {ParserGuide} from './parser-guide.js';
 import {SplitSessionModal} from './split-modal.js';
 import {CalendarImport,calendarRows,calendarAddress} from './google-calendar.js';
 import {agendaTotals} from './agenda-totals.js';
@@ -116,6 +117,7 @@ class TempvsView extends ItemView {
     const soundShortcut=iconButton(quickActions,"volume-2","Suoni",()=>this.togglePanel("sound"));
     soundShortcut.createSpan({text:"Suoni"});
     soundShortcut.dataset.panel="sound";
+    iconButton(quickActions,"book-open","Guida alla sintassi TEMPVS",()=>new ParserGuide(plugin.app).open()).createSpan({text:"Guida"});
     const panels = root.createDiv({cls:"tempvs-panels"});
     const create = panels.createDiv({cls:"tempvs-panel tempvs-create-panel"});
     create.hidden=true;
@@ -701,6 +703,7 @@ export default class TempvsPlugin extends Plugin {
     this.addCommand({id:"refresh-google-calendars",name:"Aggiorna Google Calendar",callback:syncCalendars});
     this.registerView(VIEW_TYPE, leaf => new TempvsView(leaf, this));
     this.addSettingTab(new TempvsSettings(this.app,this));
+    this.addCommand({id:"parser-guide",name:"Guida alla sintassi TEMPVS",callback:()=>new ParserGuide(this.app).open()});
     this.addCommand({ id: "open-tempvs", name: "Apri timer TEMPVS", callback: () => this.openView() });
     this.addCommand({ id: "pause-tempvs", name: "Pausa o riprendi TEMPVS", callback: () => this.togglePause().catch(e => new Notice(e.message)) });
     this.addCommand({ id: "finish-tempvs", name: "Concludi sessione TEMPVS", callback: () => this.finish().catch(e => new Notice(e.message)) });

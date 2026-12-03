@@ -223,3 +223,7 @@
 .tempvs-agenda-column { min-width: 0; overflow-wrap: anywhere; }
 .tempvs-agenda-column h4 { margin: 0 0 var(--size-4-2, 8px); }
 .tempvs-agenda-column table { width: 100%; }
+
+.tempvs-parser-guide pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.tempvs-parser-guide details { margin-block: .6em; }
+.tempvs-parser-guide summary { cursor: pointer; }

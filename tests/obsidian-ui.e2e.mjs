@@ -390,6 +390,12 @@ try {
   await page.getByRole('button',{name:'Dividi',exact:true}).click();
   await page.waitForFunction(()=>screenshotNote.includes('14:15-14:45 [[Greco]]\n14:45-15:45'));
   assert.equal(await page.getByText('Studio · 1 h 30 min',{exact:true}).count(),1);
+  await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
+  const guide=page.locator('.tempvs-parser-guide');
+  await guide.getByText('Dividere due ore in quattro sessioni',{exact:true}).click();
+  assert.equal(await guide.getByText('- [[Tucidide]] @2h = 4 +10:00',{exact:true}).isVisible(),true);
+  await page.evaluate(()=>plugin.commands['parser-guide'].callback());
+  assert.equal(await page.getByRole('heading',{name:'Guida alla sintassi TEMPVS'}).count(),2);
   assert.deepEqual(errors,[]);
   assert.deepEqual(await page.evaluate(()=>notices.filter(n=>/errore|invalid|sovrappost/i.test(n))),[]);
   console.log('Obsidian UI: creation, planning, pause/resume, finish, volume, Escape, drafts and responsive layouts passed.');

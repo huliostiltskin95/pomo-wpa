@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Divisione delle fasce dal pannello, intervalli con i soli orari e budget quotidiano facoltativo per area."
+            --notes "Guida alla sintassi della nota quotidiana nel pannello TEMPVS e nella palette dei comandi."
