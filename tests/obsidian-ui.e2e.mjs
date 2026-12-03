@@ -381,6 +381,15 @@ try {
   assert.equal(await page.getByText('Sessioni per area · Studio 1 h',{exact:true}).count(),1);
   assert.equal(await page.getByText('Tempo cronologico · 1 h 15 min',{exact:true}).count(),1);
   assert.equal(await page.getByText('Studio · 1 h su 2 h · 1 h disponibili',{exact:true}).count(),1);
+  await page.evaluate(async()=>{
+    window.screenshotNote=['~~~TEMPVS @Studio','14:15-15:45 [[Greco]]','~~~'].join('\n');
+    await plugin.daily.syncFile('agenda/15 novembre 2026.md');plugin.refresh(true);
+  });
+  await page.getByRole('button',{name:'Dividi qui',exact:true}).click();
+  await page.getByLabel('Orario della divisione').fill('14:45');
+  await page.getByRole('button',{name:'Dividi',exact:true}).click();
+  await page.waitForFunction(()=>screenshotNote.includes('14:15-14:45 [[Greco]]\n14:45-15:45'));
+  assert.equal(await page.getByText('Studio · 1 h 30 min',{exact:true}).count(),1);
   assert.deepEqual(errors,[]);
   assert.deepEqual(await page.evaluate(()=>notices.filter(n=>/errore|invalid|sovrappost/i.test(n))),[]);
   console.log('Obsidian UI: creation, planning, pause/resume, finish, volume, Escape, drafts and responsive layouts passed.');

@@ -91,6 +91,13 @@ export function getNextSession(sessions, now = new Date()) {
 }
 export function getPhase(session, now = new Date()) {
   const { start, end } = sessionBounds(session);
+  if (session.phaseSchedule) {
+    // The timer keeps its original cadence when its daily row is divided.
+    const phase = getPhase(session.phaseSchedule, now);
+    const phaseEnd = new Date(Math.min(+end, +phase.end));
+    return {...phase, end:phaseEnd, remaining:Math.max(0,Math.ceil((phaseEnd-now)/1000)),
+      sessionEnd:end, totalRemaining:Math.max(0,Math.ceil((end-now)/1000))};
+  }
   if (session.customBreakMinutes !== undefined) {
     const boundary = new Date(+end-session.customBreakMinutes*60000);
     const isBreak = session.customBreakMinutes > 0 && now >= boundary;

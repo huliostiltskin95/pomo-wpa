@@ -49,6 +49,12 @@ export function flexibleAllocation(line) {
 }
 
 export function expandDailyLine(line) {
+  const interval=/^((?:[01]\d|2[0-3]):[0-5]\d)\s*-\s*((?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\+1d))?(?:\s+(\[\[[^\[\]]+\]\]))?$/.exec(line.trim());
+  if(interval){
+    const minutes=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3));
+    const duration=(minutes(interval[2])-minutes(interval[1])+1440)%1440;
+    return ['-',interval[4],'@'+duration+'m','+'+interval[1],interval[3]].filter(Boolean).join(' ');
+  }
   const timer = /^(@\d+(?:[.,]\d+)?[hm])\s+(\+(?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\[\[[^\[\]]+\]\]))?$/i.exec(line.trim());
   if (timer) return ['-', timer[3], timer[1], timer[2]].filter(Boolean).join(' ');
   const allocation = flexibleAllocation(line);

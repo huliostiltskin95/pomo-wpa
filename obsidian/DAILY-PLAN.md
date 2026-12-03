@@ -1,3 +1,14 @@
+## Fasce e divisione dal pannello · 0.8.9
+
+```TEMPVS @Studio
+14:15-15:45 [[Storia antica]]
+23:30-00:15
+```
+
+Le due fasce valgono rispettivamente 90 e 45 minuti lordi. Aggiungi `= 8h` dopo il nome dell’area se vuoi vedere anche il residuo. Un intervallo con inizio e fine uguali richiede una durata esplicita.
+
+Su una fascia pianificata scegli **Dividi qui**, indica l’orario interno e conferma. La prima riga conserva la nota, la seconda può riceverne una diversa. Il timer sul dispositivo conserva il ciclo di concentrazione e pausa. Se dividi dopo mezzanotte, TEMPVS indica il giorno successivo con `+1d`.
+
 ## Fasce facoltative per una stessa attività
 
 ```TEMPVS

@@ -44,8 +44,8 @@ export function physicalDailyBlocks(markdown,includeUnclosed=false,language=dail
   if(!fence){
    const match=line.match(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/);
    if(match){
-    const header=language===dailyLanguage && /^(?:tempvs|tempus)\s+@(.+?)\s*=\s*(\d+(?:[.,]\d+)?[hms])$/i.exec(match[2].trim());
-    fence={heading:header ? header[1].trim()+' = '+header[2] : null,char:match[1][0],length:match[1].length,start:offset+lines[i].length,line:i,isTempvs:!!header||language.test(match[2].trim())};}
+    const header=language===dailyLanguage && /^(?:tempvs|tempus)\s+@([^=@]+?)(?:\s*=\s*(\d+(?:[.,]\d+)?[hms]))?$/i.exec(match[2].trim());
+    fence={heading:header ? (header[2]?header[1].trim()+' = '+header[2]:'@'+header[1].trim()) : null,char:match[1][0],length:match[1].length,start:offset+lines[i].length,line:i,isTempvs:!!header||language.test(match[2].trim())};}
   }else if(new RegExp('^ {0,3}'+fence.char+'{'+fence.length+',}\\s*$').test(line)){
    if(fence.isTempvs)blocks.push({heading:fence.heading,start:fence.start,end:offset,lineStart:fence.line,source:markdown.slice(fence.start,offset).replace(/\r?\n$/,'')});
    fence=null;

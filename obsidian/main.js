@@ -1,3 +1,4 @@
+import {SplitSessionModal} from './split-modal.js';
 import {CalendarImport,calendarRows,calendarAddress} from './google-calendar.js';
 import {agendaTotals} from './agenda-totals.js';
 import {requestUrl} from 'obsidian';
@@ -319,6 +320,9 @@ class TempvsView extends ItemView {
       if(index>0)iconButton(row,'arrow-up','Rendi principale '+label,()=>this.plugin.setSessionNote(ids,'',{primaryPath:note.path}));
       iconButton(row,'x','Scollega '+label,()=>this.plugin.setSessionNote(ids,'',{removePath:note.path}));
     }
+    if(ids.length===1&&session.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000){
+      button(resources,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
+    }
     button(resources,notes.length?'Cambia nota':'＋ Collega nota',()=>new SessionNotePicker(this.plugin.app, value=>this.plugin.setSessionNote(ids,value)).open());
   }
   update(full=false) {
@@ -387,6 +391,10 @@ class TempvsView extends ItemView {
     const budgets=binding?.budgets||[];
     for(const warning of binding?.warnings||[])list.createEl('p',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
     for(const b of budgets){
+      if(b.seconds===null){
+        list.createEl('p',{text:b.area+' · '+readableDuration(b.assigned)});
+        continue;
+      }
       const difference=b.seconds-b.assigned;
       list.createEl('p',{text:b.area+' · '+readableDuration(b.assigned)+' su '+readableDuration(b.seconds)+
         (difference?' · '+readableDuration(Math.abs(difference))+(difference>0?' disponibili':' oltre il budget'):'')});
@@ -930,7 +938,7 @@ export default class TempvsPlugin extends Plugin {
     for(const s of sessions){
       if(existing.has(s.id))continue;
       const flags=this.timerFlags[this.timerKey(s)];
-      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:flags.actualSeconds});
+      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:flags.actualSeconds,phaseSchedule:flags.phaseSchedule});
     }
   }
   async persist() {
@@ -941,9 +949,9 @@ export default class TempvsPlugin extends Plugin {
     for(const [key,flags] of Object.entries(this.timerFlags))if(flags.until<=now)delete this.timerFlags[key];
     for(const session of this.state.sessions){
       const bounds=sessionBounds(session);
-      if(+bounds.end<=now || +bounds.start>now)continue;
+      if(+bounds.end<=now || +bounds.start>now&&!session.phaseSchedule)continue;
       const key=this.timerKey(session);
-      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0};
+      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule};
     }
     for(const note of this.estimates?.notes||[]){
       if(note.completed)this.noteFlags[note.path]={completed:true};

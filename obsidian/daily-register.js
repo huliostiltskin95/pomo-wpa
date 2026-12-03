@@ -61,9 +61,11 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   const match=slot.start&&state.sessions.find(s=>!s.manualSuperseded&&!s.dailyRetired&&!claimed.has(s.id)&&
    (!s.noteBlockId||s.noteBlockId===blockId)&&exact(s));
   const sameNote=h=>h.area===slot.area&&(h.linkedNotes?.[0]?.path||'')===(slot.linkedNotes?.[0]?.path||'');
+  // During insertion, a neighboring row can have the same area and note.
+  const available=h=>h.planned&&!claimed.has(h.sessionId)&&sameNote(h)&&
+   (previous.length===slots.length||h.start===startTime&&h.date===dayText);
   const old=slot.planned?
-   previous.find(h=>h.planned&&h.slotIndex===index&&!claimed.has(h.sessionId)&&sameNote(h))||
-   previous.find(h=>h.planned&&!claimed.has(h.sessionId)&&sameNote(h)):
+   previous.find(h=>h.slotIndex===index&&available(h))||previous.find(available):
    previous.find(h=>h.slotIndex===index&&!h.planned);
   const sessionId=match?.id||(old&&!claimed.has(old.sessionId)?old.sessionId:id());
   claimed.add(sessionId);
@@ -109,7 +111,7 @@ export function applyRegister(state,plan){
   const old=existing.get(s.id);
   const sameTime=old?.timerStartedAt===s.timerStartedAt&&old?.timerEndsAt===s.timerEndsAt;
   return {...s,actualSeconds:old?.actualSeconds||0,
-   ...(sameTime?{finished:old.finished,paused:old.paused,noteWork:old.noteWork}: {})};
+   ...(sameTime?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.phaseSchedule}: {})};
  }));
  const obsolete=state.history.filter(h=>(h.registerBlock===plan.blockId||replaced.has(h.sessionId))&&!plan.records.some(r=>r.sessionId===h.sessionId)).map(h=>h.sessionId);
  state.history=state.history.filter(h=>h.registerBlock!==plan.blockId&&!replaced.has(h.sessionId)).concat(plan.records);

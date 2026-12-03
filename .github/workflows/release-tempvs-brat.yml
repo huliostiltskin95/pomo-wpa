@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Le daily mostrano le voci Google Calendar in un formato leggibile e in sola lettura, senza metadati tecnici o associazioni alle aree."
+            --notes "Divisione delle fasce dal pannello, intervalli con i soli orari e budget quotidiano facoltativo per area."

@@ -13,6 +13,7 @@ export function syntaxTokens(line){
   const budget=matchBudgetHeading(line);
   if(budget&&!budget.legacy){
     const from=line.search(/\S/);
+    if(budget.value===null)return [{from,to:line.trimEnd().length,kind:"area"}];
     const separator=line.indexOf('=',from+budget.name.length);
     const duration=separator+1+line.slice(separator+1).search(/\S/);
     return [{from,to:from+budget.name.length,kind:'area'},{from:separator,to:separator+1,kind:'punctuation'},

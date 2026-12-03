@@ -106,7 +106,7 @@ export function updateSectionLedgers(markdown,totals,sections=new Map()){
   const source=findDailyBlocks(updateLedger('',areas))[0]?.source;
   if(!source)return;
   const fence=String.fromCharCode(96).repeat(3);
-  edits.push({at,text:(at>0&&!markdown.slice(0,at).endsWith('\n')?nl:'')+nl+fence+'TEMPVS'+nl+source.replace(/\r?\n/g,nl)+nl+fence+nl+nl});
+  edits.push({at,text:(at>0&&!markdown.slice(0,at).endsWith('\n')?nl:'')+nl+fence+'TEMPVS'+nl+source.replace(/\r?\n/g,nl)+nl+fence+nl+(at<markdown.length?nl:'')});
  }
  for(const [key,areas] of sectionTotals){
   if(seen.has(key)||!unique(key)||key===titleKey)continue;

@@ -7,6 +7,8 @@ const quantity='(\\d+(?:[.,]\\d+)?)([hms]?)';
 const time='((?:[01]\\d|2[0-3]):[0-5]\\d)';
 const areaLine=new RegExp('^([^-].*?)\\s+(@|=\\s*)'+quantity+'$','i');
 export function matchBudgetHeading(line){
+ const scope=/^@([^\d@=+\[\]-][^@=+\[\]]*)$/u.exec(line.trim());
+ if(scope&&!/\s+\d+(?:[.,]\d+)?[hms]$/i.test(scope[1]))return {name:scope[1].trim(),value:null};
  const match=line.trim().match(areaLine);
  if(!match||match[1].includes('[[')||(match[2]!=='@'&&match[1].includes('@')))return null;
  const [,name,operator,value,unit]=match;
@@ -111,7 +113,7 @@ export function parseAreaRegister(source,areas){
    if(heading){
     const area=areas.find(a=>a.name.toLowerCase()===heading.name.toLowerCase());
     if(!area)throw Error('Area sconosciuta. Aree disponibili: '+areas.map(a=>a.name).join(', '));
-    budget={area:area.name,areaId:area.id,seconds:secondsOf(heading.value,heading.unit),assigned:0};
+    budget={area:area.name,areaId:area.id,seconds:heading.value===null?null:secondsOf(heading.value,heading.unit),assigned:0};
     if(budgets.some(item=>item.areaId===area.id))throw Error('Indica un solo budget per area e giorno.');
     budgets.push(budget);continue;
    }

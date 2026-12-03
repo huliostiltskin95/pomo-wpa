@@ -2,6 +2,7 @@ import {flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {matchBudgetHeading,readableCreditSlots} from './area-register.js';
 import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
+import {splitRows,preserveSplitTimer} from './split-session.js';
 import {creditedWork} from './daily-register.js';
 import {isLedger,updateSectionLedgers} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
@@ -601,8 +602,15 @@ export class DailyBlocks {
      const available=newDailyPlanIds(fresh, this.plugin.state);
      const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
+     const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
      this.plugin.restoreTimerFlags?.(this.plugin.state.sessions,existing);
+     if(prepared.split){
+      const parts=checked.records.filter(r=>r.sourceRow===prepared.split.row||r.sourceRow===prepared.split.row+1)
+       .map(r=>this.plugin.state.sessions.find(s=>s.id===r.sessionId));
+      if(!original||parts.length!==2||parts.some(s=>!s))throw Error('La fascia da dividere è cambiata.');
+      preserveSplitTimer(original,...parts);
+     }
      this.plugin.state=normalizeArchive(this.plugin.state);
      this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,warnings:fresh.warnings,unusedMinutes:fresh.unusedMinutes};
     });
@@ -618,6 +626,24 @@ export class DailyBlocks {
   return canonical;
  }
  apply(prepared){return this.queue(()=>this.commit(prepared));}
+ splitSession(sessionId,clock,expectedSource){return this.queue(async()=>{
+  const session=this.plugin.state.sessions.find(s=>s.id===sessionId);
+  const id=session?.noteBlockId,binding=this.bindings[id];
+  if(!binding||binding.source!==expectedSource)throw Error('La giornata è cambiata. Riapri la fascia.');
+  const ctx=await this.context(binding.path);
+  if(ctx?.block.source!==binding.source)throw Error('La nota è cambiata. Riapri la fascia.');
+  const records=this.plugin.state.history.filter(h=>h.registerBlock===id);
+  const row=records.find(h=>h.sessionId===sessionId)?.sourceRow;
+  if(!Number.isInteger(row)||records.filter(h=>h.sourceRow===row).length!==1)
+   throw Error('Scegli una fascia su una riga individuale.');
+  const lines=binding.source.split(/\r?\n/);
+  const scope=lines.slice(0,row).reverse().map(matchBudgetHeading).find(Boolean);
+  const {rows}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase());
+  lines.splice(row,1,...rows);
+  const source=lines.join('\n');
+  const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+  await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row}});
+ });}
  async editTimedRows(updates){
   const first=this.plugin.state.sessions.find(s=>s.id===updates.keys().next().value);
   const id=first?.noteBlockId,binding=this.bindings[id];

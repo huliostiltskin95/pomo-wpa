@@ -259,3 +259,38 @@ test('area fences preserve prose and attach a note to the existing timer',async(
  assert.equal(next.sessions[0].id,first.sessions[0].id);
  assert.equal(next.sessions[0].linkedNotes[0].path,'Storia');
 });
+
+test('split across midnight keeps the budget, note credit, focus and break schedule',async()=>{
+ const {findDailyBlocks,replaceDailyBlock}=await import('../obsidian/daily-plan.js');
+ const {splitRows,preserveSplitTimer}=await import('../obsidian/split-session.js');
+ const {getPhase}=await import('../core/tempo-core.js');
+ const md='~~~TEMPVS @Studio\n23:30-00:15 [[Libro#I|Libro]]\n~~~\nProsa\n~~~TEMPVS @Personale = 2h\n@30m +10:00\n~~~';
+ const [block]=findDailyBlocks(md);
+ const state=normalizeArchive({sessions:[]});
+ const prepare=source=>prepareDailyPlan({state,source,date:'2026-12-03',blockId:'daily'});
+ const plan=prepare(block.source);
+ assert.deepEqual(plan.budgets.map(b=>[b.seconds,b.assigned]),[[null,2700],[7200,1800]]);
+ applyDailyPlan(state,plan);
+ const [original,other]=state.sessions;
+ original.actualSeconds=1200;
+ const {rows}=splitRows(original,'2026-12-03','00:01',true);
+ assert.deepEqual(rows,['23:30-00:01 [[Libro#I|Libro]]','00:01-00:15 +1d']);
+ assert.throws(()=>splitRows(original,'2026-12-03','00:15',true));
+ const source=block.source.replace('23:30-00:15 [[Libro#I|Libro]]',rows.join('\n'));
+ assert.equal(replaceDailyBlock(md,block,source),md.replace('23:30-00:15 [[Libro#I|Libro]]',rows.join('\n')));
+ const changed=prepare(source);
+ applyDailyPlan(state,changed);
+ const [first,second,untouched]=state.sessions;
+ preserveSplitTimer(original,first,second,+new Date('2026-12-04T00:05:00'));
+ assert.equal(first.actualSeconds+second.actualSeconds,1200);
+ assert.equal(untouched.id,other.id);
+ assert.equal(second.date,'2026-12-04');
+ assert.equal(second.linkedNotes.length,0);
+ assert.deepEqual(changed.budgets,plan.budgets);
+ for(const clock of ['00:02','00:10']){
+   const now=new Date('2026-12-04T'+clock);
+   assert.equal(getPhase(second,now).kind,getPhase(original,now).kind);
+   assert.equal(+getPhase(second,now).end,+getPhase(original,now).end);
+ }
+ assert.throws(()=>prepare('@Studio\n14:15-14:15'));
+});
