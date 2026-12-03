@@ -66,7 +66,7 @@ export function reconcile(markdown,events){
  const blocks=findDailyBlocks(markdown).filter(b=>!isLedger(b.source));
  if(blocks.length>1||findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Controlla i blocchi TEMPVS nella daily.');
  const block=blocks[0],source=block?.source||'';
- if(block&&isEstimateSource(source))throw Error('La daily contiene un blocco di stima.');
+ if(block&&!block.parts&&isEstimateSource(source))throw Error('La daily contiene un blocco di stima.');
  const lines=source?source.split(/\r?\n/).filter(line=>!matchCalendarEntry(line)):[];
  const next=[...lines,...events.map(formatRow)].join('\n');
  let out=markdown;

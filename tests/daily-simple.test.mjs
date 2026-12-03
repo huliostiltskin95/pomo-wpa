@@ -1,6 +1,8 @@
 import {flexibleAllocation} from '../obsidian/plain-syntax.js';
 import * as dailyAllocations from '../obsidian/daily-allocations.js';
 import * as ledger from '../obsidian/note-ledger.js';
+import {splitRows,preserveSplitTimer} from '../obsidian/split-session.js';
+import {matchBudgetHeading} from '../obsidian/area-register.js';
 import {creditedWork} from '../obsidian/daily-register.js';
 import {isEstimateSource} from '../core/tempo-estimates.js';
 import {test} from 'node:test';
@@ -37,7 +39,7 @@ test('removing completed rows preserves the archive and accepts the new plan',()
 });
 // Exercise the controller source independently of whether a bundle was built first.
 const code=fs.readFileSync(new URL('../obsidian/daily-blocks.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const context={flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+const context={matchBudgetHeading,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
 vm.createContext(context);vm.runInContext(code+'\nmodule.exports.DailyBlocks=DailyBlocks;',context);
 function fixture(date=day){
  let text='# Daily\n\n```TEMPVS\n'+initial+'\n```\n\nOther text';
@@ -194,4 +196,21 @@ test('planner creates one block, appends to it and rejects overlap before writin
  await assert.rejects(f.daily.appendPlannerRow(f.file,'14:30-15:30 30m Studio'));
  assert.equal(f.text,before);
  f.daily.destroy();
+});
+
+test('controller splits an area timer in the daily and accepts a note on either part',async()=>{
+ const f=fixture();
+ f.text='~~~TEMPVS @Studio\n@2h +10:00\n~~~';
+ try{
+  await f.daily.syncFile(f.file.path);
+  const [session]=f.plugin.state.sessions;
+  const source=f.plugin.dailyNotes[session.noteBlockId].source;
+  await f.daily.splitSession(session.id,'10:30',source);
+  assert.equal(f.text,'~~~TEMPVS @Studio\n10:00-10:30\n10:30-12:00\n~~~');
+  const second=f.plugin.state.sessions.find(s=>s.start==='10:30');
+  await f.daily.editTimedRows(new Map([[second.id,[{path:'Greco'}]]]));
+  assert.match(f.text,/10:30-12:00 \[\[Greco\]\]/);
+  assert.equal(f.plugin.state.sessions.length,2);
+  assert.equal(f.plugin.state.sessions.find(s=>s.id===second.id).phaseSchedule.workMinutes,25);
+ }finally{f.daily.destroy();}
 });
