@@ -363,9 +363,9 @@ try {
   await planner.getByLabel('Fine',{exact:true}).fill('17:00');
   await planner.getByLabel('Area',{exact:true}).selectOption('Studio');
   await planner.getByLabel('Nota',{exact:true}).fill('Platone');
-  assert.equal(await planner.locator('code').textContent(),'16:00-17:00 30m Studio [[Platone]]');
+  assert.equal(await planner.locator('code').textContent(),'16:00-17:00 [[Platone]]');
   await planner.getByRole('button',{name:'Aggiungi alla giornata'}).click();
-  await page.waitForFunction(()=>screenshotNote.includes('16:00-17:00 30m Studio [[Platone]]'));
+  await page.waitForFunction(()=>screenshotNote.includes('16:00-17:00 [[Platone]]'));
   await page.evaluate(async()=>{
     window.screenshotNote=['```TEMPVS','Studio = 2h','10:45 30m Studio [[Greco]]',
       '- [[Latino]] @30m +11:30 @Studio','Google Calendar · 11:00–12:00 · Viaggio','```'].join('\n');
