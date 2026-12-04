@@ -16,7 +16,8 @@ export class DailyPlannerModal extends Modal {
    return label.createEl('input',{attr:{type,...attrs}});
   };
   const start=input('Inizio','time'),end=input('Fine','time');
-  const minutes=input('Durata lorda (minuti)','number',{required:'',min:'1',step:'1',value:'30'});
+  const minutes=input('Minuti lordi per sessione','number',{required:'',min:'1',step:'1',value:'30'});
+  const count=input('Numero di sessioni','number',{required:'',min:'1',step:'1',value:'1'});
   const area=form.createEl('label',{text:'Area'}).createEl('select',{attr:{required:'','aria-label':'Area'}});
   for(const item of controller.plugin.state.defaults.simple.areas)area.createEl('option',{value:item.name,text:item.name});
   const note=input('Nota','text',{placeholder:'Titolo oppure [[nota#sezione|alias]]'});
@@ -27,9 +28,10 @@ export class DailyPlannerModal extends Modal {
    const time=start.value+(end.value?'-'+end.value:'');
    const name=note.value.trim();
    const link=name&&!name.startsWith('[[')?'[['+name+']]':name;
-   return [time,minutes.value&&minutes.value+'m',area.value,link].filter(Boolean).join(' ');
+   const duration=end.value?'':(Number(count.value)>1?count.value+'x':'')+minutes.value+'m';
+   return [time,duration,link].filter(Boolean).join(' ');
   };
-  const refresh=()=>{preview.textContent=row();error.empty();};
+  const refresh=()=>{minutes.disabled=count.disabled=Boolean(end.value);preview.textContent=row();error.empty();};
   form.oninput=refresh;
   refresh();
   form.onsubmit=async event=>{
@@ -38,8 +40,7 @@ export class DailyPlannerModal extends Modal {
    save.disabled=true;
    try{
     if(end.value&&!start.value)throw Error('Indica anche l’orario di inizio.');
-    if(!end.value&&!note.value.trim())throw Error('Per una singola attività indica la nota, oppure completa la fascia oraria.');
-    await controller.appendPlannerRow(file,row());
+    await controller.appendPlannerRow(file,row(),area.value);
     this.close();
     new Notice('Riga aggiunta alla nota quotidiana.');
    }catch(e){error.textContent=e.message;}

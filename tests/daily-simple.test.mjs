@@ -1,4 +1,4 @@
-import {flexibleAllocation} from '../obsidian/plain-syntax.js';
+import {flexibleAllocation,timeFirstRow} from '../obsidian/plain-syntax.js';
 import * as dailyAllocations from '../obsidian/daily-allocations.js';
 import * as ledger from '../obsidian/note-ledger.js';
 import {splitRows,preserveSplitTimer} from '../obsidian/split-session.js';
@@ -39,7 +39,7 @@ test('removing completed rows preserves the archive and accepts the new plan',()
 });
 // Exercise the controller source independently of whether a bundle was built first.
 const code=fs.readFileSync(new URL('../obsidian/daily-blocks.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const context={matchBudgetHeading,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+const context={timeFirstRow,matchBudgetHeading,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
 vm.createContext(context);vm.runInContext(code+'\nmodule.exports.DailyBlocks=DailyBlocks;',context);
 function fixture(date=day){
  let text='# Daily\n\n```TEMPVS\n'+initial+'\n```\n\nOther text';
@@ -212,5 +212,21 @@ test('controller splits an area timer in the daily and accepts a note on either 
   assert.match(f.text,/10:30-12:00 \[\[Greco\]\]/);
   assert.equal(f.plugin.state.sessions.length,2);
   assert.equal(f.plugin.state.sessions.find(s=>s.id===second.id).phaseSchedule.workMinutes,25);
+ }finally{f.daily.destroy();}
+});
+
+test('planner places short rows in the selected area and schedules one pending cycle',async()=>{
+ const f=fixture();
+ f.text='# Giorno';
+ try{
+  await f.daily.appendPlannerRow(f.file,'2x30m [[Platone]]','Studio');
+  await f.daily.appendPlannerRow(f.file,'08:00-09:00','Personale');
+  await f.daily.appendPlannerRow(f.file,'10:00 1h','Studio');
+  const source=findDailyBlocks(f.text)[0].source;
+  assert.equal(source,'@Studio\n2x30m [[Platone]]\n10:00 1h\n@Personale\n08:00-09:00');
+  const entry=f.plugin.state.history.find(r=>r.planned&&!r.start);
+  await f.daily.updateUnifiedAllocation({...entry,date:entry.registerDay,file:f.file,index:entry.sourceRow,raw:'2x30m [[Platone]]'},'16:00');
+  assert.match(f.text,/16:00 1x30m \[\[Platone\]\]\n1x30m \[\[Platone\]\]/);
+  assert.equal(f.plugin.state.history.filter(r=>!r.start).length,1);
  }finally{f.daily.destroy();}
 });

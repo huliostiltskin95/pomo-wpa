@@ -1,4 +1,4 @@
-import {flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
+import {timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {matchBudgetHeading,readableCreditSlots} from './area-register.js';
 import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
@@ -181,7 +181,13 @@ export class DailyBlocks {
    const lines=context?.block.source.split(/\r?\n/);
    if(context?.date!==entry.date||!blockId||lines?.[entry.index]!==entry.raw)
     throw Error('L’assegnazione è cambiata. Riapri la giornata e riprova.');
-   if(start && flexibleAllocation(entry.raw))lines[entry.index]=entry.raw.trimEnd()+' '+start;
+   const simple=timeFirstRow(entry.raw);
+   if(simple){
+    const rows=[];
+    if(start)rows.push([start,(simple.repeated?'1x':'')+simple.duration,simple.links].filter(Boolean).join(' '));
+    if(simple.count>1)rows.push([(simple.count-1)+'x'+simple.duration,simple.links].filter(Boolean).join(' '));
+    lines.splice(entry.index,1,...rows);
+   }else if(start && flexibleAllocation(entry.raw))lines[entry.index]=entry.raw.trimEnd()+' '+start;
    else if(start)lines[entry.index]=entry.raw.replace(/^(\s*-\s*(?:\[\[[^\]\[]+\]\]\s+)?@\d+(?:[.,]\d+)?[hms]?)(?=\s|$)/i,'$1 +'+start);
    else lines.splice(entry.index,1);
    const source=lines.join('\n');
@@ -257,7 +263,7 @@ export class DailyBlocks {
   if(file?.extension==='md')return file;
   throw Error('Apri la nota quotidiana da pianificare e richiama il comando.');
  }
- async appendPlannerRow(file,row){
+ async appendPlannerRow(file,row,area){
   if(!row.trim()||/[\r\n]/.test(row))throw Error('Inserisci una sola attività.');
   await this.queue(async()=>{
    const {vault,workspace,metadataCache,internalPlugins}=this.plugin.app;
@@ -266,14 +272,26 @@ export class DailyBlocks {
    const markdown=context?.markdown??await this.readMarkdown(file);
    if(findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiungere una riga.');
    const original=context?.block.source||'';
-   const source=original+(original&&!original.endsWith('\n')?'\n':'')+row;
+   const nl=markdown.includes('\r\n')?'\r\n':'\n';
+   const block=context?.block;
+   const lines=block?original.split(/\r?\n/):[];
+   const heading=area?lines.findIndex(line=>matchBudgetHeading(line)?.name.toLowerCase()===area.toLowerCase()):-1;
+   let next;
+   if(!block||(area&&heading<0)){
+    const header='```TEMPVS'+(area?' @'+area:'');
+    next=markdown+(markdown&&!markdown.endsWith(nl)?nl:'')+nl+header+nl+row+nl+'```'+nl;
+   }else{
+    let at=heading<0?lines.length:heading+1;
+    while(at<lines.length&&!matchBudgetHeading(lines[at]))at++;
+    lines.splice(at,0,row);
+    next=replaceDailyBlock(markdown,block,lines.join('\n'));
+   }
+   const merged=findDailyBlocks(next)[0];
+   if(!merged||!merged.source.split(/\r?\n/).includes(row))throw Error('Chiudi il blocco di codice aperto nella nota.');
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
    const id=this.bindingId(file.path)||blockIdentity(original)||uid();
    this.validateBinding(id,file.path,date);
-   prepareDailyPlan({source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id)});
-   const nl=markdown.includes('\r\n')?'\r\n':'\n';
-   const next=context?replaceDailyBlock(markdown,context.block,source):markdown+(markdown&&!markdown.endsWith(nl)?nl:'')+nl+'```TEMPVS'+nl+row+nl+'```'+nl;
-   if(!findDailyBlocks(next).some(b=>b.source.replace(/\r\n/g,'\n')===source.replace(/\r\n/g,'\n')))throw Error('Chiudi il blocco di codice aperto nella nota.');
+   prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id)});
    await vault.process(file,current=>{
     if(current!==markdown||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
     return next;

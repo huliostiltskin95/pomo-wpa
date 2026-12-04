@@ -48,6 +48,13 @@ export function flexibleAllocation(line) {
   return ['-', ...links, '@' + duration[0], ...(clock.length ? ['+' + clock[0].replace(/^\+/, '')] : []), area].join(' ');
 }
 
+export function timeFirstRow(line) {
+  const match = /^(?:((?:[01]\d|2[0-3]):[0-5]\d)\s+)?(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hm])(?:\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+))?$/i.exec(line.trim());
+  if (!match) return null;
+  const [, start, count, duration, links] = match;
+  return {start, count: Number(count ?? 1), repeated: count !== undefined, duration, links: links || ''};
+}
+
 export function expandDailyLine(line) {
   const interval=/^((?:[01]\d|2[0-3]):[0-5]\d)\s*-\s*((?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\+1d))?(?:\s+(\[\[[^\[\]]+\]\]))?$/.exec(line.trim());
   if(interval){

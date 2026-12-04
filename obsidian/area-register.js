@@ -1,5 +1,5 @@
 import {isReminder} from './plain-syntax.js';
-import {expandDailyLine} from './plain-syntax.js';
+import {expandDailyLine,timeFirstRow} from './plain-syntax.js';
 import {parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
 
@@ -76,7 +76,7 @@ const possibleArea=new RegExp('^(.+?)\\s+[@*]?'+quantity+'$','i');
 export const isAreaRegister=source=>source?.split(/\r?\n/).some(line=>{
  if(isReminder(line))return false;
  const text=expandDailyLine(line.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
- return matchBudgetHeading(text)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
+ return timeFirstRow(text)||matchBudgetHeading(text)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
   (!/[+=]/.test(text)&&!text.startsWith('@')&&possibleArea.test(text));
 });
 export function readableDuration(seconds){
@@ -109,6 +109,18 @@ export function parseAreaRegister(source,areas){
   if(isReminder(line)||!line||/^date:\s*\d{4}-\d\d-\d\d$/i.test(line)||/^<!-- tempvs-block:[\w-]+ -->$/.test(line))continue;
   parent=null;
   try{
+   const simple=timeFirstRow(line);
+   if(simple){
+    if(!budget)throw Error('Indica l’area nell’intestazione del blocco TEMPVS.');
+    const {duration,count,start,links,repeated}=simple;
+    const seconds=secondsOf(duration.slice(0,-1),duration.slice(-1));
+    const minutes=seconds/60;
+    if(!Number.isInteger(minutes)||minutes<1||minutes*count>1440||count<1||(repeated&&minutes>1439))
+     throw Error('Usa sessioni di minuti interi positivi, fino a 24 ore complessive.');
+    appendCycles(slots,{area:budget.area,areaId:budget.areaId,linkedNotes:noteLinks(links),
+     planned:true,sourceRow:index,start:start||null,...(repeated?{cycleMinutes:minutes}:{})},seconds*count,count);
+    continue;
+   }
    const heading=matchBudgetHeading(line);
    if(heading){
     const area=areas.find(a=>a.name.toLowerCase()===heading.name.toLowerCase());

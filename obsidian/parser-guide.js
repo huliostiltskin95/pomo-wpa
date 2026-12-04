@@ -1,15 +1,17 @@
 import {Modal} from 'obsidian';
 
 const sections=[
-  ['Una fascia o una durata',[
-    ['Prenotare due ore di Studio senza nota','@2h +10:00','Dalle 10 alle 12. Puoi aggiungere il wikilink in seguito.'],
-    ['Collegare una nota a una fascia','14:15-15:45 [[Storia antica]]','90 minuti lordi. Una fascia come 23:30-00:15 prosegue il giorno successivo.'],
-    ['Assegnare tempo senza fissare un orario','- [[Tucidide]] @30m','30 minuti da programmare. Per questa forma scrivi il trattino, il link e la durata.']
+  ['Programmare il tempo',[
+    ['Prenotare due ore senza nota','10:00 2h','Dalle 10 alle 12. Puoi aggiungere il wikilink in fondo alla riga anche in seguito.'],
+    ['Assegnare tempo senza fissare un orario','30m [[Tucidide]]','Per fissare l’inizio aggiungi l’ora davanti: 14:00 30m [[Tucidide]].'],
+    ['Indicare inizio e fine','23:30-00:15 [[Storia antica]]','45 minuti lordi. La fascia prosegue oltre mezzanotte.']
   ]],
-  ['Sessioni e pause',[
-    ['Dividere due ore in quattro sessioni','- [[Tucidide]] @2h = 4 +10:00','Quattro sessioni consecutive da 30 minuti. Scrivi la nota prima di @durata e = numero. Se ometti +10:00, puoi scegliere gli orari in seguito.'],
-    ['Scegliere inizi diversi','- [[Tucidide]] @2h = 2 +10 +15','Due sessioni da un’ora alle 10 e alle 15. Per le 15:30 puoi scrivere +1530.'],
-    ['Usare un timer con pause regolari','- [[Tucidide]] @2h +10:00 -30m','Una fascia dalle 10 alle 12. Il ciclo lordo di 30 minuti comprende 25 minuti di concentrazione e 5 di pausa.']
+  ['Ripetere una sessione',[
+    ['Dividere due ore in quattro sessioni','10:00 4x30m [[Tucidide]]','Quattro sessioni consecutive da 30 minuti lordi, ciascuna con 25 minuti di concentrazione e 5 di pausa.'],
+    ['Decidere gli orari in seguito','2x30m [[Platone]]','Due sessioni da mezz’ora da programmare. Per inizi distanti puoi anche scrivere una riga per ogni orario.']
+  ]],
+  ['Daily precedenti',[
+    ['Rileggere la vecchia sintassi','- [[Tucidide]] @2h = 4 +10:00','Le daily già scritte continuano a usare le regole originali.']
   ]]
 ];
 export class ParserGuide extends Modal {
@@ -17,8 +19,8 @@ export class ParserGuide extends Modal {
     const root=this.contentEl;
     root.addClass('tempvs-parser-guide');
     root.createEl('h2',{text:'Guida alla sintassi TEMPVS'});
-    root.createEl('p',{text:'Nella nota quotidiana apri un blocco per area. Le durate sono lorde e comprendono le pause.'});
-    root.createEl('pre').createEl('code',{text:'```TEMPVS @Personale\n06:30-07:30 [[gestione-personale#Routine mattutina|Routine mattutina]]\n- [[gestione-personale#Routine pomeridiana|Routine pomeridiana]] @30m\n```'});
+    root.createEl('p',{text:'Apri un blocco per area. Scrivi l’orario se lo conosci, poi la durata e infine la nota se ti serve. Le durate comprendono le pause.'});
+    root.createEl('pre').createEl('code',{text:'```TEMPVS @Personale\n06:30-07:30 [[gestione-personale#Routine mattutina|Routine mattutina]]\n30m [[gestione-personale#Routine pomeridiana|Routine pomeridiana]]\n```'});
     root.createEl('p',{text:'Le due routine assegnano 1 h 30 min a Personale. Per fissare anche un budget scrivi, per esempio, TEMPVS @Personale = 3h nella prima riga del blocco.'});
     for(const [title,examples] of sections){
       root.createEl('h3',{text:title});

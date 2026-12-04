@@ -294,3 +294,17 @@ test('split across midnight keeps the budget, note credit, focus and break sched
  }
  assert.throws(()=>prepare('@Studio\n14:15-14:15'));
 });
+
+test('tempo prima: budget lordo, assegnazioni, ripetizioni e mezzanotte',()=>{
+ const state=normalizeArchive({sessions:[]});
+ const plan=source=>prepareDailyPlan({state,source,date:'2026-12-04',blockId:'daily'});
+ const daily=plan('Studio = 4h\n10:00 2h\n30m [[Tucidide]]\n15:00 2x30m [[Platone]]\n18:00-18:30 [[Ripasso]]');
+ assert.equal(daily.budgets[0].assigned,4*3600);
+ assert.deepEqual(daily.records.map(r=>r.start),['10:00',null,'15:00','15:30','18:00']);
+ assert.equal(daily.records[1].linkedNotes[0].path,'Tucidide');
+ assert.equal(daily.sessions[1].workMinutes,25);
+ const late=plan('@Studio\n23:45 2x30m');
+ assert.deepEqual(late.records.map(r=>[r.date,r.start]),[['2026-12-04','23:45'],['2026-12-05','00:15']]);
+ assert.equal(plan('@Studio\n2x30m').sessions.length,0);
+ for(const row of ['0x30m','2x0m','50x30m'])assert.throws(()=>plan('@Studio\n'+row));
+});

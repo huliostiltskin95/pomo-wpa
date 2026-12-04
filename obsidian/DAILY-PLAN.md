@@ -1,3 +1,14 @@
+## Scrivere la daily · 0.8.11
+
+```TEMPVS @Studio = 4h
+10:00 2h
+30m [[Tucidide]]
+15:00 2x30m [[Platone]]
+18:00-18:30 [[Ripasso]]
+```
+
+L’orario e il wikilink sono facoltativi. Ogni durata comprende le pause. La terza riga programma due sessioni consecutive da 25 minuti di studio e 5 di pausa ciascuna. Per orari distanti scrivi una riga per orario. Il budget nell’intestazione è facoltativo.
+
 ## Fasce e divisione dal pannello · 0.8.9
 
 ```TEMPVS @Studio
