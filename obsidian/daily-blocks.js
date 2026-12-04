@@ -125,8 +125,8 @@ export class DailyBlocks {
   if(JSON.stringify(previous.map(({file,...entry})=>entry))!==JSON.stringify(entries.map(({file,...entry})=>entry)))
    this.plugin.refresh?.(true);
  }
- writeAllocation(allocation){return this.writeAllocations([allocation]);}
- async writeAllocations(rows){
+ writeAllocation(allocation,respectBudget=false){return this.writeAllocations([allocation],respectBudget);}
+ async writeAllocations(rows,respectBudget=false){
   await this.ready;
   const allocation=rows[0];
   if(!allocation||rows.some(r=>r.date!==allocation.date))throw Error('Usa una giornata per operazione.');
@@ -152,13 +152,13 @@ export class DailyBlocks {
      .replace(/{{date(?::([^}]+))?}}/gi,(_all,format)=>day?.format?.(format||'YYYY-MM-DD')||allocation.date)
      .replace(/{{time(?::([^}]+))?}}/gi,(all,format)=>moment?.()?.format?.(format||'HH:mm')||all);
     markdown=append(body);
-    this.validateAllocationSource(markdown,allocation.date,path);
+    this.validateAllocationSource(markdown,allocation.date,path,respectBudget?allocation.area:null);
     file=await vault.create(path,markdown);
    }else{
     const before=await this.readMarkdown(file);
     if(!allocation.id||!findDailyBlocks(before)[0]?.source.includes('<!-- tempvs-allocation:'+allocation.id+' -->')){
      markdown=append(before);
-     this.validateAllocationSource(markdown,allocation.date,file.path);
+     this.validateAllocationSource(markdown,allocation.date,file.path,respectBudget?allocation.area:null);
      await this.replaceAllocationText(file,before,markdown);
     }
    }
@@ -167,12 +167,14 @@ export class DailyBlocks {
   try{await this.syncFile(file.path);}
   catch(error){this.schedule(file.path);new Notice('Assegnazione salvata. Sincronizzazione TEMPVS: '+error.message);}
  }
- validateAllocationSource(markdown,date,path){
+ validateAllocationSource(markdown,date,path,area){
   const block=findDailyBlocks(markdown)[0];
   const blockId=this.bindingId(path)||blockIdentity(block.source)||uid();
   this.validateBinding(blockId,path,date);
-  prepareDailyPlan({source:block.source,date,blockId,state:this.plugin.state,previousSource:this.bindings[blockId]?.source,
+  const plan=prepareDailyPlan({source:block.source,date,blockId,state:this.plugin.state,previousSource:this.bindings[blockId]?.source,
    protectedBlockIds:this.protectedBlocks(blockId)});
+  const budget=plan.budgets?.find(b=>b.area===area);
+  if(budget?.seconds!=null&&budget.assigned>budget.seconds)throw Error('Tempo superiore al budget disponibile.');
  }
  updateUnifiedAllocation(entry,start){
   return this.queue(async()=>{
@@ -270,7 +272,7 @@ export class DailyBlocks {
   const context=await this.context(file.path);
   if(context?.date!==day||!context.block.source.split(/\r?\n/).some(line=>matchBudgetHeading(line)?.value!=null))return {budgets:[]};
   const {budgets}=parseAreaRegister(context.block.source,this.plugin.config.areas);
-  return {file,budgets:budgets.filter(b=>b.seconds!==null&&b.seconds-b.assigned>=60)};
+  return {file,budgets:budgets.filter(b=>b.seconds!==null)};
  }
  async appendPlannerRow(file,row,area,budgetDay){
   if(!row.trim()||/[\r\n]/.test(row))throw Error('Inserisci una sola attività.');
@@ -825,7 +827,7 @@ class DailyBlock extends MarkdownRenderChild {
     if(error)el.createEl("small",{text:error});
     const names=lines.map(line=>line.match(/^\s*T:.*?\s+@(.+?)\s*$/i)?.[1]?.toLowerCase()).filter(Boolean);
     const areas=this.controller.plugin.config.areas.filter(area=>names.includes(area.name.toLowerCase()));
-    if(areas.length)this.controller.plugin.estimates.renderBudgetAction(el,{path:context.file.path,title:context.file.basename},areas);
+    if(areas.length)this.controller.plugin.estimates.renderPlanAction(el,{path:context.file.path,title:context.file.basename},areas);
     return;
    }
    if(isRegister(this.source)){

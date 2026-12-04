@@ -241,14 +241,15 @@ try {
   });
   await page.waitForFunction(()=>plugin.estimates.notes.length===1);
   await page.waitForFunction(()=>document.querySelector('.estimate-container')?.textContent.includes('20 h'));
-  await page.locator('.estimate-container').getByRole('button',{name:'Assegna tempo',exact:true}).click();
+  await page.locator('.estimate-container').getByRole('button',{name:'Pianifica nota',exact:true}).click();
+  await page.getByText('Cambia giorno o area',{exact:true}).click();
   const day=await page.getByLabel('Giorno di studio').inputValue();
   const localToday=await page.evaluate(()=>{
     const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   });
   assert.equal(day,localToday);
   await page.getByLabel('Giorno di studio').fill('2099-11-09');
-  await page.getByRole('button',{name:'Assegna tempo',exact:true}).last().click();
+  await page.getByRole('button',{name:'Conferma',exact:true}).last().click();
   await page.waitForFunction(()=>allocationVault.getAbstractFileByPath('2099-11-09.md')?.text.includes('[[Studio/Platone.md|Platone]]'));
   assert.equal(await page.locator('.tempvs-estimates').count(),0);
   await page.evaluate(()=>{const old=plugin.app.vault.process;plugin.app.vault.process=async(file,change)=>{await old(file,change);window.liveDailyText=dailyText;};});
@@ -261,7 +262,7 @@ try {
   });
   await cycle.getByRole('button',{name:/Collega nota|Cambia nota/}).click();
   await page.getByLabel('Cerca nota').fill('Taccuino');
-  await page.getByRole('button',{name:/Quaderno.*Appunti/}).click();
+  await page.getByRole('button',{name:'Sezioni di Quaderno',exact:true}).click();
   await page.getByRole('button',{name:/Lettura.*H2/}).click();
   await page.waitForFunction(()=>plugin.state.sessions.find(s=>s.start==='18:00'&&s.date==='2099-11-06').linkedNotes?.[0]?.path==='Appunti#Lettura');
   assert(await page.evaluate(()=>dailyText.includes('[[Appunti#Lettura|Lettura]]')));
@@ -393,13 +394,16 @@ try {
   await page.evaluate(async()=>{
     window.screenshotNote='~~~TEMPVS @Studio = 5h\n~~~';
     await plugin.daily.syncFile('agenda/15 novembre 2026.md');
-    const area=plugin.config.areas.find(a=>a.name==='Studio');
-    await plugin.estimates.assignDay({title:'Tucidide',path:'letture/Tucidide.md',entries:[{area:area.name,areaId:area.id}]},'2026-11-15');
+    const previous=plugin.app.workspace.getActiveFile;
+    plugin.app.workspace.getActiveFile=()=>({path:'letture/Tucidide.md',basename:'Tucidide',extension:'md'});
+    try{
+      if(!plugin.commands['plan-current-note'].checkCallback(false))throw Error('Comando indisponibile nella nota aperta');
+    }finally{plugin.app.workspace.getActiveFile=previous;}
   });
-  const budgetForm=page.locator('form').filter({has:page.getByRole('button',{name:'Assegna alla nota'})});
+  const budgetForm=page.locator('form').filter({has:page.getByRole('button',{name:'Conferma'})});
   assert.match(await budgetForm.textContent(),/Tempo disponibile: 5h su 5h/);
   await budgetForm.getByLabel('Minuti da assegnare').fill('90');
-  await budgetForm.getByRole('button',{name:'Assegna alla nota'}).click();
+  await budgetForm.getByRole('button',{name:'Conferma'}).click();
   await page.waitForFunction(()=>screenshotNote.includes('90m [[letture/Tucidide.md|Tucidide]]'));
   await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
   const guide=page.locator('.tempvs-parser-guide');

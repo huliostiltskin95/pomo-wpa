@@ -1,8 +1,7 @@
 import {creditedWork} from './daily-register.js';
 import {Modal, Notice} from 'obsidian';
 import {parseNoteEstimate,compactEstimateTime,estimatedSeconds,estimatesOf,matchesArea,estimateProgress,estimateTime,estimateResult,setEstimateCompleted} from '../core/tempo-estimates.js';
-import {localDateString,sessionBounds,formatTime} from '../core/tempo-core.js';
-import {grossCycle,manualSessionEnd} from '../core/tempo-simple.js';
+import {localDateString,sessionBounds} from '../core/tempo-core.js';
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const action=(el,label,fn)=>{const b=el.createEl('button',{text:label});b.onclick=()=>Promise.resolve().then(fn).catch(e=>new Notice(e.message));return b;};
 export class NoteEstimates {
@@ -36,53 +35,118 @@ export class NoteEstimates {
   const note=this.notes.find(n=>n.id===noteId);
   await this.plugin.setSessionNote([sessionId],note?'[['+note.path+'|'+note.title+']]':'',{replacePrimary:true});
  }
- async assignDay(note,day){
-  const sessions=this.plugin.state.sessions.filter(s=>s.date===day&&!s.linkedNotes?.length&&!s.noteEstimateId&&!s.finished&&sessionBounds(s).start>new Date()&&note.entries.some(e=>matchesArea(e,s)));
-  if(!sessions.length){
-   const areas=this.plugin.config.areas.filter(area=>note.entries.some(e=>matchesArea(e,{area:area.name,areaId:area.id})));
-   return this.fromBudget(note,areas,day);
+ freeGroups(day,area){
+  const groups=new Map(),history=new Map(this.plugin.state.history.map(r=>[r.sessionId,r]));
+  const occupied=new Set();
+  for(const s of this.plugin.state.sessions){
+   if(s.dailyRetired||s.manualSuperseded)continue;
+   const record=history.get(s.id);
+   if((record?.registerDay||s.date)!==day||s.area!==area.name)continue;
+   const key=Number.isInteger(record?.sourceRow)?JSON.stringify([record.registerBlock,record.sourceRow]):s.id;
+   const group=groups.get(key)||[];
+   group.push(s);groups.set(key,group);
+   if(s.finished||s.linkedNotes?.length||s.noteEstimateId||sessionBounds(s).start<=new Date())occupied.add(key);
   }
-  for(const s of sessions)await this.assign(s.id,note.id);
-  new Notice(`${sessions.length} sessioni collegate a ${note.title}.`);
+  return [...groups].filter(([key])=>!occupied.has(key)).map(([,sessions])=>sessions)
+   .sort((a,b)=>sessionBounds(a[0]).start-sessionBounds(b[0]).start);
  }
- renderBudgetAction(parent,note,areas,day){
-  action(parent,'Assegna dal budget',()=>this.fromBudget(note,areas,day||localDateString()));
+ async linkFree(note,day,area,ids){
+  const free=new Set(this.freeGroups(day,area).flat().map(s=>s.id));
+  if(!ids.length||ids.some(id=>!free.has(id)))throw Error('Le sessioni sono cambiate. Riapri la pianificazione.');
+  await this.plugin.setSessionNote(ids,this.noteLink(note),{onlyFree:true});
  }
- async fromBudget(note,areas,day){
-  const {file,budgets}=await this.plugin.daily.dayBudgets(day);
-  const available=budgets.filter(b=>areas.some(a=>a.id===b.areaId));
-  if(!available.length)throw Error('Nessun budget residuo per questa nota nella daily del '+day+'.');
+ noteLink(note){
+  return '[['+note.path+'|'+note.title.replace(/[\[\]|\r\n]/g,' ').trim()+']]';
+ }
+ availableAreas(note){
+  return this.plugin.config.areas.filter(area=>note.entries.some(entry=>matchesArea(entry,{area:area.name,areaId:area.id})));
+ }
+ renderPlanAction(parent,note,areas,day){
+  action(parent,'Pianifica nota',()=>this.planNote(note,areas,day||localDateString()));
+ }
+ async planNote(note,areas,day=localDateString()){
+  if(!areas.length)throw Error('Nessuna area disponibile per questa nota.');
+  const daily=this.plugin.daily;
+  let info=await daily.dayBudgets(day);
   const modal=new Modal(this.plugin.app);
   modal.onOpen=()=>{
-   modal.contentEl.createEl('h2',{text:'Assegna dal budget'});
-   modal.contentEl.createEl('p',{text:note.title+' · '+day});
+   modal.contentEl.createEl('h2',{text:'Pianifica nota'});
    const form=modal.contentEl.createEl('form',{cls:'tempvs-form'});
-   const area=form.createEl('label',{text:'Area'}).createEl('select');
-   for(const b of available)area.createEl('option',{text:b.area,attr:{value:b.areaId}});
-   const balance=form.createEl('p');
-   const duration=form.createEl('label',{text:'Minuti da assegnare'}).createEl('input',{attr:{type:'number',min:'1',step:'1',required:''}});
-   const selected=()=>available.find(b=>b.areaId===area.value);
-   const refresh=()=>{
-    const b=selected(),left=Math.floor((b.seconds-b.assigned)/60);
-    balance.textContent='Tempo disponibile: '+compactEstimateTime(b.seconds-b.assigned)+' su '+compactEstimateTime(b.seconds);
-    duration.max=String(Math.min(left,1440));
-    duration.value=String(Math.min(Number(duration.max),this.preferences.get(note.id)?.minutes||30));
-   };
-   area.onchange=refresh;refresh();
+   const summary=form.createEl('p');
+   const sessionLabel=form.createEl('label',{text:'Sessione'});
+   const session=sessionLabel.createEl('select');
+   const minutesLabel=form.createEl('label',{text:'Minuti da assegnare'});
+   const minutes=minutesLabel.createEl('input',{attr:{type:'number',min:'1',step:'1',required:''}});
+   const balance=form.createEl('small');
+   const more=form.createEl('details');
+   more.createEl('summary',{text:'Cambia giorno o area'});
+   const date=more.createEl('label',{text:'Giorno di studio'}).createEl('input',{attr:{type:'date',required:'',value:day}});
+   const areaLabel=more.createEl('label',{text:'Area'});
+   const select=areaLabel.createEl('select');
+   for(const a of areas)select.createEl('option',{text:a.name,attr:{value:a.name}});
+   areaLabel.hidden=areas.length===1;
    const error=form.createDiv({attr:{role:'alert'}});
-   const save=form.createEl('button',{text:'Assegna alla nota',cls:'mod-cta',attr:{type:'submit'}});
+   const save=form.createEl('button',{text:'Conferma',cls:'mod-cta',attr:{type:'submit'}});
+   let groups=[],revision=0;
+   const area=()=>areas.find(a=>a.name===select.value);
+   const budget=()=>info.budgets.find(b=>b.area===select.value);
+   const updateMode=()=>{
+    const existing=session.value!=='new';
+    minutes.disabled=minutesLabel.hidden=existing;
+    save.disabled=!existing&&Number(minutes.max)<1;
+   };
+   const update=()=>{
+    const a=area(),b=budget();
+    summary.textContent=note.title+' · '+a.name+' · '+(date.value===localDateString()?'Oggi':date.value);
+    groups=this.freeGroups(date.value,a);
+    session.empty();
+    for(const [i,group] of groups.entries()){
+     const label=group.map(s=>s.start+'–'+s.end).join(', ');
+     session.createEl('option',{text:label,attr:{value:String(i)}});
+    }
+    if(groups.length>1)session.createEl('option',{text:'Tutte le sessioni libere',attr:{value:'all'}});
+    session.createEl('option',{text:'Tempo senza orario',attr:{value:'new'}});
+    sessionLabel.hidden=!groups.length;
+    const left=b?Math.max(0,Math.floor((b.seconds-b.assigned)/60)):1439;
+    balance.textContent=b?'Tempo disponibile: '+compactEstimateTime(Math.max(0,b.seconds-b.assigned))+' su '+compactEstimateTime(b.seconds):'';
+    minutes.max=String(Math.min(b?1440:1439,left));
+    minutes.value=String(Math.min(Number(minutes.max),this.preferences.get(note.id)?.minutes||30));
+    error.empty();updateMode();
+   };
+   const chooseArea=()=>{
+    const withSessions=areas.filter(a=>this.freeGroups(date.value,a).length);
+    const withBudget=areas.filter(a=>info.budgets.some(b=>b.area===a.name&&b.seconds>b.assigned));
+    select.value=(withSessions.find(a=>a.name==='Studio')||withSessions[0]||withBudget.find(a=>a.name==='Studio')||withBudget[0]||areas.find(a=>a.name==='Studio')||areas[0]).name;
+    update();
+   };
+   select.onchange=update;session.onchange=updateMode;
+   date.oninput=async()=>{
+    const ticket=++revision;save.disabled=select.disabled=session.disabled=true;
+    try{
+     if(!date.validity.valid)return;
+     const next=await daily.dayBudgets(date.value);
+     if(ticket!==revision)return;
+     info=next;chooseArea();select.disabled=session.disabled=false;
+    }catch(e){if(ticket===revision)error.textContent=e.message;}
+   };
+   chooseArea();
    form.onsubmit=async event=>{
     event.preventDefault();
     if(save.disabled)return;
-    save.disabled=true;
+    const chosen=area(),target=date.value,b=budget(),mode=session.value;
+    const amount=minutes.valueAsNumber;
+    save.disabled=date.disabled=select.disabled=session.disabled=true;
     try{
-     const minutes=duration.valueAsNumber;
-     if(!Number.isInteger(minutes)||minutes<1||minutes>Number(duration.max))throw Error('Scegli una durata entro il budget disponibile.');
-     const row=minutes+'m [['+note.path+'|'+note.title+']]';
-     await this.plugin.daily.appendPlannerRow(file,row,selected().area,day);
-     modal.close();new Notice(minutes+' minuti assegnati a '+note.title+'.');
-    }catch(e){error.textContent=e.message;}
-    finally{save.disabled=false;}
+     if(mode!=='new'){
+      const slots=mode==='all'?groups.flat():groups[Number(mode)];
+      await this.linkFree(note,target,chosen,slots.map(s=>s.id));
+     }else{
+      if(!Number.isInteger(amount)||amount<1||amount>Number(minutes.max))throw Error('Controlla i minuti disponibili.');
+      if(b)await daily.appendPlannerRow(info.file,amount+'m '+this.noteLink(note),chosen.name,target);
+      else await this.plugin.assignTime({area:chosen.name,areaId:chosen.id,minutes:amount},target,{path:note.path,label:note.title},true);
+     }
+     modal.close();new Notice('Nota collegata alla giornata del '+target+'.');
+    }catch(e){error.textContent=e.message;date.disabled=select.disabled=session.disabled=false;updateMode();}
    };
   };
   modal.onClose=()=>modal.contentEl.empty();
@@ -91,31 +155,6 @@ export class NoteEstimates {
  async start(note,entry){
   if(entry.kind==='total')throw Error('La stima @14h non imposta un’area: avvia una sessione dall’agenda e collega la nota.');
   await this.plugin.start(entry.area,entry.minutes,25,undefined,{path:note.path,label:note.title},entry.minutes);
- }
- planStudy(note,area,minutes){
-  const modal=new Modal(this.plugin.app);
-  modal.onOpen=()=>{
-   modal.contentEl.createEl('h2',{text:'Assegna tempo di studio'});
-   modal.contentEl.createEl('p',{text:note.title+' · '+area.name});
-   const form=modal.contentEl.createEl('form',{cls:'tempvs-form'});
-   const date=form.createEl('label',{text:'Giorno di studio'}).createEl('input',{attr:{type:'date',required:'',value:localDateString()}});
-   const duration=form.createEl('label',{text:'Durata · minuti'}).createEl('input',{attr:{type:'number',required:'',min:'1',max:'1439',value:String(minutes)}});
-   const error=form.createDiv({attr:{role:'alert'}});
-   const save=form.createEl('button',{text:'Assegna tempo',cls:'mod-cta',attr:{type:'submit'}});
-   form.onsubmit=async event=>{
-    event.preventDefault();
-    if(save.disabled)return;
-    save.disabled=true;
-    try{
-     await this.plugin.assignTime({area:area.name,areaId:area.id,minutes:duration.valueAsNumber},date.value,{path:note.path,label:note.title});
-     modal.close();
-     new Notice('Tempo di studio assegnato al '+date.value+'.');
-    }catch(e){error.textContent=e.message;}
-    finally{save.disabled=false;}
-   };
-  };
-  modal.onClose=()=>modal.contentEl.empty();
-  modal.open();
  }
  totals(includePlannedIntervals=true){
   const cache=this.plugin.app.metadataCache;
@@ -140,18 +179,12 @@ export class NoteEstimates {
   box.createEl('strong',{text:estimateResult(note,p)});
   const actions=box.createDiv({cls:'tempvs-estimate-actions'});
   const choices=this.preferences.get(note.id)||{};
-  const areas=this.plugin.config.areas.filter(area=>note.entries.some(entry=>matchesArea(entry,{area:area.name,areaId:area.id})));
+  const areas=this.availableAreas(note);
   const area=areas.find(a=>a.id===choices.areaId)||areas[0];
-  if(!note.completed&&area){
-   this.renderBudgetAction(actions,note,areas,day);
-   action(actions,'Assegna tempo',()=>this.planStudy(note,area,choices.minutes||30));
-   action(actions,'Avvia '+area.name,()=>{
-    const selected=areas.find(a=>a.id===choices.areaId)||area;
-    return this.start(note,{area:selected.name,areaId:selected.id,minutes:choices.minutes||30});
-   });
-  }
+  if(!note.completed&&area)this.renderPlanAction(actions,note,areas,day);
   const menu=actions.createEl('details',{cls:'tempvs-estimate-menu'});
   menu.createEl('summary',{text:'⋯',attr:{'aria-label':'Azioni studio'}});
+  if(!note.completed&&area)action(menu,'Avvia '+area.name,()=>this.start(note,{area:area.name,areaId:area.id,minutes:choices.minutes||30}));
   if(!note.completed){
    if(areas.length>1){
     const select=menu.createEl('select',{attr:{'aria-label':'Area di avvio'}});
@@ -166,7 +199,6 @@ export class NoteEstimates {
     if(!Number.isInteger(minutes)||minutes<1||minutes>1439){input.value=String(choices.minutes||30);new Notice('Scegli da 1 a 1439 minuti.');return;}
     choices.minutes=minutes;this.preferences.set(note.id,choices);
    };
-   action(menu,'Collega alle sessioni libere del giorno',()=>this.assignDay(note,day));
   }
   action(menu,note.completed?'Riapri attività':'Segna completata',()=>{
    if(note.activity)return this.plugin.daily.toggleActivity(note.path,!note.completed);

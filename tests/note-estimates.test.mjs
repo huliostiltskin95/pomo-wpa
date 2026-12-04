@@ -85,7 +85,9 @@ test('ordinary note imports without daily date, updates without duplicates and a
 test('assignment respects area and occupied assignments, rename retains identity and progress',async()=>{
  const f=fixture(),p=f.plugin;await p.daily.syncFile(f.file.path);let n=p.estimates.notes[0];
  p.state.sessions=[session(p.state),{...session(p.state,'16:00','17:00'),id:'other-session',noteEstimateId:'other-note'}];
- await p.estimates.assignDay(n,'2099-11-15');assert.equal(p.state.sessions[0].linkedNotes[0].path,n.path);assert.equal(p.state.sessions[0].noteEstimateId,undefined);assert.equal(p.state.sessions[1].noteEstimateId,'other-note');
+ const area=p.estimates.availableAreas(n)[0];
+ const groups=p.estimates.freeGroups('2099-11-15',area);assert.equal(groups.length,1);
+ await p.estimates.linkFree(n,'2099-11-15',area,groups.flat().map(s=>s.id));assert.equal(p.state.sessions[0].linkedNotes[0].path,n.path);assert.equal(p.state.sessions[0].noteEstimateId,undefined);assert.equal(p.state.sessions[1].noteEstimateId,'other-note');
  p.state.sessions[0].noteWork={[n.id]:60};
  p.state.sessions[0].actualSeconds=90;
  p.state.history=[{sessionId:'archived',area:'Studio',measured:true,minutes:2,linkedNotes:[{path:'Platone#Studio',label:'Lettura'}]}];

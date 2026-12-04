@@ -520,62 +520,70 @@ class TempvsView extends ItemView {
 class TempvsSettings extends PluginSettingTab {
   constructor(app,plugin){super(app,plugin);this.plugin=plugin;}
   display(){
-    const el=this.containerEl;el.empty();
-    el.createEl("h2",{text:"TEMPVS — Impostazioni"});
-    el.createEl("h3",{text:"Google Calendar"});
-    el.createEl("p",{text:"Aggiungi l’indirizzo iCal di ogni calendario da leggere su questo dispositivo. TEMPVS aggiorna le daily esistenti dal "+this.plugin.calendar.since+" ogni 15 minuti con Obsidian aperto."});
-    for(const raw of this.plugin.calendar.urls){
-      const name=decodeURIComponent(calendarAddress(raw).calendar);
-      new Setting(el).setName(name).addButton(b=>b.setButtonText("Scollega").onClick(()=>{
-        this.plugin.setCalendarUrls(this.plugin.calendar.urls.filter(url=>url!==raw));this.display();
-      }));
-    }
-    const link=el.createEl("input",{attr:{type:"password",placeholder:"Indirizzo iCal","aria-label":"Indirizzo iCal",autocomplete:"off"}});
-    button(el,"Aggiungi calendario",async()=>{
-      const entry=calendarAddress(link.value);
-      this.plugin.setCalendarUrls([...this.plugin.calendar.urls.filter(u=>calendarAddress(u).calendar!==entry.calendar),entry.url]);
-      this.display();await this.plugin.calendarImport.sync();
-    });
-    button(el,"Aggiorna calendari ora",async()=>{await this.plugin.calendarImport.sync();new Notice("Calendari aggiornati.");});
+    const el=this.containerEl;
+    const open=new Set([...el.querySelectorAll("details[open]")].map(item=>item.dataset.section));
+    el.empty();el.createEl("h2",{text:"TEMPVS — Impostazioni"});
     new Setting(el).setName("Modalità e-ink").setDesc("Su questo dispositivo, il conto alla rovescia si aggiorna solo nel pannello visibile. Con Obsidian aperto ricevi un avviso a inizio sessione, pausa e ripresa.")
       .addToggle(t=>t.setValue(this.plugin.eink).onChange(value=>this.plugin.setEink(value)));
-    new Setting(el).setName("Layout del timer").setDesc("Automatico, pannello laterale oppure scheda ampia su iPad e desktop.")
-      .addDropdown(d=>d.addOptions({auto:"Automatico",side:"Pannello laterale",wide:"Scheda ampia"})
-      .setValue(this.plugin.layout).onChange(async v=>{this.plugin.layout=v;await this.plugin.persist();await this.plugin.openView(true);}));
-    for(const [key,label,choices] of [
-      ["timerStyle","Aspetto del timer",{digits:"Sole cifre",bar:"Cifre con barra",ring:"Cifre con anello"}],
-      ["clockSize","Dimensione delle cifre",{small:"Piccole",medium:"Medie",large:"Grandi"}]
-    ]){
-      new Setting(el).setName(label).addDropdown(d=>d.addOptions(choices).setValue(this.plugin[key]).onChange(async value=>{
-        this.plugin[key]=value;
-        this.plugin.refresh(true);
-        await this.plugin.persist();
-      }));
-    }
-    new Setting(el).setName("Minuti focus predefiniti").addText(t=>t
-      .setValue(String(this.plugin.state.defaults.workMinutes)).onChange(async v=>{
-        const n=Number(v);if(Number.isInteger(n)&&n>=1&&n<=240)
-          await this.plugin.change(()=>{this.plugin.state.defaults.workMinutes=n;});
-      }));
-    new Setting(el).setName("Pause automatiche").addToggle(t=>t
-      .setValue(Boolean(this.plugin.state.defaults.breakEnabled)).onChange(async v=>
-        this.plugin.change(()=>{this.plugin.state.defaults.breakEnabled=v;})));
     new Setting(el).setName("Avvisi sonori").setDesc("Segnale udibile ai cambi tra concentrazione e pausa, quando Obsidian è in primo piano.")
       .addToggle(t=>t.setValue(this.plugin.chimeEnabled).onChange(async value=>{
         this.plugin.chimeEnabled=value;
         if(value)this.plugin.chime.arm();
         await this.plugin.persist();
       }));
-    new Setting(el).setName("Prova avviso").setDesc("Tocca per attivare e verificare l\u0027audio su questo dispositivo.")
+    const section=label=>{
+      const details=el.createEl("details");
+      details.dataset.section=label;details.open=open.has(label);
+      details.createEl("summary",{text:label});
+      return details;
+    };
+    const timer=section("Timer e pause");
+    new Setting(timer).setName("Layout del timer").setDesc("Automatico, pannello laterale oppure scheda ampia su iPad e desktop.")
+      .addDropdown(d=>d.addOptions({auto:"Automatico",side:"Pannello laterale",wide:"Scheda ampia"})
+      .setValue(this.plugin.layout).onChange(async v=>{this.plugin.layout=v;await this.plugin.persist();await this.plugin.openView(true);}));
+    for(const [key,label,choices] of [
+      ["timerStyle","Aspetto del timer",{digits:"Sole cifre",bar:"Cifre con barra",ring:"Cifre con anello"}],
+      ["clockSize","Dimensione delle cifre",{small:"Piccole",medium:"Medie",large:"Grandi"}]
+    ]){
+      new Setting(timer).setName(label).addDropdown(d=>d.addOptions(choices).setValue(this.plugin[key]).onChange(async value=>{
+        this.plugin[key]=value;
+        this.plugin.refresh(true);
+        await this.plugin.persist();
+      }));
+    }
+    new Setting(timer).setName("Minuti focus predefiniti").addText(t=>t
+      .setValue(String(this.plugin.state.defaults.workMinutes)).onChange(async v=>{
+        const n=Number(v);if(Number.isInteger(n)&&n>=1&&n<=240)
+          await this.plugin.change(()=>{this.plugin.state.defaults.workMinutes=n;});
+      }));
+    new Setting(timer).setName("Pause automatiche").addToggle(t=>t
+      .setValue(Boolean(this.plugin.state.defaults.breakEnabled)).onChange(async v=>
+        this.plugin.change(()=>{this.plugin.state.defaults.breakEnabled=v;})));
+    new Setting(timer).setName("Prova avviso").setDesc("Tocca per attivare e verificare l\u0027audio su questo dispositivo.")
       .addButton(b=>b.setButtonText("Riproduci").onClick(()=>{
         void this.plugin.chime.play("break").then(ok=>{
           if(!ok)new Notice("Audio non disponibile: controlla il volume e riprova toccando Riproduci.");
         });
       }));
-    el.createEl("h3",{text:"Aree"});
-    el.createEl("p",{cls:"tempvs-muted",text:"Rinomina, riordina o elimina le aree senza perdere sessioni e statistiche. La descrizione Markdown resta associata all'area."});
+    const calendars=section("Google Calendar");
+    calendars.createEl("p",{text:"Aggiungi l’indirizzo iCal di ogni calendario da leggere su questo dispositivo. TEMPVS aggiorna le daily esistenti dal "+this.plugin.calendar.since+" ogni 15 minuti con Obsidian aperto."});
+    for(const raw of this.plugin.calendar.urls){
+      const name=decodeURIComponent(calendarAddress(raw).calendar);
+      new Setting(calendars).setName(name).addButton(b=>b.setButtonText("Scollega").onClick(()=>{
+        this.plugin.setCalendarUrls(this.plugin.calendar.urls.filter(url=>url!==raw));this.display();
+      }));
+    }
+    const link=calendars.createEl("input",{attr:{type:"password",placeholder:"Indirizzo iCal","aria-label":"Indirizzo iCal",autocomplete:"off"}});
+    button(calendars,"Aggiungi calendario",async()=>{
+      const entry=calendarAddress(link.value);
+      this.plugin.setCalendarUrls([...this.plugin.calendar.urls.filter(u=>calendarAddress(u).calendar!==entry.calendar),entry.url]);
+      this.display();await this.plugin.calendarImport.sync();
+    });
+    button(calendars,"Aggiorna calendari ora",async()=>{await this.plugin.calendarImport.sync();new Notice("Calendari aggiornati.");});
+    const areas=section("Gestisci aree");
+    areas.createEl("p",{cls:"tempvs-muted",text:"Rinomina, riordina o elimina le aree senza perdere sessioni e statistiche. La descrizione Markdown resta associata all'area."});
     for(const [index,area] of this.plugin.config.areas.entries()){
-      const section=el.createDiv({cls:"tempvs-area-config"});
+      const section=areas.createDiv({cls:"tempvs-area-config"});
       const heading=new Setting(section).setName(area.name);
       const nameInput=section.createEl("input",{attr:{type:"text",maxlength:"80","aria-label":"Nuovo nome area "+area.name,value:area.name}});
       const colorInput=section.createEl("input",{attr:{type:"color","aria-label":"Colore area "+area.name,value:area.color||"#54769b"}});
@@ -623,7 +631,7 @@ class TempvsSettings extends PluginSettingTab {
         }));
       }
     }
-    const addArea=new Setting(el).setName("Nuova area");
+    const addArea=new Setting(areas).setName("Nuova area");
     let addName="";
     addArea.addText(t=>t.setPlaceholder("Nome della nuova area").onChange(v=>{addName=v;}));
     addArea.addButton(b=>b.setButtonText("Aggiungi").onClick(async()=>{
@@ -703,6 +711,16 @@ export default class TempvsPlugin extends Plugin {
     this.addCommand({id:"refresh-google-calendars",name:"Aggiorna Google Calendar",callback:syncCalendars});
     this.registerView(VIEW_TYPE, leaf => new TempvsView(leaf, this));
     this.addSettingTab(new TempvsSettings(this.app,this));
+    this.addCommand({id:"plan-current-note",name:"Pianifica nota",checkCallback:checking=>{
+      const file=this.app.workspace.getActiveFile?.();
+      if(file?.extension!=='md'||this.daily.panelDay(file))return false;
+      if(!checking){
+        const note=this.estimates.find(file.path);
+        const areas=note&&!note.archived?this.estimates.availableAreas(note):this.config.areas;
+        this.estimates.planNote({path:file.path,title:file.basename},areas).catch(error=>new Notice(error.message));
+      }
+      return true;
+    }});
     this.addCommand({id:"parser-guide",name:"Guida alla sintassi TEMPVS",callback:()=>new ParserGuide(this.app).open()});
     this.addCommand({ id: "open-tempvs", name: "Apri timer TEMPVS", callback: () => this.openView() });
     this.addCommand({ id: "pause-tempvs", name: "Pausa o riprendi TEMPVS", callback: () => this.togglePause().catch(e => new Notice(e.message)) });
@@ -991,6 +1009,7 @@ export default class TempvsPlugin extends Plugin {
     for(const id of ids){
       const session=this.state.sessions.find(s=>s.id===id);
       if(!session)throw Error('La sessione non è più disponibile.');
+      if(options.onlyFree&&(session.finished||session.dailyRetired||session.manualSuperseded||session.linkedNotes?.length||session.noteEstimateId||sessionBounds(session).start<=new Date()))throw Error('La sessione non è più libera.');
       const links=updatedSessionNotes(session,input,{...options,replacePrimary:true,estimates:this.estimates?.notes||[]});
       updates.set(id,input.trim()?links.slice(0,1):links);
     }
@@ -1038,13 +1057,13 @@ export default class TempvsPlugin extends Plugin {
     await this.scheduleRequests(requests,date);
     new Notice("TEMPVS: " + requests.length + " sessioni programmate.");
   }
-  async assignTime(request,date,note) {
+  async assignTime(request,date,note,respectBudget=false) {
     if(!validDay(date))throw Error("Data non valida.");
     if(!this.config.areas.some(area=>area.name===request.area))throw Error("Area non valida.");
     if(!Number.isInteger(request.minutes)||request.minutes<1||request.minutes>1439)
       throw Error("Durata da 1 a 1439 minuti.");
     planSessions([request],[],[],this.state.defaults);
-    await this.daily.writeAllocation({...request,date,note});
+    await this.daily.writeAllocation({...request,date,note},respectBudget);
   }
   allocatedOn(date) {
     const entries=this.daily.allocationsByDay.get(date)||[];

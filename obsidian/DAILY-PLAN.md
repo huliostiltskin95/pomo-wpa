@@ -222,7 +222,7 @@ Ogni riga aggiunge un numero di sessioni della durata lorda indicata. Le due rig
 
 La nota e il pannello «Note e stime» mostrano il lavoro registrato, il residuo netto e lordo e le sessioni equivalenti ancora necessarie. Le equivalenze da 30 o 60 minuti sono alternative sullo stesso residuo, non quantità da sommare. L’ultima sessione equivalente può servire solo parzialmente.
 
-Per attribuire il lavoro, scegli la nota nel menu della sessione giornaliera, usa «Assegna alle sessioni libere del giorno» nel pannello (giorno selezionato), oppure avvia una sessione dalla stima. L’assegnazione giornaliera interessa solo sessioni future, libere e della stessa area; non sostituisce assegnazioni ad altre note. Il numero stimato non crea automaticamente prenotazioni in calendario.
+Dalla nota usa **Pianifica nota**, disponibile anche nella palette per le note prive di blocco TEMPVS. Conferma la sessione libera proposta, oppure indica i minuti da destinare alla nota. Il giorno e l’area si cambiano nella stessa finestra. La voce **Tutte le sessioni libere** permette di collegare la nota a più righe insieme.
 
 L’avanzamento comprende la concentrazione registrata dal timer e, da 0.5.13, le correzioni manuali degli intervalli con lavoro assegnato alla nota. Pause, sospensione, sonno del dispositivo, sessioni saltate e semplice programmazione non contano. Cambiare la nota di una sessione attribuisce soltanto il lavoro successivo alla nuova nota: quello già registrato resta alla precedente. «Segna completata» è una decisione manuale e non conclude le sessioni in calendario.
 

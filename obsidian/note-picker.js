@@ -44,9 +44,14 @@ export class SessionNotePicker extends Modal {
       }
       const words = fold(query).split(/\s+/);
       const active = this.files.find(entry => entry.file.path === this.activeFile?.path);
-      if (!query && active) this.choice(results, 'Usa la nota aperta', () => this.selectFile(active), active.title);
+      if (!query && active) this.choice(results, 'Usa la nota aperta', () => this.linkFile(active), active.title);
       const matches = this.files.filter(entry => words.every(word => entry.search.includes(word)));
-      for (const entry of matches.slice(0, 50)) this.choice(results, entry.title, () => this.selectFile(entry), entry.file.path);
+      for (const entry of matches.slice(0, 50)) {
+        const row = results.createDiv();
+        this.choice(row, entry.title, () => this.linkFile(entry), entry.file.path);
+        if (this.app.metadataCache?.getFileCache(entry.file)?.headings?.length)
+          this.choice(row, 'Sezioni di ' + entry.title, () => this.selectFile(entry));
+      }
       if (!matches.length) results.createEl('p', {text:'Nessuna nota trovata.'});
       if (matches.length > 50) results.createEl('small', {text:'Affina la ricerca per vedere altri risultati.'});
     };
@@ -57,6 +62,10 @@ export class SessionNotePicker extends Modal {
     };
     render();
     input.focus();
+  }
+
+  linkFile({file, title}) {
+    return this.commit('[[' + file.path.replace(/\.md$/i, '') + '|' + safeLabel(title) + ']]');
   }
 
   selectFile({file, title}) {
