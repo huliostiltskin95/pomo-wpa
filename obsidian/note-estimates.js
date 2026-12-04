@@ -38,8 +38,55 @@ export class NoteEstimates {
  }
  async assignDay(note,day){
   const sessions=this.plugin.state.sessions.filter(s=>s.date===day&&!s.linkedNotes?.length&&!s.noteEstimateId&&!s.finished&&sessionBounds(s).start>new Date()&&note.entries.some(e=>matchesArea(e,s)));
+  if(!sessions.length){
+   const areas=this.plugin.config.areas.filter(area=>note.entries.some(e=>matchesArea(e,{area:area.name,areaId:area.id})));
+   return this.fromBudget(note,areas,day);
+  }
   for(const s of sessions)await this.assign(s.id,note.id);
-  new Notice(sessions.length?`${sessions.length} sessioni collegate a ${note.title}.`:'Nessuna sessione futura libera.');
+  new Notice(`${sessions.length} sessioni collegate a ${note.title}.`);
+ }
+ renderBudgetAction(parent,note,areas,day){
+  action(parent,'Assegna dal budget',()=>this.fromBudget(note,areas,day||localDateString()));
+ }
+ async fromBudget(note,areas,day){
+  const {file,budgets}=await this.plugin.daily.dayBudgets(day);
+  const available=budgets.filter(b=>areas.some(a=>a.id===b.areaId));
+  if(!available.length)throw Error('Nessun budget residuo per questa nota nella daily del '+day+'.');
+  const modal=new Modal(this.plugin.app);
+  modal.onOpen=()=>{
+   modal.contentEl.createEl('h2',{text:'Assegna dal budget'});
+   modal.contentEl.createEl('p',{text:note.title+' · '+day});
+   const form=modal.contentEl.createEl('form',{cls:'tempvs-form'});
+   const area=form.createEl('label',{text:'Area'}).createEl('select');
+   for(const b of available)area.createEl('option',{text:b.area,attr:{value:b.areaId}});
+   const balance=form.createEl('p');
+   const duration=form.createEl('label',{text:'Minuti da assegnare'}).createEl('input',{attr:{type:'number',min:'1',step:'1',required:''}});
+   const selected=()=>available.find(b=>b.areaId===area.value);
+   const refresh=()=>{
+    const b=selected(),left=Math.floor((b.seconds-b.assigned)/60);
+    balance.textContent='Tempo disponibile: '+compactEstimateTime(b.seconds-b.assigned)+' su '+compactEstimateTime(b.seconds);
+    duration.max=String(Math.min(left,1440));
+    duration.value=String(Math.min(Number(duration.max),this.preferences.get(note.id)?.minutes||30));
+   };
+   area.onchange=refresh;refresh();
+   const error=form.createDiv({attr:{role:'alert'}});
+   const save=form.createEl('button',{text:'Assegna alla nota',cls:'mod-cta',attr:{type:'submit'}});
+   form.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled)return;
+    save.disabled=true;
+    try{
+     const minutes=duration.valueAsNumber;
+     if(!Number.isInteger(minutes)||minutes<1||minutes>Number(duration.max))throw Error('Scegli una durata entro il budget disponibile.');
+     const row=minutes+'m [['+note.path+'|'+note.title+']]';
+     await this.plugin.daily.appendPlannerRow(file,row,selected().area,day);
+     modal.close();new Notice(minutes+' minuti assegnati a '+note.title+'.');
+    }catch(e){error.textContent=e.message;}
+    finally{save.disabled=false;}
+   };
+  };
+  modal.onClose=()=>modal.contentEl.empty();
+  modal.open();
  }
  async start(note,entry){
   if(entry.kind==='total')throw Error('La stima @14h non imposta un’area: avvia una sessione dall’agenda e collega la nota.');
@@ -96,6 +143,7 @@ export class NoteEstimates {
   const areas=this.plugin.config.areas.filter(area=>note.entries.some(entry=>matchesArea(entry,{area:area.name,areaId:area.id})));
   const area=areas.find(a=>a.id===choices.areaId)||areas[0];
   if(!note.completed&&area){
+   this.renderBudgetAction(actions,note,areas,day);
    action(actions,'Assegna tempo',()=>this.planStudy(note,area,choices.minutes||30));
    action(actions,'Avvia '+area.name,()=>{
     const selected=areas.find(a=>a.id===choices.areaId)||area;

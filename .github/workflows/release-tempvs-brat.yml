@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Sintassi tempo prima nelle daily, pianificatore e guida interna aggiornati."
+            --notes "Assegnazione del budget residuo dalla nota di lettura, anche senza sessioni programmate."

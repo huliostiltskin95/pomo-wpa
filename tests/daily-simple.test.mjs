@@ -2,7 +2,7 @@ import {flexibleAllocation,timeFirstRow} from '../obsidian/plain-syntax.js';
 import * as dailyAllocations from '../obsidian/daily-allocations.js';
 import * as ledger from '../obsidian/note-ledger.js';
 import {splitRows,preserveSplitTimer} from '../obsidian/split-session.js';
-import {matchBudgetHeading} from '../obsidian/area-register.js';
+import {matchBudgetHeading,parseAreaRegister} from '../obsidian/area-register.js';
 import {creditedWork} from '../obsidian/daily-register.js';
 import {isEstimateSource} from '../core/tempo-estimates.js';
 import {test} from 'node:test';
@@ -39,7 +39,7 @@ test('removing completed rows preserves the archive and accepts the new plan',()
 });
 // Exercise the controller source independently of whether a bundle was built first.
 const code=fs.readFileSync(new URL('../obsidian/daily-blocks.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const context={timeFirstRow,matchBudgetHeading,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+const context={parseAreaRegister,timeFirstRow,matchBudgetHeading,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
 vm.createContext(context);vm.runInContext(code+'\nmodule.exports.DailyBlocks=DailyBlocks;',context);
 function fixture(date=day){
  let text='# Daily\n\n```TEMPVS\n'+initial+'\n```\n\nOther text';
@@ -228,5 +228,22 @@ test('planner places short rows in the selected area and schedules one pending c
   await f.daily.updateUnifiedAllocation({...entry,date:entry.registerDay,file:f.file,index:entry.sourceRow,raw:'2x30m [[Platone]]'},'16:00');
   assert.match(f.text,/16:00 1x30m \[\[Platone\]\]\n1x30m \[\[Platone\]\]/);
   assert.equal(f.plugin.state.history.filter(r=>!r.start).length,1);
+ }finally{f.daily.destroy();}
+});
+
+test('reading-note assignment uses the current budget even when two requests race',async()=>{
+ const f=fixture();
+ f.plugin.config=f.plugin.state.defaults.simple;
+ f.text='~~~TEMPVS @Studio = 5h\n~~~';
+ try{
+  await f.daily.syncFile(f.file.path);
+  assert.equal((await f.daily.dayBudgets(day)).budgets[0].assigned,0);
+  const assign=()=>f.daily.appendPlannerRow(f.file,'180m [[Letture/Tucidide.md|Tucidide]]','Studio',day);
+  const results=await Promise.allSettled([assign(),assign()]);
+  assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
+  const {budgets:[b]}=await f.daily.dayBudgets(day);
+  assert.equal(b.seconds-b.assigned,120*60);
+  assert.equal(f.plugin.state.sessions.length,0);
+  assert.equal(f.plugin.state.history.filter(r=>r.planned&&!r.start).length,1);
  }finally{f.daily.destroy();}
 });

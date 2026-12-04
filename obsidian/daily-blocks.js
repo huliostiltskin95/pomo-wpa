@@ -1,5 +1,5 @@
 import {timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
-import {matchBudgetHeading,readableCreditSlots} from './area-register.js';
+import {matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
 import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {splitRows,preserveSplitTimer} from './split-session.js';
@@ -263,7 +263,16 @@ export class DailyBlocks {
   if(file?.extension==='md')return file;
   throw Error('Apri la nota quotidiana da pianificare e richiama il comando.');
  }
- async appendPlannerRow(file,row,area){
+ async dayBudgets(day){
+  await this.ready;
+  const {file}=this.dailyLocation(day);
+  if(!file)return {budgets:[]};
+  const context=await this.context(file.path);
+  if(context?.date!==day||!context.block.source.split(/\r?\n/).some(line=>matchBudgetHeading(line)?.value!=null))return {budgets:[]};
+  const {budgets}=parseAreaRegister(context.block.source,this.plugin.config.areas);
+  return {file,budgets:budgets.filter(b=>b.seconds!==null&&b.seconds-b.assigned>=60)};
+ }
+ async appendPlannerRow(file,row,area,budgetDay){
   if(!row.trim()||/[\r\n]/.test(row))throw Error('Inserisci una sola attività.');
   await this.queue(async()=>{
    const {vault,workspace,metadataCache,internalPlugins}=this.plugin.app;
@@ -291,7 +300,12 @@ export class DailyBlocks {
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
    const id=this.bindingId(file.path)||blockIdentity(original)||uid();
    this.validateBinding(id,file.path,date);
-   prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id)});
+   const proposal=prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id)});
+   if(budgetDay){
+    const budget=proposal.budgets?.find(b=>b.area===area);
+    if(date!==budgetDay||budget?.seconds==null||budget.assigned>budget.seconds)
+     throw Error('Il budget disponibile è cambiato o è insufficiente. Riapri l’assegnazione per vedere il residuo.');
+   }
    await vault.process(file,current=>{
     if(current!==markdown||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
     return next;
@@ -807,7 +821,13 @@ class DailyBlock extends MarkdownRenderChild {
    }
    const error=this.controller.errors.get(this.ctx.sourcePath);
    const binding=this.controller.bindings[this.controller.bindingId(this.ctx.sourcePath)];
-   if(context.kind==="ledger"){if(error)el.createEl("small",{text:error});return;}
+   if(context.kind==="ledger"){
+    if(error)el.createEl("small",{text:error});
+    const names=lines.map(line=>line.match(/^\s*T:.*?\s+@(.+?)\s*$/i)?.[1]?.toLowerCase()).filter(Boolean);
+    const areas=this.controller.plugin.config.areas.filter(area=>names.includes(area.name.toLowerCase()));
+    if(areas.length)this.controller.plugin.estimates.renderBudgetAction(el,{path:context.file.path,title:context.file.basename},areas);
+    return;
+   }
    if(isRegister(this.source)){
     const rows=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
     const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+h.minutes,0));

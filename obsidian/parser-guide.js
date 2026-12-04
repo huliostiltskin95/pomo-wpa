@@ -31,6 +31,7 @@ export class ParserGuide extends Modal {
         details.createEl('p',{text:effect});
       }
     }
+    root.createEl('p',{text:'Dalla nota di lettura scegli «Assegna dal budget» per destinare parte del residuo alla nota. TEMPVS scrive la durata nella daily e puoi scegliere l’orario in seguito.'});
     root.createEl('p',{text:'Per attribuire parte di una fascia a un’altra nota, apri la sessione nel pannello e scegli «Dividi qui».'});
   }
   onClose(){this.contentEl.empty();}
