@@ -1,13 +1,16 @@
-## Scrivere la daily · 0.8.11
+## Scrivere la daily
 
-```TEMPVS @Studio = 4h
-10:00 2h
-30m [[Tucidide]]
-15:00 2x30m [[Platone]]
-18:00-18:30 [[Ripasso]]
+```tempus
+Studio 5h
+10:00 2x30m [[Tucidide]]
+1h [[Storia antica]]
+15:00-16:30
+
+Personale
+18:00 30m [[gestione-personale#Routine serale]]
 ```
 
-L’orario e il wikilink sono facoltativi. Ogni durata comprende le pause. La terza riga programma due sessioni consecutive da 25 minuti di studio e 5 di pausa ciascuna. Per orari distanti scrivi una riga per orario. Il budget nell’intestazione è facoltativo.
+Puoi iniziare con la sola riga **Studio 5h**. L’area vale fino al titolo successivo. Nell’esempio Studio ha 3 h 30 min assegnate e 1 h 30 min libere. Le durate sono lorde. Per fissare l’inizio puoi aggiungere l’orario davanti o in fondo alla riga. Una riga incompleta mostra un suggerimento nella vista lettura. Il pianificatore e il comando **Pianifica nota** aggiungono l’attività sotto la sua area.
 
 ## Fasce e divisione dal pannello · 0.8.9
 

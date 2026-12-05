@@ -176,15 +176,16 @@ function correctNoteWork(previous,seconds){
 }
 export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  if(!validDay(date))throw Error('Data non valida.');
- const register=isRegister(source)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource));
+ const areas=state.defaults.simple.areas;
+ const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
   return {...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state)}),previousSource,protectedBlockIds};
  }
- const areas=state.defaults.simple.areas,requests=parseDailySource(source,areas),owned=state.sessions.filter(s=>s.noteBlockId===blockId);
+ const requests=parseDailySource(source,areas),owned=state.sessions.filter(s=>s.noteBlockId===blockId);
  const protectedBlocks=protectedBlockIds===undefined?null:new Set(protectedBlockIds);
  const foreign=s=>s.noteBlockId&&s.noteBlockId!==blockId&&(protectedBlocks===null||protectedBlocks.has(s.noteBlockId));
- const changes=rowChanges(source,isRegister(previousSource)?undefined:previousSource,areas,owned,date),positions=new Map();
+ const changes=rowChanges(source,isRegister(previousSource,areas)?undefined:previousSource,areas,owned,date),positions=new Map();
  const candidates=[],claimed=new Set(),correctionIds=[],correctedRows=new Set();
  for(const request of requests){
   const dateOf=request.dayOffset?dayAfter(date):date,start=dateTime(dateOf,request.start),elapsed=start<=now;

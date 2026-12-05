@@ -7,7 +7,7 @@ import {isAreaRegister,parseAreaRegister} from './area-register.js';
 const clock='(?:[01]\\d|2[0-3]):[0-5]\\d';
 const header=new RegExp('^(.+?)\\s+@(\\d+(?:[.,]\\d+)?)\\s*([hm])(?:\\s+('+clock+'))?\\s*=\\s*(\\d+)$','i');
 const assignment=new RegExp('^-\\s*(?:('+clock+')\\s*)?(\\[\\[[^\\]\\n]+\\]\\])?$');
-export const isRegister=source=>isAreaRegister(source)||(source||'').split(/\r?\n/).some(line=>
+export const isRegister=(source,areas)=>isAreaRegister(source,areas)||(source||'').split(/\r?\n/).some(line=>
  !isReminder(line)&&/^\s*.+\s+@[\d.,]+\s*[hm]\b.*=\s*\d+\s*$/i.test(line));
 const minutesOf=time=>Number(time.slice(0,2))*60+Number(time.slice(3));
 
@@ -48,7 +48,7 @@ export function parseRegister(source,areas){
 
 export function registerPlan({source,date,blockId,state,id,planningKey}){
  const areas=state.defaults.simple.areas;
- const {slots,budgets,warnings=[]}=isAreaRegister(source)?parseAreaRegister(source,areas):{slots:parseRegister(source,areas),budgets:[]};
+ const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas):{slots:parseRegister(source,areas),budgets:[]};
  let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
  const previous=state.history.filter(h=>h.registerBlock===blockId);
  for(const [index,slot] of slots.entries()){

@@ -81,4 +81,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "Pianifica nota: una sola azione per collegare e assegnare tempo. Impostazioni raccolte per funzione."
+            --notes "Daily in un solo blocco per tutte le aree, budget facoltativo e orario a inizio o fine riga."

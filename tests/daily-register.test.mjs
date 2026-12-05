@@ -308,3 +308,17 @@ test('tempo prima: budget lordo, assegnazioni, ripetizioni e mezzanotte',()=>{
  assert.equal(plan('@Studio\n2x30m').sessions.length,0);
  for(const row of ['0x30m','2x0m','50x30m'])assert.throws(()=>plan('@Studio\n'+row));
 });
+
+test('one daily block: named areas, flexible clocks and incomplete rows',()=>{
+ const state=normalizeArchive({sessions:[]});
+ const plan=source=>prepareDailyPlan({state,source,date:'2026-12-05',blockId:'daily'});
+ assert.equal(plan('Studio').budgets[0].seconds,null);
+ assert.equal(plan('Studio 5h').budgets[0].assigned,0);
+ const source='Studio 5h\n10:00 2x30m [[Tucidide]]\n1h [[Storia antica]] 14:00\n14:00 [[Platone]]\n15:00-16:30\n\nPersonale\n18:00 30m [[Routine]]';
+ const result=plan(source);
+ assert.deepEqual(result.budgets.map(b=>[b.area,b.seconds,b.assigned]),[['Studio',18000,12600],['Personale',null,1800]]);
+ assert.deepEqual(result.sessions.map(s=>s.start),['10:00','10:30','14:00','15:00','18:00']);
+ assert.equal(result.records[2].linkedNotes[0].path,'Storia antica');
+ assert.match(result.warnings[0],/^Riga 4: Aggiungi una durata/);
+ assert.equal(plan('Studio 5h\n30m [[12:00#1h|15:30]]').records[0].start,null);
+});

@@ -1,7 +1,7 @@
 import {physicalDailyBlocks} from './daily-plan.js';
 import {syntaxTokens,wikiTokens} from './syntax.js';
 
-export function syntaxExtension(){
+export function syntaxExtension(getAreas=()=>[]){
   const {Decoration,ViewPlugin}=require('@codemirror/view');
   return ViewPlugin.fromClass(class {
     constructor(view){this.rebuild(view,true);}
@@ -19,7 +19,7 @@ export function syntaxExtension(){
           const first=doc.lineAt(from).number,last=doc.lineAt(to-1).number;
           for(let n=first;n<=last;n++){
             const line=doc.line(n);
-            for(const token of syntaxTokens(line.text)){
+            for(const token of syntaxTokens(line.text,getAreas())){
               const start=Math.max(from,line.from+token.from),end=Math.min(to,line.from+token.to);
               if(start<end)marks.push(Decoration.mark({class:'tempvs-syntax-'+token.kind}).range(start,end));
             }

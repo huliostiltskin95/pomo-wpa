@@ -223,7 +223,8 @@ test('planner places short rows in the selected area and schedules one pending c
   await f.daily.appendPlannerRow(f.file,'08:00-09:00','Personale');
   await f.daily.appendPlannerRow(f.file,'10:00 1h','Studio');
   const source=findDailyBlocks(f.text)[0].source;
-  assert.equal(source,'@Studio\n2x30m [[Platone]]\n10:00 1h\n@Personale\n08:00-09:00');
+  assert.equal(source,'Studio\n2x30m [[Platone]]\n10:00 1h\n\nPersonale\n08:00-09:00');
+  assert.equal((f.text.match(/```tempus/gi)||[]).length,1);
   const entry=f.plugin.state.history.find(r=>r.planned&&!r.start);
   await f.daily.updateUnifiedAllocation({...entry,date:entry.registerDay,file:f.file,index:entry.sourceRow,raw:'2x30m [[Platone]]'},'16:00');
   assert.match(f.text,/16:00 1x30m \[\[Platone\]\]\n1x30m \[\[Platone\]\]/);

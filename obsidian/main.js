@@ -696,7 +696,7 @@ export default class TempvsPlugin extends Plugin {
     this.dirty = false;
     this.writeChain = Promise.resolve();
     this.estimates=new NoteEstimates(this);
-    this.registerEditorExtension?.(syntaxExtension());
+    this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
     this.daily=new DailyBlocks(this);this.daily.start();
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};

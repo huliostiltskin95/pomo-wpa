@@ -392,7 +392,7 @@ try {
   await page.waitForFunction(()=>screenshotNote.includes('14:15-14:45 [[Greco]]\n14:45-15:45'));
   assert.equal(await page.getByText('Studio · 1 h 30 min',{exact:true}).count(),1);
   await page.evaluate(async()=>{
-    window.screenshotNote='~~~TEMPVS @Studio = 5h\n~~~';
+    window.screenshotNote='~~~tempus\nStudio 5h\n14:00 [[Platone]]\n~~~';
     await plugin.daily.syncFile('agenda/15 novembre 2026.md');
     const previous=plugin.app.workspace.getActiveFile;
     plugin.app.workspace.getActiveFile=()=>({path:'letture/Tucidide.md',basename:'Tucidide',extension:'md'});
@@ -405,6 +405,10 @@ try {
   await budgetForm.getByLabel('Minuti da assegnare').fill('90');
   await budgetForm.getByRole('button',{name:'Conferma'}).click();
   await page.waitForFunction(()=>screenshotNote.includes('90m [[letture/Tucidide.md|Tucidide]]'));
+  await page.waitForFunction(()=>{
+    const text=document.querySelector('.linked-daily code')?.textContent||'';
+    return text.includes('Assegnato 1 h 30 min · Residuo 3 h 30 min')&&text.includes('Aggiungi una durata');
+  });
   await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
   const guide=page.locator('.tempvs-parser-guide');
   await guide.getByText('Dividere due ore in quattro sessioni',{exact:true}).click();

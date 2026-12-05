@@ -2,7 +2,7 @@ import {matchBudgetHeading} from './area-register.js';
 import {timeFirstArea} from './plain-syntax.js';
 // Offsets refer to the original line so rendering never rewrites Markdown.
 const tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?:-\d{2}:\d{2})?|\b\d+[x×](?=\d)|\bx\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
-export function syntaxTokens(line){
+export function syntaxTokens(line,areas){
   const numbered=/^([ \t]+)(-)(\s*)(\d+(?:\s*[-–]\s*\d+)?)(?:\s+(\+\d\d:\d\d))?\s*$/.exec(line);
   if(numbered){
     const from=numbered[1].length,countStart=from+1+numbered[3].length;
@@ -10,10 +10,12 @@ export function syntaxTokens(line){
     if(numbered[5]){const start=line.lastIndexOf(numbered[5]);result.push({from:start,to:start+numbered[5].length,kind:'time'});}
     return result;
   }
-  const budget=matchBudgetHeading(line);
+  const budget=matchBudgetHeading(line,areas);
   if(budget&&!budget.legacy){
     const from=line.search(/\S/);
     if(budget.value===null)return [{from,to:line.trimEnd().length,kind:"area"}];
+    if(budget.plain)return [{from,to:from+budget.name.length,kind:'area'},
+      {from:line.trimEnd().length-budget.value.length-1,to:line.trimEnd().length,kind:'duration'}];
     const separator=line.indexOf('=',from+budget.name.length);
     const duration=separator+1+line.slice(separator+1).search(/\S/);
     return [{from,to:from+budget.name.length,kind:'area'},{from:separator,to:separator+1,kind:'punctuation'},
@@ -64,7 +66,7 @@ export function wikiTokens(line){
 export function renderSyntaxLine(parent,line,areas,openLink){
   let cursor=0;
   const links=wikiTokens(line);
-  const styles=syntaxTokens(line).filter(token=>!links.some(link=>link.from<token.to&&link.to>token.from));
+  const styles=syntaxTokens(line,areas).filter(token=>!links.some(link=>link.from<token.to&&link.to>token.from));
   for(const {from,to,kind,target,label} of [...styles,...links].sort((a,b)=>a.from-b.from)){
     parent.append(line.slice(cursor,from));
     const value=line.slice(from,to);

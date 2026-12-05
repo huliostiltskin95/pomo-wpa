@@ -3,7 +3,7 @@ import {Modal} from 'obsidian';
 const sections=[
   ['Programmare il tempo',[
     ['Prenotare due ore senza nota','10:00 2h','Dalle 10 alle 12. Puoi aggiungere il wikilink in fondo alla riga anche in seguito.'],
-    ['Assegnare tempo senza fissare un orario','30m [[Tucidide]]','Per fissare l’inizio aggiungi l’ora davanti: 14:00 30m [[Tucidide]].'],
+    ['Assegnare tempo senza fissare un orario','30m [[Tucidide]]','Quando decidi l’orario, aggiungilo dove preferisci: 30m [[Tucidide]] 14:00 equivale a 14:00 30m [[Tucidide]].'],
     ['Indicare inizio e fine','23:30-00:15 [[Storia antica]]','45 minuti lordi. La fascia prosegue oltre mezzanotte.']
   ]],
   ['Ripetere una sessione',[
@@ -19,9 +19,9 @@ export class ParserGuide extends Modal {
     const root=this.contentEl;
     root.addClass('tempvs-parser-guide');
     root.createEl('h2',{text:'Guida alla sintassi TEMPVS'});
-    root.createEl('p',{text:'Apri un blocco per area. Scrivi l’orario se lo conosci, poi la durata e infine la nota se ti serve. Le durate comprendono le pause.'});
-    root.createEl('pre').createEl('code',{text:'```TEMPVS @Personale\n06:30-07:30 [[gestione-personale#Routine mattutina|Routine mattutina]]\n30m [[gestione-personale#Routine pomeridiana|Routine pomeridiana]]\n```'});
-    root.createEl('p',{text:'Le due routine assegnano 1 h 30 min a Personale. Per fissare anche un budget scrivi, per esempio, TEMPVS @Personale = 3h nella prima riga del blocco.'});
+    root.createEl('p',{text:'Apri un solo blocco tempus nella daily. Scrivi il nome dell’area e, se vuoi, il suo budget. Ogni attività appartiene all’area che la precede. Le durate comprendono le pause.'});
+    root.createEl('pre').createEl('code',{text:'```tempus\nStudio 5h\n10:00 2x30m [[Tucidide]]\n1h [[Storia antica]]\n15:00-16:30\n\nPersonale\n18:00 30m [[gestione-personale#Routine serale]]\n```'});
+    root.createEl('p',{text:'Studio ha 3 h 30 min assegnate e 1 h 30 min libere. Puoi cominciare con la sola riga Studio 5h.'});
     for(const [title,examples] of sections){
       root.createEl('h3',{text:title});
       for(const [label,syntax,effect] of examples){

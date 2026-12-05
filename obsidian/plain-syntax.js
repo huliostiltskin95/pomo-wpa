@@ -49,10 +49,15 @@ export function flexibleAllocation(line) {
 }
 
 export function timeFirstRow(line) {
-  const match = /^(?:((?:[01]\d|2[0-3]):[0-5]\d)\s+)?(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hm])(?:\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+))?$/i.exec(line.trim());
-  if (!match) return null;
-  const [, start, count, duration, links] = match;
-  return {start, count: Number(count ?? 1), repeated: count !== undefined, duration, links: links || ''};
+  const wiki=/\[\[[^\[\]]+\]\]/g;
+  const links=line.match(wiki)||[];
+  const fields=line.replace(wiki,' ').trim().split(/\s+/);
+  const clocks=fields.filter(value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
+  if(clocks.length>1||fields.length!==clocks.length+1)return null;
+  const length=fields.find(value=>value!==clocks[0]);
+  const match=/^(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hm])$/i.exec(length||'');
+  if(!match)return null;
+  return {start:clocks[0],count:Number(match[1]??1),repeated:match[1]!==undefined,duration:match[2],links:links.join(' ')};
 }
 
 export function expandDailyLine(line) {
@@ -64,6 +69,7 @@ export function expandDailyLine(line) {
   }
   const timer = /^(@\d+(?:[.,]\d+)?[hm])\s+(\+(?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\[\[[^\[\]]+\]\]))?$/i.exec(line.trim());
   if (timer) return ['-', timer[3], timer[1], timer[2]].filter(Boolean).join(' ');
+  if(timeFirstRow(line))return line;
   const allocation = flexibleAllocation(line);
   if (allocation) return allocation;
   const expanded = expandRange(line);

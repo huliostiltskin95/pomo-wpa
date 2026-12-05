@@ -1,6 +1,6 @@
 import {timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
-import {matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
-import {allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
+import {readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
+import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {splitRows,preserveSplitTimer} from './split-session.js';
 import {creditedWork} from './daily-register.js';
@@ -130,7 +130,14 @@ export class DailyBlocks {
   await this.ready;
   const allocation=rows[0];
   if(!allocation||rows.some(r=>r.date!==allocation.date))throw Error('Usa una giornata per operazione.');
-  const append=text=>rows.reduce((out,row)=>appendUnifiedAllocation(out,row),text);
+  const areas=this.plugin.state.defaults.simple.areas;
+  const append=text=>rows.reduce((out,row)=>{
+   if(!respectBudget)return appendUnifiedAllocation(out,row,areas);
+   const blocks=findDailyBlocks(out,true);
+   if(blocks.length>1||blocks[0]?.unclosed||blocks[0]&&isLedger(blocks[0].source))throw Error('Controlla i blocchi TEMPVS della daily.');
+   const link=row.note?' [['+row.note.path+'|'+(row.note.label||row.note.path).replace(/[\[\]|\r\n]/g,' ').trim()+']]':'';
+   return appendAreaRow(out,blocks[0],row.area,row.minutes+'m'+link,areas);
+  },text);
   const file=await this.queue(async()=>{
    const {vault}=this.plugin.app;
    let markdown;
@@ -270,7 +277,7 @@ export class DailyBlocks {
   const {file}=this.dailyLocation(day);
   if(!file)return {budgets:[]};
   const context=await this.context(file.path);
-  if(context?.date!==day||!context.block.source.split(/\r?\n/).some(line=>matchBudgetHeading(line)?.value!=null))return {budgets:[]};
+  if(context?.date!==day||!context.block.source.split(/\r?\n/).some(line=>matchBudgetHeading(line,this.plugin.state.defaults.simple.areas)?.value!=null))return {budgets:[]};
   const {budgets}=parseAreaRegister(context.block.source,this.plugin.config.areas);
   return {file,budgets:budgets.filter(b=>b.seconds!==null)};
  }
@@ -283,20 +290,9 @@ export class DailyBlocks {
    const markdown=context?.markdown??await this.readMarkdown(file);
    if(findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiungere una riga.');
    const original=context?.block.source||'';
-   const nl=markdown.includes('\r\n')?'\r\n':'\n';
-   const block=context?.block;
-   const lines=block?original.split(/\r?\n/):[];
-   const heading=area?lines.findIndex(line=>matchBudgetHeading(line)?.name.toLowerCase()===area.toLowerCase()):-1;
-   let next;
-   if(!block||(area&&heading<0)){
-    const header='```TEMPVS'+(area?' @'+area:'');
-    next=markdown+(markdown&&!markdown.endsWith(nl)?nl:'')+nl+header+nl+row+nl+'```'+nl;
-   }else{
-    let at=heading<0?lines.length:heading+1;
-    while(at<lines.length&&!matchBudgetHeading(lines[at]))at++;
-    lines.splice(at,0,row);
-    next=replaceDailyBlock(markdown,block,lines.join('\n'));
-   }
+   const areas=this.plugin.state.defaults.simple.areas;
+   if(area)parseAreaRegister('@'+area+'\n'+row,areas);
+   const next=appendAreaRow(markdown,context?.block,area,row,areas);
    const merged=findDailyBlocks(next)[0];
    if(!merged||!merged.source.split(/\r?\n/).includes(row))throw Error('Chiudi il blocco di codice aperto nella nota.');
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
@@ -671,7 +667,7 @@ export class DailyBlocks {
   if(!Number.isInteger(row)||records.filter(h=>h.sourceRow===row).length!==1)
    throw Error('Scegli una fascia su una riga individuale.');
   const lines=binding.source.split(/\r?\n/);
-  const scope=lines.slice(0,row).reverse().map(matchBudgetHeading).find(Boolean);
+  const scope=lines.slice(0,row).reverse().map(line=>matchBudgetHeading(line,this.plugin.state.defaults.simple.areas)).find(Boolean);
   const {rows}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase());
   lines.splice(row,1,...rows);
   const source=lines.join('\n');
@@ -682,13 +678,13 @@ export class DailyBlocks {
   const first=this.plugin.state.sessions.find(s=>s.id===updates.keys().next().value);
   const id=first?.noteBlockId,binding=this.bindings[id];
   if(!binding)throw Error('Sessione assente dalla nota quotidiana.');
-  if(!isRegister(binding.source)&&[...updates.values()].every(value=>value!==null))return this.updateSessionNotes(id,updates);
+  if(!isRegister(binding.source,this.plugin.state.defaults.simple.areas)&&[...updates.values()].every(value=>value!==null))return this.updateSessionNotes(id,updates);
   return this.queue(async()=>{
     const ctx=await this.context(binding.path);
     if(ctx?.block.source!==binding.source)throw Error('La giornata è cambiata. Riapri il pannello.');
     const lines=binding.source.split(/\r?\n/);
     const rows=this.plugin.state.history.filter(h=>h.registerBlock===id);
-    if(!isRegister(binding.source)){
+    if(!isRegister(binding.source,this.plugin.state.defaults.simple.areas)){
       const remaining=this.plugin.state.sessions.filter(s=>s.noteBlockId===id&&!updates.has(s.id)&&!s.dailyRetired&&!s.manualSuperseded);
       const source=serializeDailyPlan(remaining,binding.date,binding.source);
       if(explicitDay(binding.source))lines.splice(0,lines.length,'date: '+binding.date,source);
@@ -716,7 +712,7 @@ export class DailyBlocks {
   const binding=this.bindings[blockId];if(!binding)throw Error('Nota giornaliera non collegata.');
   const context=await this.context(binding.path);
   if(!context||context.block.source!==binding.source)throw Error('La nota giornaliera sta cambiando: attendi la sincronizzazione e riprova.');
-  if(isRegister(binding.source))throw Error("Modifica il wikilink nella riga della nota quotidiana.");
+  if(isRegister(binding.source,this.plugin.state.defaults.simple.areas))throw Error("Modifica il wikilink nella riga della nota quotidiana.");
   const sessions=daySessions(this.plugin.state,binding.date,blockId).filter(s=>!binding.hiddenSessionIds?.includes(s.id)).map(s=>updates.has(s.id)?{...s,linkedNotes:updates.get(s.id)}:s);
   const body=serializeDailyPlan(sessions,binding.date,binding.source);
   const source=explicitDay(binding.source)?'date: '+binding.date+'\n'+body:body;
@@ -751,7 +747,7 @@ export class DailyBlocks {
      // Edits in the note win. Never replace incomplete or unsaved user input.
      if(context.kind==="estimate"||binding.agendaVersion!==2||binding.ratioVersion!==1||context.block.source!==binding.source){this.schedule(binding.path);continue;}
      const sessions=daySessions(this.plugin.state,binding.date,blockId).filter(s=>!binding.hiddenSessionIds?.includes(s.id));
-     if(isRegister(binding.source)||sessions.some(s=>s.registerMinutes))continue;
+     if(isRegister(binding.source,this.plugin.state.defaults.simple.areas)||sessions.some(s=>s.registerMinutes))continue;
      const body=serializeDailyPlan(sessions,binding.date,binding.source);
      const source=explicitDay(binding.source)?'date: '+binding.date+'\n'+body:body;
      if(source===binding.source)continue;
@@ -807,7 +803,11 @@ class DailyBlock extends MarkdownRenderChild {
    const code=el.createEl('pre').createEl('code');
    const records=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
    const plannedRows=new Set(records.filter(r=>r.planned).map(r=>r.sourceRow));
-   const register=isRegister(this.source);
+   const areas=this.controller.plugin.config.areas;
+   const register=isRegister(this.source,areas);
+   const saved=this.controller.bindings[this.controller.bindingId(this.ctx.sourcePath)];
+   const binding=saved?.source===this.source?saved:null;
+   const shown=new Set();
    const lines=plain(this.source).split('\n');
    for(const [index,line] of lines.entries()){
     if(index)code.append('\n');
@@ -820,9 +820,20 @@ class DailyBlock extends MarkdownRenderChild {
     }
     renderSyntaxLine(code,line,this.controller.plugin.config.areas,(target,newLeaf)=>
      this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message)));
+    const heading=matchBudgetHeading(line,areas);
+    if(heading?.plain){
+     const budget=binding?.budgets?.find(b=>b.area===heading.name);
+     if(budget){
+      const seconds=budget.seconds===null?null:budget.seconds-budget.assigned;
+      code.createSpan({cls:'tempvs-muted',text:' · Assegnato '+readableDuration(budget.assigned)+(seconds===null?'':' · '+(seconds<0?'Eccedenza ':'Residuo ')+readableDuration(Math.abs(seconds)))});
+     }
+    }
+    for(const warning of binding?.warnings||[]){
+     const prefix='Riga '+(index+1)+': ';
+     if(warning.startsWith(prefix)){code.createSpan({cls:'tempvs-muted',text:' · '+warning.slice(prefix.length)});shown.add(warning);}
+    }
    }
    const error=this.controller.errors.get(this.ctx.sourcePath);
-   const binding=this.controller.bindings[this.controller.bindingId(this.ctx.sourcePath)];
    if(context.kind==="ledger"){
     if(error)el.createEl("small",{text:error});
     const names=lines.map(line=>line.match(/^\s*T:.*?\s+@(.+?)\s*$/i)?.[1]?.toLowerCase()).filter(Boolean);
@@ -830,14 +841,14 @@ class DailyBlock extends MarkdownRenderChild {
     if(areas.length)this.controller.plugin.estimates.renderPlanAction(el,{path:context.file.path,title:context.file.basename},areas);
     return;
    }
-   if(isRegister(this.source)){
+   if(register){
     const rows=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
     const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+h.minutes,0));
     const planned=rows.filter(row=>row.planned),registered=rows.filter(row=>!row.planned);
     const summary=(planned.length?minutes(planned)+' min pianificati · ':'')+minutes(registered)+' min registrati, pause comprese';
     el.createEl('small',{text:error||summary,attr:{role:error?'alert':'status'}});
-    if(!error)for(const warning of binding?.warnings||[])el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
-    const legacy=lines.map(matchBudgetHeading).find(heading=>heading?.legacy);
+    if(!error)for(const warning of binding?.warnings||[])if(!shown.has(warning))el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
+    const legacy=lines.map(line=>matchBudgetHeading(line,areas)).find(heading=>heading?.legacy);
     if(legacy&&!error)el.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
     return;
    }

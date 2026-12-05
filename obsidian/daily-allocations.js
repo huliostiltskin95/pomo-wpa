@@ -44,7 +44,7 @@ export function mergeAllocationBlocks(markdown,file,date,areas){
  const clean=markdown.slice(0,beforeOpening)+markdown.slice(afterClosing<0?markdown.length:afterClosing+1);
  return entries.reduce((result,{id,...entry})=>
   !id.includes(':')&&findDailyBlocks(result)[0]?.source.includes('<!-- tempvs-allocation:'+id+' -->')?
-   result:appendUnifiedAllocation(result,{...entry,id:id.includes(':')?undefined:id}),clean);
+   result:appendUnifiedAllocation(result,{...entry,id:id.includes(':')?undefined:id},areas),clean);
 }
 
 export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,customBreakMinutes,offsetMs,dayOffset,note,id,start},explicitArea=true){
@@ -54,15 +54,40 @@ export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,cus
   (explicitArea?' @'+area:'')+(id?' <!-- tempvs-allocation:'+id+' -->':'');
 }
 
-export function appendUnifiedAllocation(markdown,allocation){
+export function appendAreaRow(markdown,block,area,row,areas){
+ const nl=markdown.includes('\r\n')?'\r\n':'\n';
+ const lines=block?.source?block.source.split(/\r?\n/):[];
+ const at=area?lines.findIndex(line=>matchBudgetHeading(line,areas)?.name.toLowerCase()===area.toLowerCase()):-1;
+ if(at<0&&block?.parts&&area){
+  // Each legacy scoped fence has a physical heading. Keep edits in its own fence.
+  return markdown+(markdown.endsWith(nl)?'':nl)+nl+'```tempus @'+area+nl+row+nl+'```'+nl;
+ }
+ if(at>=0){
+  let end=at+1;
+  while(end<lines.length&&!matchBudgetHeading(lines[end],areas))end++;
+  while(end>at+1&&!lines[end-1].trim())end--;
+  lines.splice(end,0,row);
+ }else{
+  if(area){
+   if(lines.length&&lines.at(-1).trim())lines.push('');
+   lines.push(area);
+  }
+  lines.push(row);
+ }
+ const source=lines.join('\n');
+ if(block)return replaceDailyBlock(markdown,block,source);
+ return markdown+(markdown&&!markdown.endsWith(nl)?nl:'')+nl+'```tempus'+nl+lines.join(nl)+nl+'```'+nl;
+}
+
+export function appendUnifiedAllocation(markdown,allocation,areas=[]){
  const blocks=findDailyBlocks(markdown,true);
  if(blocks.length!==findDailyBlocks(markdown).length||blocks.length>1)
   throw Error('Usa un solo blocco TEMPVS chiuso nella nota giornaliera.');
  const block=blocks[0];
  const lines=block?.source.split(/\r?\n/)||[];
- const at=lines.findIndex(line=>matchBudgetHeading(line)?.name.toLowerCase()===allocation.area.toLowerCase());
+ const at=lines.findIndex(line=>matchBudgetHeading(line,areas)?.name.toLowerCase()===allocation.area.toLowerCase());
  let end=at+1;
- while(at>=0&&end<lines.length&&!matchBudgetHeading(lines[end]))end++;
+ while(at>=0&&end<lines.length&&!matchBudgetHeading(lines[end],areas))end++;
  lines.splice(at>=0?end:lines.length,0,unifiedAllocationRow(allocation,at<0));
  const source=lines.join('\n');
  if(block)return replaceDailyBlock(markdown,block,source);
