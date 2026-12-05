@@ -1,4 +1,6 @@
 import {creditedWork} from './daily-register.js';
+import {freeBudgetSessions,readableDuration} from './area-register.js';
+import {preciseClock} from './plain-syntax.js';
 import {Modal, Notice} from 'obsidian';
 import {parseNoteEstimate,compactEstimateTime,estimatedSeconds,estimatesOf,matchesArea,estimateProgress,estimateTime,estimateResult,setEstimateCompleted} from '../core/tempo-estimates.js';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
@@ -42,7 +44,7 @@ export class NoteEstimates {
    if(s.dailyRetired||s.manualSuperseded)continue;
    const record=history.get(s.id);
    if((record?.registerDay||s.date)!==day||s.area!==area.name)continue;
-   const key=Number.isInteger(record?.sourceRow)?JSON.stringify([record.registerBlock,record.sourceRow]):s.id;
+   const key=Number.isInteger(record?.sourceRow)&&!(record.planned&&record.end)?JSON.stringify([record.registerBlock,record.sourceRow]):s.id;
    const group=groups.get(key)||[];
    group.push(s);groups.set(key,group);
    if(s.finished||s.linkedNotes?.length||s.noteEstimateId||sessionBounds(s).start<=new Date())occupied.add(key);
@@ -74,7 +76,7 @@ export class NoteEstimates {
    const form=modal.contentEl.createEl('form',{cls:'tempvs-form'});
    const summary=form.createEl('p');
    const sessionLabel=form.createEl('label',{text:'Sessione'});
-   const session=sessionLabel.createEl('select');
+   const session=sessionLabel.createEl('select',{attr:{'aria-label':'Sessione'}});
    const minutesLabel=form.createEl('label',{text:'Minuti da assegnare'});
    const minutes=minutesLabel.createEl('input',{attr:{type:'number',min:'1',step:'1',required:''}});
    const balance=form.createEl('small');
@@ -101,12 +103,16 @@ export class NoteEstimates {
     groups=this.freeGroups(date.value,a);
     session.empty();
     for(const [i,group] of groups.entries()){
-     const label=group.map(s=>s.start+'–'+s.end).join(', ');
+     const label=group.map(s=>{const {start,end}=sessionBounds(s);return preciseClock(start)+'–'+preciseClock(end);}).join(', ');
      session.createEl('option',{text:label,attr:{value:String(i)}});
     }
     if(groups.length>1)session.createEl('option',{text:'Tutte le sessioni libere',attr:{value:'all'}});
+    const free=freeBudgetSessions(b);
+    for(const {seconds,count} of free){
+     session.createEl('option',{text:'Una sessione da '+readableDuration(seconds)+' senza orario ('+count+(count===1?' disponibile)':' disponibili)'),attr:{value:'budget-'+seconds}});
+    }
     session.createEl('option',{text:'Tempo senza orario',attr:{value:'new'}});
-    sessionLabel.hidden=!groups.length;
+    sessionLabel.hidden=!groups.length&&!free.length;
     const left=b?Math.max(0,Math.floor((b.seconds-b.assigned)/60)):1439;
     balance.textContent=b?'Tempo disponibile: '+compactEstimateTime(Math.max(0,b.seconds-b.assigned))+' su '+compactEstimateTime(b.seconds):'';
     minutes.max=String(Math.min(b?1440:1439,left));
@@ -137,7 +143,9 @@ export class NoteEstimates {
     const amount=minutes.valueAsNumber;
     save.disabled=date.disabled=select.disabled=session.disabled=true;
     try{
-     if(mode!=='new'){
+     if(mode.startsWith('budget-')){
+      await daily.takeBudgetSession(info.file,target,chosen.name,Number(mode.slice(7)),{link:this.noteLink(note)});
+     }else if(mode!=='new'){
       const slots=mode==='all'?groups.flat():groups[Number(mode)];
       await this.linkFree(note,target,chosen,slots.map(s=>s.id));
      }else{

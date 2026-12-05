@@ -45,9 +45,13 @@ export function validSession(session) {
       typeof session.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(session.date) ||
       !(session.cycleMinutes !== undefined && session.workMinutes === session.cycleMinutes*5/6) &&
       (!Number.isInteger(session.workMinutes) || session.workMinutes < 1 || session.workMinutes > 240)) return false;
-  if (session.cycleMinutes !== undefined &&
-      (!Number.isInteger(session.cycleMinutes) || session.cycleMinutes < 1 || session.cycleMinutes > 1439 ||
-       session.cycleMinutes <= session.workMinutes || session.customBreakMinutes !== undefined)) return false;
+  if (session.cycleMinutes !== undefined) {
+    const seconds = Math.round(session.cycleMinutes * 60);
+    const validLength = session.registerPlanned
+      ? seconds >= 1 && seconds <= 86400 && session.cycleMinutes === seconds / 60
+      : Number.isInteger(session.cycleMinutes) && session.cycleMinutes >= 1 && session.cycleMinutes <= 1439;
+    if (!validLength || session.cycleMinutes <= session.workMinutes || session.customBreakMinutes !== undefined) return false;
+  }
   const [year, month, day] = session.date.split("-").map(Number);
   const date = new Date(year, month - 1, day);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return false;
@@ -107,7 +111,10 @@ export function getPhase(session, now = new Date()) {
       progress:Math.min(100,Math.max(0,(now-phaseStart)/Math.max(1,phaseEnd-phaseStart)*100)),
       sessionEnd:end,totalRemaining:Math.max(0,Math.ceil((end-now)/1000))};
   }
-  const workMs = Math.round(session.registerMinutes ? (end-start)*5/6 : session.workMinutes*60000);
+  // Daily cycles split whole seconds between focus and pause, preserving their deadline.
+  const grossSeconds = session.registerPlanned && session.cycleMinutes ? Math.round(session.cycleMinutes*60) : 0;
+  const workMs = grossSeconds ? Math.round(grossSeconds*5/6)*1000 :
+    Math.round(session.registerMinutes ? (end-start)*5/6 : session.workMinutes*60000);
   const elapsed = Math.max(0, now - start);
   const remainingSession = Math.max(0, end - now);
   if (!session.breakEnabled) {
@@ -116,7 +123,7 @@ export function getPhase(session, now = new Date()) {
       progress: Math.min(100, elapsed / Math.max(1, end - start) * 100),
       sessionEnd: end, totalRemaining: Math.ceil(remainingSession / 1000) };
   }
-  const breakMs = session.registerMinutes ? (end-start)-workMs : Math.round((session.cycleMinutes!==undefined?session.cycleMinutes-session.workMinutes:pauseMinutes(session.workMinutes)) * 60000);
+  const breakMs = grossSeconds ? grossSeconds*1000-workMs : session.registerMinutes ? (end-start)-workMs : Math.round((session.cycleMinutes!==undefined?session.cycleMinutes-session.workMinutes:pauseMinutes(session.workMinutes)) * 60000);
   const cycleMs = workMs + breakMs;
   const cycleIndex = Math.floor(elapsed / cycleMs);
   const within = elapsed % cycleMs;

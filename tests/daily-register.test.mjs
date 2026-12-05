@@ -31,7 +31,7 @@ test('ripartizione esatta e orario per sessione',()=>{
  assert.throws(()=>parseRegister('Studio @1h = 1\n- [[A]]\n- [[B]]',areas));
 });
 
-import {parseAreaRegister} from '../obsidian/area-register.js';
+import {freeBudgetSessions,parseAreaRegister} from '../obsidian/area-register.js';
 import {getPhase,sessionBounds} from '../core/tempo-core.js';
 test('budget e tempo svolto indipendenti, timer con precisione al secondo',()=>{
  const state=normalizeArchive({sessions:[]}),date='2026-11-23',blockId='budget';
@@ -317,8 +317,65 @@ test('one daily block: named areas, flexible clocks and incomplete rows',()=>{
  const source='Studio 5h\n10:00 2x30m [[Tucidide]]\n1h [[Storia antica]] 14:00\n14:00 [[Platone]]\n15:00-16:30\n\nPersonale\n18:00 30m [[Routine]]';
  const result=plan(source);
  assert.deepEqual(result.budgets.map(b=>[b.area,b.seconds,b.assigned]),[['Studio',18000,12600],['Personale',null,1800]]);
- assert.deepEqual(result.sessions.map(s=>s.start),['10:00','10:30','14:00','15:00','18:00']);
+ assert.deepEqual(result.sessions.map(s=>s.start),['10:00','10:30','14:00','15:00','15:30','16:00','18:00']);
  assert.equal(result.records[2].linkedNotes[0].path,'Storia antica');
  assert.match(result.warnings[0],/^Riga 4: Aggiungi una durata/);
  assert.equal(plan('Studio 5h\n30m [[12:00#1h|15:30]]').records[0].start,null);
+});
+
+test('budget giornalieri e fasce con precedenza xN conservano ogni secondo',()=>{
+ const state=normalizeArchive({sessions:[]});
+ const plan=source=>prepareDailyPlan({state,source,date:'2099-12-05',blockId:'daily'});
+ const empty=plan('Studio 4h -30m\nLavoro 4h -30m\nPersonale 4h -30m');
+ assert.deepEqual(empty.budgets.map(freeBudgetSessions),Array(3).fill([{count:8,seconds:1800}]));
+ assert.equal(empty.records.length,0);
+ const source='Studio 4h -30m\n09:00-11:00\n15:00-16:00 x1\nLavoro 4h -30m\n08:00-08:55 x2 [[Libro]]\nPersonale 4h -60m\n18:00-20:00';
+ const p=plan(source);
+ assert.deepEqual(p.budgets.map(b=>b.assigned),[10800,3300,7200]);
+ assert.deepEqual(p.budgets.map(freeBudgetSessions),[[{count:2,seconds:1800}],[{count:6,seconds:1800},{count:1,seconds:300}],[{count:2,seconds:3600}]]);
+ assert.deepEqual(p.records.map(r=>r.minutes),[30,30,30,30,60,27.5,27.5,60,60]);
+ assert.deepEqual(p.records.filter(r=>r.area==='Lavoro').map(r=>[r.start,r.end]),[['08:00','08:27:30'],['08:27:30','08:55']]);
+ for(const s of p.sessions.filter(s=>s.area==='Lavoro')){
+  const {start,end}=sessionBounds(s);
+  const focus=getPhase(s,start),pause=getPhase(s,focus.end);
+  assert.deepEqual([focus.kind,focus.remaining,pause.kind,pause.remaining,+pause.end],['work',1375,'break',275,+end]);
+ }
+ applyDailyPlan(state,p);
+ normalizeArchive(JSON.parse(JSON.stringify(state)));
+ const again=plan(source);
+ assert.deepEqual(again.sessions.map(s=>s.id),p.sessions.map(s=>s.id));
+ applyDailyPlan(state,again);
+ assert.equal(creditedWork(state,p=>p,()=>'daily.md',null,{dailyOnly:true}).get('Libro'),3300);
+});
+
+test('residui, mezzanotte, durata generale e divisioni non intere',()=>{
+ const state=normalizeArchive({sessions:[],defaults:{workMinutes:40}});
+ const plan=source=>prepareDailyPlan({state,source,date:'2099-12-05',blockId:'daily'});
+ const p=plan('Studio 2h\n23:45-00:40\nLavoro 2h -30m\n08:00-08:01 x7');
+ assert.deepEqual(p.records.slice(0,2).map(r=>[r.date,r.start,r.end,r.minutes]),[
+  ['2099-12-05','23:45','00:33',48],['2099-12-06','00:33','00:40',7]]);
+ assert.deepEqual(p.records.slice(2).map(r=>Math.round(r.minutes*60)),[9,9,9,9,8,8,8]);
+ assert.equal(p.records.at(-1).end,'08:01');
+ for(const [i,s] of p.sessions.entries()){
+  const {start,end}=sessionBounds(s);
+  const work=getPhase(s,start);
+  assert.equal(work.remaining,Math.round((end-start)/1000*5/6));
+  if(i>=3)assert.equal(+start,+sessionBounds(p.sessions[i-1]).end);
+ }
+ applyDailyPlan(state,p);normalizeArchive(state);
+ const invalid=plan('Lavoro\n08:00-08:01 x0\n08:00-08:01 x61\n08:00-08:00\n09:00-09:48');
+ assert.equal(invalid.warnings.length,3);
+ assert.deepEqual(invalid.records.map(r=>r.minutes),[48]);
+ assert.equal(plan('Studio\n+10:00 30m [[Libro]]').records[0].start,'10:00');
+ assert.deepEqual(plan('Studio -45m\n+10:00 [[Libro]]\nLavoro\n+12:00').records.map(r=>[r.start,r.minutes]),[['10:00',45],['12:00',48]]);
+ assert.deepEqual(plan('Studio = 1h\n21:00-22:00').records.map(r=>r.minutes),[60]);
+});
+
+test('anche un recinto per area può fissare la durata per la giornata',async()=>{
+ const {findDailyBlocks,replaceDailyBlock}=await import('../obsidian/daily-plan.js');
+ const md='~~~TEMPVS @Studio = 4h -30m\r\n09:00-10:10\r\n~~~\r\nAppunti';
+ const [block]=findDailyBlocks(md);
+ const p=prepareDailyPlan({state:normalizeArchive({sessions:[]}),source:block.source,date:'2099-12-05',blockId:'daily'});
+ assert.deepEqual(p.records.map(r=>r.minutes),[30,30,10]);
+ assert.equal(replaceDailyBlock(md,block,block.source+' x1'),md.replace('09:00-10:10','09:00-10:10 x1'));
 });

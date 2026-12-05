@@ -1,34 +1,37 @@
-import {isReminder} from './plain-syntax.js';
-import {expandDailyLine,timeFirstRow} from './plain-syntax.js';
-import {parseQuick} from '../core/tempo-simple.js';
+import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
+import {DEFAULTS} from '../core/tempo-core.js';
+import {focusCycle,parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
 
 const quantity='(\\d+(?:[.,]\\d+)?)([hms]?)';
 const time='((?:[01]\\d|2[0-3]):[0-5]\\d)';
 const areaLine=new RegExp('^([^-].*?)\\s+(@|=\\s*)'+quantity+'$','i');
 export function matchBudgetHeading(line,areas=[]){
- const text=line.trim();
- const amount=/\s+(\d+(?:[.,]\d+)?)([hm])$/i.exec(text);
+ const input=line.trim();
+ const cycle=/\s+-(\d+(?:[.,]\d+)?[hms])$/i.exec(input);
+ const text=cycle?input.slice(0,cycle.index):input;
+ const step=cycle?{duration:cycle[1]}:{};
+ const amount=/\s+(\d+(?:[.,]\d+)?)([hms])$/i.exec(text);
  const exact=areas.find(a=>a.name.toLowerCase()===text.toLowerCase());
  const area=exact||(amount&&areas.find(a=>a.name.toLowerCase()===text.slice(0,amount.index).toLowerCase()));
- if(area)return {name:area.name,value:exact?null:amount[1],unit:exact?undefined:amount[2],plain:true};
- const scope=/^@([^\d@=+\[\]-][^@=+\[\]]*)$/u.exec(line.trim());
- if(scope&&!/\s+\d+(?:[.,]\d+)?[hms]$/i.test(scope[1]))return {name:scope[1].trim(),value:null};
- const match=line.trim().match(areaLine);
+ if(area)return {name:area.name,value:exact?null:amount[1],unit:exact?undefined:amount[2],plain:true,...step};
+ const scope=/^@([^\d@=+\[\]-][^@=+\[\]]*)$/u.exec(text);
+ if(scope&&!/\s+\d+(?:[.,]\d+)?[hms]$/i.test(scope[1]))return {name:scope[1].trim(),value:null,...step};
+ const match=text.match(areaLine);
  if(!match||match[1].includes('[[')||(match[2]!=='@'&&match[1].includes('@')))return null;
  const [,name,operator,value,unit]=match;
- return {name:name.trim(),value,unit,legacy:operator==='@'};
+ return {name:name.trim(),value,unit,legacy:operator==='@',...step};
 }
 const taskLine=new RegExp('^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@'+quantity+'\\s*=\\s*(\\d+)(?:\\s+\\+'+time+')?$','i');
 const timedTask=new RegExp('^-\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s+@'+quantity+'\\s*=\\s*(\\d+)\\s+([+\\d][^@]*?)(?:\\s+@(.+))?$','i');
 const clockRange=new RegExp('^'+time+'\\s*-\\s*'+time+'$');
 const minuteOf=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3));
 
-function appendCycles(slots,slot,seconds,count,starts=[]){
- if(count<1||count>seconds||count>86400)throw Error('Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).');
- let offset=0;
+function appendCycles(slots,slot,seconds,count,starts=[],step=0){
+ if(!Number.isSafeInteger(count)||count<1||count>seconds||count>86400)throw Error('Indica almeno un pomodoro, con almeno un secondo ciascuno (massimo 86400).');
+ let offset=slot.offset||0;
  for(let i=0;i<count;i++){
-  const duration=Math.floor(seconds/count)+Number(i<seconds%count);
+  const duration=step?Math.min(step,seconds-i*step):Math.floor(seconds/count)+Number(i<seconds%count);
   if(starts.length>1){
    slots.push({...slot,start:starts[i]||null,minutes:duration/60,offset:0});
   }else{
@@ -81,7 +84,7 @@ const possibleArea=new RegExp('^(.+?)\\s+[@*]?'+quantity+'$','i');
 export const isAreaRegister=(source,areas)=>source?.split(/\r?\n/).some(line=>{
  if(isReminder(line))return false;
  const text=expandDailyLine(line.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
- return timeFirstRow(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
+ return timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
   (!/[+=]/.test(text)&&!text.startsWith('@')&&possibleArea.test(text));
 });
 export function readableDuration(seconds){
@@ -93,6 +96,21 @@ function secondsOf(value,unit){
  if(!Number.isSafeInteger(seconds)||seconds<1)throw Error('Usa una durata positiva esprimibile in secondi interi.');
  return seconds;
 }
+function defaultSessionSeconds(defaults){
+ const {focusMinutes,breakMinutes}=focusCycle(defaults.workMinutes??DEFAULTS.workMinutes);
+ return Math.round((focusMinutes+breakMinutes)*60);
+}
+// Free sessions are a view of the remaining budget. Only assigning one adds a daily row.
+export function freeBudgetSessions(budget){
+ const remaining=(budget?.seconds??0)-(budget?.assigned??0);
+ const step=budget?.sessionSeconds;
+ if(!step||remaining<=0)return [];
+ const count=Math.floor(remaining/step),tail=remaining%step;
+ const groups=[];
+ if(count)groups.push({count,seconds:step});
+ if(tail)groups.push({count:1,seconds:tail});
+ return groups;
+}
 function suggestion(line){
  const task=line.match(possibleTask);
  if(task)return '- '+task[1]+' @'+task[2]+task[3]+' = '+task[4]+(task[5]?' +'+task[5]:'');
@@ -101,7 +119,7 @@ function suggestion(line){
  const area=line.match(possibleArea);
  return area?area[1]+' = '+area[2]+area[3]:'- [[Nota]] @1h = 2 +14:00';
 }
-export function parseAreaRegister(source,areas){
+export function parseAreaRegister(source,areas,defaults=DEFAULTS){
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
   const line=expandDailyLine(raw.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
@@ -115,16 +133,25 @@ export function parseAreaRegister(source,areas){
   parent=null;
   const firstSlot=slots.length;
   try{
+   const interval=dailyInterval(line);
+   if(interval){
+    if(!budget)throw Error('Indica un’area sopra la fascia oraria.');
+    const {seconds,start,offset,dayOffset,count,links}=interval;
+    if(!seconds)throw Error('Usa una fascia con inizio e fine distinti.');
+    const step=count===null?budget.sessionSeconds:0;
+    const cycles=count??(step?Math.ceil(seconds/step):1);
+    appendCycles(slots,{area:budget.area,areaId:budget.areaId,start,offset,dayOffset,sourceRow:index,
+     planned:true,linkedNotes:noteLinks(links),showEnd:true,singleCycle:Boolean(step||count!==null)},seconds,cycles,[],step);
+    continue;
+   }
    const simple=timeFirstRow(line);
    if(simple){
     if(!budget)throw Error('Indica l’area nell’intestazione del blocco TEMPVS.');
     const {duration,count,start,links,repeated}=simple;
-    const seconds=secondsOf(duration.slice(0,-1),duration.slice(-1));
-    const minutes=seconds/60;
-    if(!Number.isInteger(minutes)||minutes<1||minutes*count>1440||count<1||(repeated&&minutes>1439))
-     throw Error('Usa sessioni di minuti interi positivi, fino a 24 ore complessive.');
+    const seconds=duration?secondsOf(duration.slice(0,-1),duration.slice(-1)):budget.sessionSeconds??defaultSessionSeconds(defaults);
+    if(seconds*count>86400||count<1)throw Error('Usa durate positive, fino a 24 ore complessive.');
     appendCycles(slots,{area:budget.area,areaId:budget.areaId,linkedNotes:noteLinks(links),
-     planned:true,sourceRow:index,start:start||null,...(repeated?{cycleMinutes:minutes}:{})},seconds*count,count);
+     planned:true,sourceRow:index,start:start||null,singleCycle:repeated||!duration},seconds*count,count);
     continue;
    }
    const heading=matchBudgetHeading(line,areas);
@@ -132,8 +159,13 @@ export function parseAreaRegister(source,areas){
     plainSection=Boolean(heading.plain);
     const area=areas.find(a=>a.name.toLowerCase()===heading.name.toLowerCase());
     if(!area)throw Error('Area sconosciuta. Aree disponibili: '+areas.map(a=>a.name).join(', '));
-    budget={area:area.name,areaId:area.id,seconds:heading.value===null?null:secondsOf(heading.value,heading.unit),assigned:0};
     if(budgets.some(item=>item.areaId===area.id))throw Error('Indica un solo budget per area e giorno.');
+    budget={area:area.name,areaId:area.id,seconds:heading.value===null?null:secondsOf(heading.value,heading.unit),assigned:0};
+    if(heading.duration||heading.plain){
+     const duration=heading.duration;
+     budget.sessionSeconds=duration?secondsOf(duration.slice(0,-1),duration.slice(-1)):defaultSessionSeconds(defaults);
+     if(budget.sessionSeconds>86400)throw Error('Una sessione può durare al massimo 24 ore.');
+    }
     budgets.push(budget);continue;
    }
    const timed=line.match(timedTask);
@@ -224,7 +256,7 @@ export function parseAreaRegister(source,areas){
 }
 
 // A malformed agenda can still contain independent, unambiguous study entries.
-export function readableCreditSlots(source,areas){
+export function readableCreditSlots(source,areas,defaults){
  if(!isAreaRegister(source,areas))return [];
  const slots=[];
  let heading='';
@@ -236,7 +268,7 @@ export function readableCreditSlots(source,areas){
   const group=[line];
   while(i+1<lines.length&&/^\s+-\s*\d/.test(lines[i+1]))group.push(lines[++i]);
   try{
-   slots.push(...parseAreaRegister([heading,...group].join('\n'),areas).slots);
+   slots.push(...parseAreaRegister([heading,...group].join('\n'),areas,defaults).slots);
   }catch{
    // Keep the planner's original error. Never infer a duration from an invalid row.
   }

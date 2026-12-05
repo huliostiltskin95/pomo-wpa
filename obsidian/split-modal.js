@@ -1,5 +1,6 @@
 import {Modal,Notice} from 'obsidian';
 import {formatTime,sessionBounds} from '../core/tempo-core.js';
+import {preciseClock} from './plain-syntax.js';
 
 export class SplitSessionModal extends Modal {
   constructor(plugin,session){
@@ -10,7 +11,7 @@ export class SplitSessionModal extends Modal {
   }
   onOpen(){
     const {start,end}=sessionBounds(this.session);
-    this.contentEl.createEl('h3',{text:'Dividi la fascia '+formatTime(start)+'–'+formatTime(end)});
+    this.contentEl.createEl('h3',{text:'Dividi la fascia '+preciseClock(start)+'–'+preciseClock(end)});
     const label=this.contentEl.createEl('label',{text:'Orario della divisione '});
     const input=label.createEl('input',{attr:{type:'time'}});
     const now=Date.now();

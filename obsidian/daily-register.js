@@ -1,4 +1,4 @@
-import {isReminder} from './plain-syntax.js';
+import {isReminder,preciseClock} from './plain-syntax.js';
 import {grossCycle} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
 import {dateTime,localDateString,sessionBounds,hasSessionOverlaps,sessionsOverlap} from '../core/tempo-core.js';
@@ -48,14 +48,13 @@ export function parseRegister(source,areas){
 
 export function registerPlan({source,date,blockId,state,id,planningKey}){
  const areas=state.defaults.simple.areas;
- const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas):{slots:parseRegister(source,areas),budgets:[]};
+ const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults):{slots:parseRegister(source,areas),budgets:[]};
  let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
  const previous=state.history.filter(h=>h.registerBlock===blockId);
  for(const [index,slot] of slots.entries()){
   const day=new Date(date+'T12:00:00');day.setDate(day.getDate()+(slot.dayOffset||0));
   const start=slot.start?new Date(+dateTime(localDateString(day),slot.start)+(slot.offset||0)*1000):null;
-  const clock=t=>[t.getHours(),t.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':');
-  const dayText=localDateString(start||day),startTime=start&&clock(start);
+  const dayText=localDateString(start||day),startTime=start&&preciseClock(start);
   const exact=s=>s.date===dayText&&+sessionBounds(s).start===+start&&s.areaId===slot.areaId&&
    (sessionBounds(s).end-sessionBounds(s).start)===Math.round(slot.minutes*60000);
   const match=slot.start&&state.sessions.find(s=>!s.manualSuperseded&&!s.dailyRetired&&!claimed.has(s.id)&&
@@ -70,20 +69,22 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   const sessionId=match?.id||(old&&!claimed.has(old.sessionId)?old.sessionId:id());
   claimed.add(sessionId);
   const record={sessionId,registerBlock:blockId,noteBlockId:blockId,slotIndex:index,date:dayText,registerDay:date,sourceRow:slot.sourceRow,
-   title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime&&start.getSeconds()?startTime+':'+String(start.getSeconds()).padStart(2,'0'):startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
+   title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
   if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
-  const chosenCycle=slot.cycleMinutes!==undefined?grossCycle(slot.cycleMinutes):null;
+  const cycleMinutes=slot.singleCycle?slot.minutes:slot.cycleMinutes;
+  const cycleFocus=slot.singleCycle?slot.minutes*5/6:
+   cycleMinutes!==undefined?grossCycle(cycleMinutes).focusMinutes:null;
   if(slot.start){
    const end=new Date(+start+Math.round(slot.minutes*60000));
-   if(slot.end||slot.showEnd)record.end=clock(end)+(end.getSeconds()?':'+String(end.getSeconds()).padStart(2,'0'):'');
+   if(slot.end||slot.showEnd)record.end=preciseClock(end);
    const precise={timerStartedAt:start.toISOString(),timerEndsAt:end.toISOString()};
    const cycle=Number.isInteger(slot.minutes)&&slot.minutes<1440?{cycleMinutes:slot.minutes,workMinutes:slot.minutes*5/6}:{workMinutes:25};
-   const plannedCycle=slot.planned?(chosenCycle?
-    {cycleMinutes:slot.cycleMinutes,workMinutes:chosenCycle.focusMinutes,breakEnabled:true}:
+   const plannedCycle=slot.planned?(cycleFocus!==null?
+    {cycleMinutes,workMinutes:cycleFocus,breakEnabled:true}:
     {workMinutes:slot.focusMinutes??state.defaults.workMinutes,breakEnabled:state.defaults.breakEnabled,
      ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})}):null;
-   sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime,end:clock(end),
+   sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime.slice(0,5),end:preciseClock(end).slice(0,5),
     ...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes})});
   }
  }
@@ -146,7 +147,7 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
   for(const row of state.history){
    if(!row.registerBlock||!bindingPath(row.registerBlock))continue;
    registered.add(row.sessionId);
-   add(row.linkedNotes?.[0]?.path,row.minutes*60,bindingPath(row.registerBlock),row.area);
+   add(row.linkedNotes?.[0]?.path,Math.round(row.minutes*60),bindingPath(row.registerBlock),row.area);
   }
   for(const s of state.sessions){
    if(registered.has(s.id)||!s.noteBlockId||s.dailyRetired||s.manualSuperseded||!bindingPath(s.noteBlockId))continue;
@@ -154,7 +155,7 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
    add(s.linkedNotes?.[0]?.path,(bounds.end-bounds.start)/1000,bindingPath(s.noteBlockId),s.area);
   }
   for(const [source,slots] of partialDays)for(const slot of slots)
-   add(slot.linkedNotes?.[0]?.path,slot.minutes*60,source,slot.area);
+   add(slot.linkedNotes?.[0]?.path,Math.round(slot.minutes*60),source,slot.area);
   return totals;
  }
  for(const r of records.values()){

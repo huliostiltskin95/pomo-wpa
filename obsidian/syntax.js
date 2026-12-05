@@ -1,7 +1,7 @@
 import {matchBudgetHeading} from './area-register.js';
 import {timeFirstArea} from './plain-syntax.js';
 // Offsets refer to the original line so rendering never rewrites Markdown.
-const tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?:-\d{2}:\d{2})?|\b\d+[x×](?=\d)|\bx\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
+const tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?::\d{2})?(?:-\d{2}:\d{2}(?::\d{2})?)?|\b\d+[x×](?=\d)|[x×]\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
 export function syntaxTokens(line,areas){
   const numbered=/^([ \t]+)(-)(\s*)(\d+(?:\s*[-–]\s*\d+)?)(?:\s+(\+\d\d:\d\d))?\s*$/.exec(line);
   if(numbered){
@@ -13,13 +13,13 @@ export function syntaxTokens(line,areas){
   const budget=matchBudgetHeading(line,areas);
   if(budget&&!budget.legacy){
     const from=line.search(/\S/);
-    if(budget.value===null)return [{from,to:line.trimEnd().length,kind:"area"}];
-    if(budget.plain)return [{from,to:from+budget.name.length,kind:'area'},
-      {from:line.trimEnd().length-budget.value.length-1,to:line.trimEnd().length,kind:'duration'}];
-    const separator=line.indexOf('=',from+budget.name.length);
-    const duration=separator+1+line.slice(separator+1).search(/\S/);
-    return [{from,to:from+budget.name.length,kind:'area'},{from:separator,to:separator+1,kind:'punctuation'},
-      {from:duration,to:line.trimEnd().length,kind:'duration'}];
+    const to=from+budget.name.length+Number(line[from]==='@');
+    const spans=[{from,to,kind:'area'}];
+    for(const match of line.slice(to).matchAll(/=|-?\d+(?:[.,]\d+)?[hms]?/gi)){
+      const start=to+match.index;
+      spans.push({from:start,to:start+match[0].length,kind:match[0]==='='?'punctuation':'duration'});
+    }
+    return spans;
   }
   const parts=[];
   const add=(from,to,kind)=>{if(to>from)parts.push({from,to,kind});};
@@ -49,7 +49,7 @@ export function syntaxTokens(line,areas){
       else if(value.startsWith('<!--'))kind='comment';
       else if(value.includes(':'))kind=/date:/i.test(value)?'keyword':'time';
       else if(/^\d{4}-/.test(value))kind='date';
-      else if(/^(?:=|x\d|\d+[x×])/i.test(value))kind='count';
+      else if(/^(?:=|[x×]\d|\d+[x×])/i.test(value))kind='count';
       else if(value.trim()==='-')kind='punctuation';
       add(from,end,kind);
     }

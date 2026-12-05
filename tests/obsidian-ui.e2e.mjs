@@ -365,8 +365,10 @@ try {
   await planner.getByLabel('Area',{exact:true}).selectOption('Studio');
   await planner.getByLabel('Nota',{exact:true}).fill('Platone');
   assert.equal(await planner.locator('code').textContent(),'16:00-17:00 [[Platone]]');
+  await planner.getByLabel('Numero di sessioni').fill('2');
+  assert.equal(await planner.locator('code').textContent(),'16:00-17:00 x2 [[Platone]]');
   await planner.getByRole('button',{name:'Aggiungi alla giornata'}).click();
-  await page.waitForFunction(()=>screenshotNote.includes('16:00-17:00 [[Platone]]'));
+  await page.waitForFunction(()=>screenshotNote.includes('16:00-17:00 x2 [[Platone]]'));
   await page.evaluate(async()=>{
     window.screenshotNote=['```TEMPVS','Studio = 2h','10:45 30m Studio [[Greco]]',
       '- [[Latino]] @30m +11:30 @Studio','Google Calendar · 11:00–12:00 · Viaggio','```'].join('\n');
@@ -402,6 +404,7 @@ try {
   });
   const budgetForm=page.locator('form').filter({has:page.getByRole('button',{name:'Conferma'})});
   assert.match(await budgetForm.textContent(),/Tempo disponibile: 5h su 5h/);
+  await budgetForm.getByLabel('Sessione',{exact:true}).selectOption('new');
   await budgetForm.getByLabel('Minuti da assegnare').fill('90');
   await budgetForm.getByRole('button',{name:'Conferma'}).click();
   await page.waitForFunction(()=>screenshotNote.includes('90m [[letture/Tucidide.md|Tucidide]]'));
@@ -409,6 +412,25 @@ try {
     const text=document.querySelector('.linked-daily code')?.textContent||'';
     return text.includes('Assegnato 1 h 30 min · Residuo 3 h 30 min')&&text.includes('Aggiungi una durata');
   });
+  await page.evaluate(async()=>{
+    window.screenshotNote='~~~tempus\nStudio 4h -30m\nLavoro\n08:00-08:55 x2\n~~~';
+    await plugin.daily.syncFile('agenda/15 novembre 2026.md');
+  });
+  const agenda=page.locator('.tempvs-sessions');
+  await agenda.getByText('Studio · 8 sessioni libere da 30 min',{exact:true}).waitFor();
+  await agenda.getByText('Singole sessioni',{exact:true}).click();
+  assert.match(await agenda.locator('.tempvs-session-cycle').nth(1).textContent(),/08:27:30–08:55.*22 min 55 s focus \/ 4 min 35 s pausa/);
+  await page.evaluate(()=>plugin.estimates.planNote({title:'Tucidide',path:'letture/Tucidide.md'},plugin.config.areas.filter(a=>a.name==='Studio'),view.day));
+  assert.equal(await budgetForm.getByLabel('Sessione',{exact:true}).inputValue(),'budget-1800');
+  await budgetForm.getByRole('button',{name:'Conferma'}).click();
+  await agenda.getByText('Studio · 7 sessioni libere da 30 min',{exact:true}).waitFor();
+  assert.match(await page.evaluate(()=>screenshotNote),/1x30m \[\[letture\/Tucidide.md\|Tucidide\]\]/);
+  const freeCard=agenda.locator('.tempvs-allocation').filter({hasText:'7 sessioni libere'});
+  await freeCard.getByRole('button',{name:'Collega nota',exact:true}).click();
+  await page.getByLabel('Cerca nota').fill('[[Platone]]');
+  await page.getByRole('button',{name:/Collega wikilink/}).click();
+  await agenda.getByText('Studio · 6 sessioni libere da 30 min',{exact:true}).waitFor();
+  assert.match(await page.evaluate(()=>screenshotNote),/1x30m \[\[Platone\]\]/);
   await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
   const guide=page.locator('.tempvs-parser-guide');
   await guide.getByText('Dividere due ore in quattro sessioni',{exact:true}).click();

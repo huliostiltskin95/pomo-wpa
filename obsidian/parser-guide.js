@@ -7,6 +7,10 @@ const sections=[
     ['Indicare inizio e fine','23:30-00:15 [[Storia antica]]','45 minuti lordi. La fascia prosegue oltre mezzanotte.']
   ]],
   ['Ripetere una sessione',[
+    ['Usare la stessa durata per tutta l’area','Studio 4h -30m','Otto sessioni da 30 minuti. Nel pannello puoi fissare un orario o collegare una nota. Ogni assegnazione riduce il budget libero della giornata.'],
+    ['Fissare solo l’inizio','Studio 4h -30m\n+08:00 [[Tucidide]]','Una sessione da mezz’ora alle 08:00. Puoi omettere il wikilink e aggiungerlo in seguito.'],
+    ['Suddividere una fascia in parti uguali','Lavoro\n08:00-08:55 x2','Due sessioni da 27 min 30 s, con 22 min 55 s di concentrazione e 4 min 35 s di pausa ciascuna. La seconda inizia alle 08:27:30.'],
+    ['Mantenere una fascia intera','Studio 4h -30m\n09:00-10:10\n15:00-16:00 x1','La prima fascia crea due sessioni da 30 minuti e una da 10. x1 mantiene intera la seconda fascia da un’ora.'],
     ['Dividere due ore in quattro sessioni','10:00 4x30m [[Tucidide]]','Quattro sessioni consecutive da 30 minuti lordi, ciascuna con 25 minuti di concentrazione e 5 di pausa.'],
     ['Decidere gli orari in seguito','2x30m [[Platone]]','Due sessioni da mezz’ora da programmare. Per inizi distanti puoi anche scrivere una riga per ogni orario.']
   ]],
@@ -31,7 +35,8 @@ export class ParserGuide extends Modal {
         details.createEl('p',{text:effect});
       }
     }
-    root.createEl('p',{text:'Nella nota scegli «Pianifica nota». TEMPVS propone la prima sessione libera oppure 30 minuti senza orario, entro il budget disponibile. Puoi cambiare giorno o area. Trovi lo stesso comando nella palette anche per le note senza blocco TEMPVS.'});
+    root.createEl('p',{text:'Nelle sezioni come Studio o Studio 4h la durata predefinita deriva dai minuti di focus nelle impostazioni. Con 25 minuti di focus il ciclo lordo dura 30 minuti. Un valore come -60m vale solo per quell’area e quella daily. xN ha la precedenza. Se la divisione non è esatta, i primi cicli ricevono un secondo in più.'});
+    root.createEl('p',{text:'Nella nota scegli «Pianifica nota». Puoi collegarla a una sessione con orario, prendere una sessione dal budget libero o inserire una durata diversa. Trovi lo stesso comando nella palette anche per le note senza blocco TEMPVS.'});
     root.createEl('p',{text:'Per attribuire parte di una fascia a un’altra nota, apri la sessione nel pannello e scegli «Dividi qui».'});
   }
   onClose(){this.contentEl.empty();}

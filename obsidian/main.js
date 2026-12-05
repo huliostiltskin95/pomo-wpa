@@ -5,14 +5,14 @@ import {agendaTotals} from './agenda-totals.js';
 import {requestUrl} from 'obsidian';
 import {validDay} from './daily-plan.js';
 import {syntaxExtension} from './syntax-editor.js';
-import {expandRange} from './plain-syntax.js';
-import {readableDuration} from './area-register.js';
+import {expandRange,preciseClock} from './plain-syntax.js';
+import {freeBudgetSessions,readableDuration} from './area-register.js';
 import {SessionNotePicker} from './note-picker.js';
 import {groupSessions,sessionNotes,updatedSessionNotes} from './session-notes.js';
 import {NoteEstimates} from './note-estimates.js';
 import {DailyBlocks} from './daily-blocks.js';
 import { Plugin, ItemView, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
-import { getActiveSession, getNextSession, getPhase, sessionBounds, hasSessionOverlaps, localDateString, formatTime, mmss } from "../core/tempo-core.js";
+import { getActiveSession, getNextSession, getPhase, sessionBounds, hasSessionOverlaps, localDateString, formatTime, durationLabel, mmss } from "../core/tempo-core.js";
 import { normalizeArchive, manualSessionEnd, measuredFocus, parseQuick, planSessions, grossCycle } from "../core/tempo-simple.js";
 import { confirmTempvs } from "./cloud-adapter.js";
 import { noteLinks } from "./notes-integration.js";
@@ -334,7 +334,8 @@ class TempvsView extends ItemView {
     const active=plugin.active();
     const phase=active?getPhase(active):null;
     const next=active?null:getNextSession(plugin.state.sessions.filter(s=>!s.finished&&!s.dailyRetired&&!s.manualSuperseded));
-    const upcoming=next?getPhase(next,sessionBounds(next).start):null;
+    const nextBounds=next&&sessionBounds(next);
+    const upcoming=next?getPhase(next,nextBounds.start):null;
     root.querySelector(".tempvs-timer").dataset.state=active?.paused?"paused":phase?.kind||"idle";
     root.querySelector(".tempvs-phase").textContent=active?.paused?"Conteggio focus sospeso":phase?phase.label:next?"Prossima sessione":"Pronto per concentrarti";
     root.querySelector(".tempvs-clock").textContent=phase?mmss(phase.remaining):upcoming?mmss(upcoming.remaining):String(plugin.state.defaults.workMinutes).padStart(2,"0")+":00";
@@ -350,8 +351,8 @@ class TempvsView extends ItemView {
     progress.setAttribute("aria-valuenow",String(Math.round(phase?.progress||0)));
     progress.firstElementChild.style.width=(phase?.progress||0)+"%";
     root.querySelector(".tempvs-timer-hint").textContent=phase
-      ? "Fine sessione alle "+formatTime(phase.sessionEnd)+(active.paused?" · L’orario continua a scorrere":"")
-      : next?"Inizio alle "+next.start+(next.date!==today()?" · "+next.date:"")+" · fine alle "+next.end:"Il tuo prossimo passo: Nuova sessione";
+      ? "Fine sessione alle "+preciseClock(phase.sessionEnd)+(active.paused?" · L’orario continua a scorrere":"")
+      : next?"Inizio alle "+preciseClock(nextBounds.start)+(next.date!==today()?" · "+next.date:"")+" · fine alle "+preciseClock(nextBounds.end):"Il tuo prossimo passo: Nuova sessione";
     const pause=root.querySelector(".tempvs-pause-button");
     const finish=root.querySelector(".tempvs-finish-button");
     if(pause){pause.disabled=!active;pause.textContent=active?.paused?"Riprendi":"Pausa";}
@@ -449,13 +450,14 @@ class TempvsView extends ItemView {
       const item=tempvs.createDiv({cls:"tempvs-session tempvs-session-group"});
       const info=item.createDiv({cls:"tempvs-session-info"});
       const heading=info.createDiv({cls:"tempvs-session-heading"});
-      heading.createEl("strong",{text:first.start+"–"+last.end});
+      const start=sessionBounds(first).start,end=sessionBounds(last).end;
+      heading.createEl("strong",{text:preciseClock(start)+"–"+preciseClock(end)});
       tint(item,first.areaId,first.area);
       heading.createSpan({text:first.area||first.title});
       const current=group.sessions.find(s=>s.id===active?.id);
       item.toggleClass("is-current",Boolean(current));
       const done=group.sessions.filter(s=>s.finished||sessionBounds(s).end<=now).length;
-      info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${Math.round((sessionBounds(last).end-sessionBounds(first).start)/60000)} min · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
+      info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
       this.renderSessionNotes(info,group.notes,first,ids);
       if(ids.length>1){
         const detail=info.createEl("details",{cls:"tempvs-session-cycles"});
@@ -464,9 +466,12 @@ class TempvsView extends ItemView {
         detail.createEl("summary",{text:"Singole sessioni"});
         for(const s of group.sessions){
           const row=detail.createDiv({cls:"tempvs-session-cycle"});
-          row.createEl("span",{text:s.start+'–'+s.end+' · '+(s.finished||sessionBounds(s).end<=now?'Conclusa':s.id===active?.id?'In corso':'Programmata')+(s.cycleMinutes?` · ${s.workMinutes}/${s.cycleMinutes-s.workMinutes}`:'')});
+          const {start,end}=sessionBounds(s);
+          const gross=Math.round(s.cycleMinutes*60),focus=Math.round(gross*5/6);
+          row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished||end<=now?'Conclusa':s.id===active?.id?'In corso':'Programmata')+
+            (s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
           this.renderSessionNotes(row,group.notes,s,[s.id]);
-          if(!s.finished&&sessionBounds(s).start>now)iconButton(row,"trash-2","Elimina sessione "+s.start,()=>plugin.removeSession(s.id));
+          if(!s.finished&&start>now)iconButton(row,"trash-2","Elimina sessione "+preciseClock(start),()=>plugin.removeSession(s.id));
         }
       }else if(!first.finished&&sessionBounds(first).start>now){
         iconButton(item,"trash-2","Elimina sessione "+(first.area||first.title),()=>plugin.removeSession(first.id));
@@ -482,9 +487,13 @@ class TempvsView extends ItemView {
     for(const allocation of plugin.allocatedOn(this.day)){
       const item=list.createDiv({cls:"tempvs-session tempvs-allocation"});
       const heading=item.createDiv({cls:"tempvs-allocation-heading"});
-      heading.createEl("strong",{text:allocation.area+" · "+allocation.minutes+" min · Da programmare"});
-      iconButton(heading,"trash-2","Elimina tempo assegnato",()=>plugin.removeAllocation(allocation));
+      const label=allocation.budgetSession?allocation.count+(allocation.count===1?' sessione libera da ':' sessioni libere da ')+readableDuration(allocation.seconds):
+        durationLabel(allocation.minutes)+" · Da programmare";
+      heading.createEl("strong",{text:allocation.area+" · "+label});
+      if(!allocation.budgetSession)iconButton(heading,"trash-2","Elimina tempo assegnato",()=>plugin.removeAllocation(allocation));
       const links=item.createDiv({cls:"tempvs-allocation-links"});
+      if(allocation.budgetSession)button(links,'Collega nota',()=>new SessionNotePicker(plugin.app,link=>
+        plugin.daily.takeBudgetSession(allocation.file,allocation.date,allocation.area,allocation.seconds,{link})).open());
       if(allocation.note){
         const note=button(links,allocation.note.label,()=>plugin.app.workspace.openLinkText(allocation.note.path,allocation.file?.path||"",false));
         note.addClass("tempvs-allocation-link");
@@ -553,8 +562,10 @@ class TempvsSettings extends PluginSettingTab {
     }
     new Setting(timer).setName("Minuti focus predefiniti").addText(t=>t
       .setValue(String(this.plugin.state.defaults.workMinutes)).onChange(async v=>{
-        const n=Number(v);if(Number.isInteger(n)&&n>=1&&n<=240)
+        const n=Number(v);if(Number.isInteger(n)&&n>=1&&n<=240){
           await this.plugin.change(()=>{this.plugin.state.defaults.workMinutes=n;});
+          for(const binding of Object.values(this.plugin.dailyNotes))if(binding.budgets?.some(b=>b.sessionSeconds))this.plugin.daily.schedule(binding.path);
+        }
       }));
     new Setting(timer).setName("Pause automatiche").addToggle(t=>t
       .setValue(Boolean(this.plugin.state.defaults.breakEnabled)).onChange(async v=>
@@ -1074,7 +1085,11 @@ export default class TempvsPlugin extends Plugin {
       const raw=binding?.source.split(/\r?\n/)[record.sourceRow];
       return file&&raw?[{...record,id:record.sessionId,file,raw,index:record.sourceRow,note:record.linkedNotes[0],unified:true}]:[];
     });
-    return [...unified,...entries];
+    const binding=Object.values(this.dailyNotes).find(b=>b.date===date);
+    const file=binding&&this.app.vault?.getAbstractFileByPath(binding.path);
+    const free=file?(binding.budgets||[]).flatMap(b=>freeBudgetSessions(b).map(group=>({...group,area:b.area,date,file,
+      budgetSession:true,id:JSON.stringify([date,b.areaId,group.seconds])}))):[];
+    return [...unified,...entries,...free];
   }
   removeAllocation(entry) {
     if(entry.unified)return this.daily.updateUnifiedAllocation(entry);
@@ -1094,9 +1109,10 @@ export default class TempvsPlugin extends Plugin {
     return result.sessions;
   }
   async scheduleAllocation(allocation,start) {
-    if(allocation.unified){
+    if(allocation.unified||allocation.budgetSession){
       if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||new Date(allocation.date+'T'+start)<=new Date())
         throw Error('Scegli un orario futuro per avviare il timer.');
+      if(allocation.budgetSession)return this.daily.takeBudgetSession(allocation.file,allocation.date,allocation.area,allocation.seconds,{start});
       return this.daily.updateUnifiedAllocation(allocation,start);
     }
     if(!allocation.file)throw Error('Assegnazione assente dalla daily.');

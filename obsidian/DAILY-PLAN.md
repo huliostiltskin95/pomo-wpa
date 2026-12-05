@@ -1,3 +1,23 @@
+## Durata delle sessioni nella daily
+
+```tempus
+Studio 4h -30m
+09:00-11:00
+15:00-16:00 x1
+
+Lavoro 4h -30m
+08:00-08:55 x2
+
+Personale 4h -60m
+18:00-20:00
+```
+
+Il budget e le durate comprendono la pausa. Per Studio la prima fascia occupa quattro sessioni da mezz’ora, la seconda una da un’ora. Restano due sessioni libere da 30 minuti. Per Lavoro le due sessioni da 27 min 30 s comprendono ciascuna 22 min 55 s di concentrazione e 4 min 35 s di pausa. Per Personale restano due delle quattro sessioni da un’ora.
+
+La durata dopo il trattino vale per l’area nella nota quotidiana in cui la scrivi. Nelle sezioni con il solo nome dell’area o con un budget semplice, TEMPVS usa altrimenti i minuti di focus delle impostazioni e aggiunge la pausa nel rapporto 5:1. Con 25 minuti di focus ottieni 30 minuti lordi. Una fascia termina sempre all’ora indicata, anche oltre mezzanotte. L’ultima sessione può essere più breve. Con `xN` scegli il numero di sessioni e con `x1` tieni intera la fascia. Gli eventuali secondi indivisibili vanno uno alla volta alle prime sessioni.
+
+Con la sola riga `Studio 4h -30m` il pannello offre otto sessioni senza orario. Scegli **Collega nota** o **Imposta orario** per usarne una. Puoi anche scrivere `+08:00 [[Tucidide]]` sotto l’area per fissare una sessione della durata predefinita. Dalla nota di lettura scegli **Pianifica nota** e seleziona la durata disponibile. TEMPVS scrive l’assegnazione nella daily. Se poi fissi l’orario, aggiorna la stessa assegnazione. Le sessioni ancora libere sono calcolate sul budget residuo.
+
 ## Scrivere la daily
 
 ```tempus

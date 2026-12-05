@@ -52,21 +52,38 @@ export function timeFirstRow(line) {
   const wiki=/\[\[[^\[\]]+\]\]/g;
   const links=line.match(wiki)||[];
   const fields=line.replace(wiki,' ').trim().split(/\s+/);
-  const clocks=fields.filter(value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
+  const clocks=fields.filter(value=>/^\+?(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
+  if(fields.length===1&&clocks[0]?.startsWith('+'))
+    return {start:clocks[0].slice(1),count:1,repeated:false,duration:null,links:links.join(' ')};
   if(clocks.length>1||fields.length!==clocks.length+1)return null;
   const length=fields.find(value=>value!==clocks[0]);
-  const match=/^(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hm])$/i.exec(length||'');
+  const match=/^(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hms])$/i.exec(length||'');
   if(!match)return null;
-  return {start:clocks[0],count:Number(match[1]??1),repeated:match[1]!==undefined,duration:match[2],links:links.join(' ')};
+  return {start:clocks[0]?.replace(/^\+/,''),count:Number(match[1]??1),repeated:match[1]!==undefined,duration:match[2],links:links.join(' ')};
+}
+
+const clock = '(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?';
+const intervalLine = new RegExp('^('+clock+')\\s*-\\s*('+clock+')(?:\\s+[x×](\\d+))?(?:\\s+(\\+1d))?$','i');
+const clockSeconds = clock => {
+  const [hours, minutes, seconds=0] = clock.split(':').map(Number);
+  return hours*3600 + minutes*60 + seconds;
+};
+export function preciseClock(date) {
+  const parts=[date.getHours(),date.getMinutes()];
+  if(date.getSeconds())parts.push(date.getSeconds());
+  return parts.map(n=>String(n).padStart(2,'0')).join(':');
+}
+
+export function dailyInterval(line) {
+  const wiki=/\[\[[^\[\]]+\]\]/g;
+  const match=intervalLine.exec(line.replace(wiki,' ').trim());
+  if(!match)return null;
+  const [,start,end,count,nextDay]=match;
+  return {start:start.slice(0,5),offset:Number(start.slice(6)),seconds:(clockSeconds(end)-clockSeconds(start)+86400)%86400,
+    count:count===undefined?null:Number(count),dayOffset:nextDay?1:0,links:(line.match(wiki)||[]).join(' ')};
 }
 
 export function expandDailyLine(line) {
-  const interval=/^((?:[01]\d|2[0-3]):[0-5]\d)\s*-\s*((?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\+1d))?(?:\s+(\[\[[^\[\]]+\]\]))?$/.exec(line.trim());
-  if(interval){
-    const minutes=clock=>Number(clock.slice(0,2))*60+Number(clock.slice(3));
-    const duration=(minutes(interval[2])-minutes(interval[1])+1440)%1440;
-    return ['-',interval[4],'@'+duration+'m','+'+interval[1],interval[3]].filter(Boolean).join(' ');
-  }
   const timer = /^(@\d+(?:[.,]\d+)?[hm])\s+(\+(?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\[\[[^\[\]]+\]\]))?$/i.exec(line.trim());
   if (timer) return ['-', timer[3], timer[1], timer[2]].filter(Boolean).join(' ');
   if(timeFirstRow(line))return line;

@@ -28,6 +28,12 @@ test('a reminder survives write-back without creating a session',()=>{
  assert.equal(serializeDailyPlan([],'2026-11-28',reminder),reminder);
 });
 
+test('default di area e conteggio della fascia sono evidenziati separatamente',()=>{
+ const values=line=>syntaxTokens(line,[{name:'Studio'}]).map(t=>[line.slice(t.from,t.to),t.kind]);
+ assert.deepEqual(values('Studio 4h -30m'),[['Studio','area'],['4h','duration'],['-30m','duration']]);
+ assert.deepEqual(values('08:27:30-08:55 x1'),[['08:27:30-08:55','time'],['x1','count']]);
+});
+
 test('flexible allocations retain the source row, optional clock and full note target',()=>{
  const areas=[{name:'Studio personale',id:'s'}];
  const note='[[Tacito#Agricola|Agricola]]';

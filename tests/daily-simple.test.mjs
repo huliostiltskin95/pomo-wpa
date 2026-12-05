@@ -1,8 +1,8 @@
-import {flexibleAllocation,timeFirstRow} from '../obsidian/plain-syntax.js';
+import {dailyInterval,flexibleAllocation,timeFirstRow} from '../obsidian/plain-syntax.js';
 import * as dailyAllocations from '../obsidian/daily-allocations.js';
 import * as ledger from '../obsidian/note-ledger.js';
-import {splitRows,preserveSplitTimer} from '../obsidian/split-session.js';
-import {matchBudgetHeading,parseAreaRegister} from '../obsidian/area-register.js';
+import {intervalRow,splitRows,preserveSplitTimer} from '../obsidian/split-session.js';
+import {freeBudgetSessions,matchBudgetHeading,parseAreaRegister} from '../obsidian/area-register.js';
 import {creditedWork} from '../obsidian/daily-register.js';
 import {isEstimateSource} from '../core/tempo-estimates.js';
 import {test} from 'node:test';
@@ -39,7 +39,7 @@ test('removing completed rows preserves the archive and accepts the new plan',()
 });
 // Exercise the controller source independently of whether a bundle was built first.
 const code=fs.readFileSync(new URL('../obsidian/daily-blocks.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const context={parseAreaRegister,timeFirstRow,matchBudgetHeading,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+const context={parseAreaRegister,timeFirstRow,dailyInterval,freeBudgetSessions,matchBudgetHeading,intervalRow,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
 vm.createContext(context);vm.runInContext(code+'\nmodule.exports.DailyBlocks=DailyBlocks;',context);
 function fixture(date=day){
  let text='# Daily\n\n```TEMPVS\n'+initial+'\n```\n\nOther text';
@@ -246,5 +246,43 @@ test('reading-note assignment uses the current budget even when two requests rac
   assert.equal(b.seconds-b.assigned,120*60);
   assert.equal(f.plugin.state.sessions.length,0);
   assert.equal(f.plugin.state.history.filter(r=>r.planned&&!r.start).length,1);
+ }finally{f.daily.destroy();}
+});
+
+test('una sessione del budget si può collegare e poi programmare una volta sola',async()=>{
+ const f=fixture();
+ f.plugin.config=f.plugin.state.defaults.simple;
+ f.text='~~~TEMPVS\r\nStudio 1h -30m\r\n09:00-09:29:30 x1\r\n~~~\r\nAppunti';
+ try{
+  await f.daily.syncFile(f.file.path);
+  const budget=async()=>(await f.daily.dayBudgets(day)).budgets[0];
+  assert.deepEqual(freeBudgetSessions(await budget()),[{count:1,seconds:1800},{count:1,seconds:30}]);
+  const assign=()=>f.daily.takeBudgetSession(f.file,day,'Studio',30,{link:'[[Letture/Libro|Libro]]'});
+  const results=await Promise.allSettled([assign(),assign()]);
+  assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
+  const [entry]=f.plugin.state.history.filter(r=>!r.start);
+  const raw='1x30s [[Letture/Libro|Libro]]';
+  assert.equal(findDailyBlocks(f.text)[0].source.split('\r\n')[entry.sourceRow],raw);
+  await f.daily.updateUnifiedAllocation({...entry,date:day,file:f.file,index:entry.sourceRow,raw},'12:00');
+  assert.deepEqual(freeBudgetSessions(await budget()),[{count:1,seconds:1800}]);
+  assert.equal(f.plugin.state.history.length,2);
+  assert.deepEqual(f.plugin.state.history.map(r=>[r.start,r.minutes]),[['09:00',29.5],['12:00',0.5]]);
+  assert.match(f.text,/12:00 1x30s \[\[Letture\/Libro\|Libro\]\]\r\n~~~\r\nAppunti$/);
+ }finally{f.daily.destroy();}
+});
+
+test('modificare un ciclo di una fascia conserva i secondi, gli ID e il budget dei vicini',async()=>{
+ const f=fixture();
+ f.text='~~~tempus\nStudio 2h -30m\n23:45-00:40 x2\n~~~';
+ try{
+  await f.daily.syncFile(f.file.path);
+  const [first,second]=f.plugin.state.sessions;
+  await f.daily.editTimedRows(new Map([[second.id,[{path:'Libro',label:'Lettura'}]]]));
+  assert.match(f.text,/23:45-00:12:30 x1\n00:12:30-00:40 x1 \+1d \[\[Libro\|Lettura\]\]/);
+  assert.deepEqual(f.plugin.state.sessions.map(s=>s.id),[first.id,second.id]);
+  assert.equal(f.plugin.dailyNotes[first.noteBlockId].budgets[0].assigned,3300);
+  await f.daily.splitSession(second.id,'00:25',f.plugin.dailyNotes[first.noteBlockId].source);
+  assert.match(f.text,/00:12:30-00:25 x1 \+1d \[\[Libro\|Lettura\]\]\n00:25-00:40 x1 \+1d/);
+  assert.equal(f.plugin.dailyNotes[first.noteBlockId].budgets[0].assigned,3300);
  }finally{f.daily.destroy();}
 });

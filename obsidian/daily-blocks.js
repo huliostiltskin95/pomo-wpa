@@ -1,8 +1,8 @@
-import {timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
-import {readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
+import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
+import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
-import {splitRows,preserveSplitTimer} from './split-session.js';
+import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
 import {creditedWork} from './daily-register.js';
 import {isLedger,updateSectionLedgers} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
@@ -278,10 +278,14 @@ export class DailyBlocks {
   if(!file)return {budgets:[]};
   const context=await this.context(file.path);
   if(context?.date!==day||!context.block.source.split(/\r?\n/).some(line=>matchBudgetHeading(line,this.plugin.state.defaults.simple.areas)?.value!=null))return {budgets:[]};
-  const {budgets}=parseAreaRegister(context.block.source,this.plugin.config.areas);
+  const {budgets}=parseAreaRegister(context.block.source,this.plugin.config.areas,this.plugin.state.defaults);
   return {file,budgets:budgets.filter(b=>b.seconds!==null)};
  }
- async appendPlannerRow(file,row,area,budgetDay){
+ takeBudgetSession(file,day,area,seconds,{link,start}={}){
+  const duration=seconds%60?seconds+'s':seconds/60+'m';
+  return this.appendPlannerRow(file,[start,'1x'+duration,link].filter(Boolean).join(' '),area,day,seconds);
+ }
+ async appendPlannerRow(file,row,area,budgetDay,freeSeconds){
   if(!row.trim()||/[\r\n]/.test(row))throw Error('Inserisci una sola attività.');
   await this.queue(async()=>{
    const {vault,workspace,metadataCache,internalPlugins}=this.plugin.app;
@@ -291,7 +295,15 @@ export class DailyBlocks {
    if(findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiungere una riga.');
    const original=context?.block.source||'';
    const areas=this.plugin.state.defaults.simple.areas;
-   if(area)parseAreaRegister('@'+area+'\n'+row,areas);
+   if(area)parseAreaRegister('@'+area+'\n'+row,areas,this.plugin.state.defaults);
+   let expectedAssigned;
+   if(freeSeconds!==undefined){
+    const {budgets}=parseAreaRegister(original,areas,this.plugin.state.defaults);
+    const budget=budgets.find(b=>b.area===area);
+    if(!freeBudgetSessions(budget).some(group=>group.seconds===freeSeconds))
+     throw Error('Questa sessione libera è cambiata. Riapri la pianificazione.');
+    expectedAssigned=budget.assigned+freeSeconds;
+   }
    const next=appendAreaRow(markdown,context?.block,area,row,areas);
    const merged=findDailyBlocks(next)[0];
    if(!merged||!merged.source.split(/\r?\n/).includes(row))throw Error('Chiudi il blocco di codice aperto nella nota.');
@@ -303,6 +315,8 @@ export class DailyBlocks {
     const budget=proposal.budgets?.find(b=>b.area===area);
     if(date!==budgetDay||budget?.seconds==null||budget.assigned>budget.seconds)
      throw Error('Il budget disponibile è cambiato o è insufficiente. Riapri l’assegnazione per vedere il residuo.');
+    if(expectedAssigned!==undefined&&budget.assigned!==expectedAssigned)
+     throw Error('Controlla le righe incomplete nella sezione '+area+' prima di assegnare questa sessione.');
    }
    await vault.process(file,current=>{
     if(current!==markdown||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
@@ -564,13 +578,13 @@ export class DailyBlocks {
   const blockId=this.bindingId(path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,path,context.date);
   const binding=this.bindings[blockId];
-  if(!force&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
+  if(!force&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
   let plan;
   try{
    plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
   }catch(error){
    if(!binding){
-    this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas));
+    this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas,this.plugin.state.defaults));
     this.unreadDays?.delete(path);
     await this.syncLedgers();
    }
@@ -642,7 +656,7 @@ export class DailyBlocks {
       preserveSplitTimer(original,...parts);
      }
      this.plugin.state=normalizeArchive(this.plugin.state);
-     this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,warnings:fresh.warnings,unusedMinutes:fresh.unusedMinutes};
+     this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,defaultWorkMinutes:this.plugin.state.defaults.workMinutes,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,warnings:fresh.warnings,unusedMinutes:fresh.unusedMinutes};
     });
    }catch(error){
     if(previousBinding)this.bindings[prepared.blockId]=previousBinding;else delete this.bindings[prepared.blockId];
@@ -664,15 +678,18 @@ export class DailyBlocks {
   if(ctx?.block.source!==binding.source)throw Error('La nota è cambiata. Riapri la fascia.');
   const records=this.plugin.state.history.filter(h=>h.registerBlock===id);
   const row=records.find(h=>h.sessionId===sessionId)?.sourceRow;
-  if(!Number.isInteger(row)||records.filter(h=>h.sourceRow===row).length!==1)
-   throw Error('Scegli una fascia su una riga individuale.');
   const lines=binding.source.split(/\r?\n/);
+  const siblings=records.filter(h=>h.sourceRow===row);
+  const interval=Number.isInteger(row)&&dailyInterval(lines[row]);
+  if(!Number.isInteger(row)||siblings.length>1&&!interval)throw Error('Scegli una fascia su una riga individuale.');
   const scope=lines.slice(0,row).reverse().map(line=>matchBudgetHeading(line,this.plugin.state.defaults.simple.areas)).find(Boolean);
-  const {rows}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase());
-  lines.splice(row,1,...rows);
+  const {rows}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase(),Boolean(scope?.plain||scope?.duration||interval?.count));
+  const at=siblings.findIndex(h=>h.sessionId===sessionId);
+  const replacement=siblings.flatMap((h,i)=>i===at?rows:[intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes)]);
+  lines.splice(row,1,...replacement);
   const source=lines.join('\n');
   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
-  await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row}});
+  await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
  });}
  async editTimedRows(updates){
   const first=this.plugin.state.sessions.find(s=>s.id===updates.keys().next().value);
@@ -690,11 +707,22 @@ export class DailyBlocks {
       if(explicitDay(binding.source))lines.splice(0,lines.length,'date: '+binding.date,source);
       else lines.splice(0,lines.length,source);
     }else{
+      const expanded=new Set();
       for(const [sessionId,links] of updates){
         const row=rows.find(h=>h.sessionId===sessionId);
-        if(!Number.isInteger(row?.sourceRow)||rows.some(h=>h.sourceRow===row.sourceRow&&h.sessionId!==sessionId&&!updates.has(h.sessionId)))
-          throw Error('Questa riga raggruppa più sessioni. Modificala nella daily.');
+        if(!Number.isInteger(row?.sourceRow))throw Error('Sessione assente dalla daily.');
         const index=row.sourceRow;
+        if(expanded.has(index))continue;
+        const siblings=rows.filter(h=>h.sourceRow===index);
+        if(siblings.some(h=>!updates.has(h.sessionId))){
+          if(!dailyInterval(lines[index]))throw Error('Questa riga raggruppa più sessioni. Modificala nella daily.');
+          lines[index]=siblings.flatMap(h=>{
+            const notes=updates.has(h.sessionId)?updates.get(h.sessionId):h.linkedNotes;
+            return notes===null?[]:[intervalRow(h.start,h.end,true,h.date!==binding.date,notes)];
+          }).join('\n');
+          expanded.add(index);
+          continue;
+        }
         if(links===null){lines[index]=null;continue;}
         const wiki=links.map(n=>'[['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join(' ');
         const original=lines[index];
