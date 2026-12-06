@@ -376,6 +376,7 @@ class TempvsView extends ItemView {
       dailyStatus.toggleClass('tempvs-daily-error',Boolean(error));
     }
     if(!full)return;
+    if(this.orderGesture){this.orderRefreshPending=true;return;}
     const dayLabel=root.querySelector(".tempvs-day-label");
     if(dayLabel){
       dayLabel.textContent=this.day===today()?"Oggi":new Intl.DateTimeFormat("it-IT",{day:"numeric",month:"short"}).format(new Date(this.day+"T12:00:00"));

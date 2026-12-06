@@ -1,4 +1,4 @@
-## TEMPVS 0.9.0 · Task Markdown
+## TEMPVS 0.9.1 · Task Markdown
 
 Scrivi `- [ ] Lettura ⌚️3x30m` per stimare tre sessioni da mezz’ora. Aggiungi `+12:09` per ritrovare nella daily le sessioni delle 12:09, 12:39 e 13:09. Nella task puoi anche digitare `tempus` e scegliere la durata dal suggerimento. Il pannello della nota mostra il progresso e permette di distribuire le sessioni su più giorni. Nell’agenda trovi **Riordina sessioni**.
 

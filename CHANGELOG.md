@@ -1,3 +1,7 @@
+## 0.9.1
+
+- La maniglia mantiene il controllo del gesto dopo la pressione prolungata su touch. Il collaudo automatico verifica trascinamento con mouse e touch, selezione multipla e annullamento.
+
 ## 0.9.0
 
 - Stima le task Markdown con `⌚️3x30m` e programmale con un solo orario o con un orario per sessione. L’editor propone durate e orari.

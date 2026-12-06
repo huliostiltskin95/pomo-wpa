@@ -233,5 +233,5 @@
 .tempvs-task-caption { padding-inline-start: .8em; }
 .tempvs-order [data-order-session] { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
 .tempvs-order [data-order-session] span { flex: 1; }
-.tempvs-drag-handle { touch-action: none; user-select: none; cursor: grab; min-width: 44px; min-height: 44px; }
+.tempvs-root .tempvs-drag-handle { touch-action: none; user-select: none; cursor: grab; min-width: 44px; min-height: 44px; }
 .tempvs-drag-handle[aria-pressed=true] { outline: 2px solid currentColor; }

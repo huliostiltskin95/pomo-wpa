@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true});
 try {
-  const page=await browser.newPage({viewport:{width:390,height:844}});
+  const page=await browser.newPage({hasTouch:true,viewport:{width:390,height:844}});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.setContent(`<style>
@@ -444,6 +444,17 @@ try {
   await page.mouse.move(dest.x+10,dest.y+10,{steps:6});await page.mouse.up();
   await page.waitForFunction(()=>screenshotNote.includes('[[Libro.md#^t|⌚ Lettura]] @30m +21:30'));
   assert.ok((await page.evaluate(()=>screenshotNote)).includes('Google Calendar · 21:00–22:00 · Treno'));
+  await control.getByRole('button',{name:'Annulla riordino'}).click();
+  await page.waitForFunction(()=>screenshotNote.includes('21:00 1x30m [[Libro.md#^t|⌚ Lettura]]'));
+  // Real touch input lets Chromium cancel a pointer if CSS gives scrolling priority.
+  const touch=await page.context().newCDPSession(page);
+  await handles.nth(1).scrollIntoViewIfNeeded();
+  const from=await handles.nth(0).boundingBox(),to=await handles.nth(1).boundingBox();
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:from.x+10,y:from.y+10}]});
+  await page.waitForFunction(()=>document.querySelector('.tempvs-drag-handle[aria-pressed=true]'));
+  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:to.x+10,y:to.y+10}]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await page.waitForFunction(()=>screenshotNote.includes('[[Libro.md#^t|⌚ Lettura]] @30m +21:30'));
   await control.getByRole('button',{name:'Annulla riordino'}).click();
   await page.waitForFunction(()=>screenshotNote.includes('21:00 1x30m [[Libro.md#^t|⌚ Lettura]]'));
   await control.getByRole('button',{name:'Seleziona task'}).first().click();

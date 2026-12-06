@@ -28,18 +28,33 @@ export function orderControls(parent,view,sessions){
   check.onchange=()=>{if(check.checked)selected.add(s.id);else selected.delete(s.id);};
   const handle=row.createEl('button',{text:'⠿',cls:'tempvs-drag-handle',attr:{type:'button','aria-label':'Trascina '+s.start}});
   handle.onpointerdown=e=>{
-   if(e.button!==0)return;
+   if(e.button!==0||view.orderGesture)return;
+   e.preventDefault();
+   const doc=handle.ownerDocument,pointer=e.pointerId;
+   view.orderGesture=true;
    let ready=e.pointerType==='mouse',x=e.clientX,y=e.clientY;
    const timer=setTimeout(()=>{ready=true;handle.setAttribute('aria-pressed','true');},350);
    handle.setPointerCapture(e.pointerId);
-   const clear=()=>{clearTimeout(timer);handle.removeAttribute('aria-pressed');handle.onpointermove=handle.onpointerup=handle.onpointercancel=null;};
-   handle.onpointercancel=clear;
-   handle.onpointermove=event=>{if(!ready&&Math.hypot(event.clientX-x,event.clientY-y)>10)clear();};
-   handle.onpointerup=event=>{
-    const hit=handle.ownerDocument.elementFromPoint(event.clientX,event.clientY)?.closest('[data-order-session]');
-    if(ready&&hit&&box.contains(hit))void move(s.id,hit.dataset.orderSession);
-    clear();
+   const clear=()=>{
+    clearTimeout(timer);handle.removeAttribute('aria-pressed');view.orderGesture=false;
+    doc.removeEventListener('pointermove',motion,true);
+    doc.removeEventListener('pointerup',finish,true);
+    doc.removeEventListener('pointercancel',cancel,true);
+    if(view.orderRefreshPending){view.orderRefreshPending=false;view.update(true);}
    };
+   const motion=event=>{
+    if(event.pointerId===pointer&&!ready&&Math.hypot(event.clientX-x,event.clientY-y)>10)clear();
+   };
+   const cancel=event=>{if(event.pointerId===pointer)clear();};
+   const finish=event=>{
+    if(event.pointerId!==pointer)return;
+    const hit=doc.elementFromPoint(event.clientX,event.clientY)?.closest('[data-order-session]');
+    const target=ready&&hit&&box.contains(hit)?hit.dataset.orderSession:null;
+    clear();if(target)void move(s.id,target);
+   };
+   doc.addEventListener('pointermove',motion,true);
+   doc.addEventListener('pointerup',finish,true);
+   doc.addEventListener('pointercancel',cancel,true);
   };
   row.createSpan({text:s.start+' · '+(s.linkedNotes?.[0]?.label||s.area)});
   for(const step of [-1,1]){

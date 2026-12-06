@@ -2424,7 +2424,10 @@ function orderControls(parent, view, sessions) {
     };
     const handle = row2.createEl("button", { text: "\u283F", cls: "tempvs-drag-handle", attr: { type: "button", "aria-label": "Trascina " + s.start } });
     handle.onpointerdown = (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || view.orderGesture) return;
+      e.preventDefault();
+      const doc = handle.ownerDocument, pointer = e.pointerId;
+      view.orderGesture = true;
       let ready = e.pointerType === "mouse", x = e.clientX, y = e.clientY;
       const timer = setTimeout(() => {
         ready = true;
@@ -2434,17 +2437,31 @@ function orderControls(parent, view, sessions) {
       const clear = () => {
         clearTimeout(timer);
         handle.removeAttribute("aria-pressed");
-        handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+        view.orderGesture = false;
+        doc.removeEventListener("pointermove", motion, true);
+        doc.removeEventListener("pointerup", finish, true);
+        doc.removeEventListener("pointercancel", cancel, true);
+        if (view.orderRefreshPending) {
+          view.orderRefreshPending = false;
+          view.update(true);
+        }
       };
-      handle.onpointercancel = clear;
-      handle.onpointermove = (event) => {
-        if (!ready && Math.hypot(event.clientX - x, event.clientY - y) > 10) clear();
+      const motion = (event) => {
+        if (event.pointerId === pointer && !ready && Math.hypot(event.clientX - x, event.clientY - y) > 10) clear();
       };
-      handle.onpointerup = (event) => {
-        const hit = handle.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest("[data-order-session]");
-        if (ready && hit && box.contains(hit)) void move(s.id, hit.dataset.orderSession);
+      const cancel = (event) => {
+        if (event.pointerId === pointer) clear();
+      };
+      const finish = (event) => {
+        if (event.pointerId !== pointer) return;
+        const hit = doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-order-session]");
+        const target = ready && hit && box.contains(hit) ? hit.dataset.orderSession : null;
         clear();
+        if (target) void move(s.id, target);
       };
+      doc.addEventListener("pointermove", motion, true);
+      doc.addEventListener("pointerup", finish, true);
+      doc.addEventListener("pointercancel", cancel, true);
     };
     row2.createSpan({ text: s.start + " \xB7 " + (s.linkedNotes?.[0]?.label || s.area) });
     for (const step of [-1, 1]) {
@@ -12740,6 +12757,10 @@ var TempvsView = class extends import_obsidian12.ItemView {
       dailyStatus.toggleClass("tempvs-daily-error", Boolean(error));
     }
     if (!full) return;
+    if (this.orderGesture) {
+      this.orderRefreshPending = true;
+      return;
+    }
     const dayLabel = root.querySelector(".tempvs-day-label");
     if (dayLabel) {
       dayLabel.textContent = this.day === today() ? "Oggi" : new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "short" }).format(/* @__PURE__ */ new Date(this.day + "T12:00:00"));
