@@ -239,3 +239,6 @@
 .tempvs-session-tasks { flex-basis: 100%; }
 .tempvs-session-tasks > div { display: flex; align-items: center; flex-wrap: wrap; gap: .35em; margin-block: .35em; }
 .tempvs-session-tasks > small { display: block; color: var(--text-muted); }
+.tempvs-session-tasks:not([open]) > :not(summary) { display: none; }
+.tempvs-session-group:has(> .tempvs-session-tasks) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.tempvs-session-group > .tempvs-session-tasks { min-width: 0; grid-column: 1 / -1; grid-row: 2; }
