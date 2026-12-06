@@ -1,0 +1,25 @@
+name: TEMPVS 0.10.0 browser regression
+on:
+  push:
+    branches: ['verify/tempvs-0.10.0']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [agenda-v2, ambient, phase2, phase3, pwa-consolidation, simple, timer-pip]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          npm run build:pwa
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory dist/pwa >/tmp/tempvs-http.log 2>&1 &
+          for n in {1..20}; do curl -fsS http://127.0.0.1:8123/ -o /dev/null && break; sleep 1; done
+          node tests/${{ matrix.suite }}.e2e.mjs
