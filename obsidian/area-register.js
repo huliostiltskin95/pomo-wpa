@@ -1,3 +1,4 @@
+import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
 import {DEFAULTS} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
@@ -77,13 +78,13 @@ function appendTimedSlots(output,match,budget,areas,sourceRow){
   for(const slot of slots)output.push(slot);
  }
 }
-const plannedTask=/^-\s*(?:(\[\[[^\]\[]+\]\])\s+)?@(\d+(?:[.,]\d+)?)([hms]?)(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d(?:\.\d{1,3})?))?)?(?:\s+-(\d+)m)?(?:\s+~(\d+)m)?(?:\s+!(\d+)m)?(?:\s+(\+1d))?(?:\s+@(.+?))?$/i;
+const plannedTask=/^-\s*(?:((?:\[\[[^\]\[]+\]\]\s*)+)\s+)?@(\d+(?:[.,]\d+)?)([hms]?)(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d(?:\.\d{1,3})?))?)?(?:\s+-(\d+[ms]))?(?:\s+~(\d+)m)?(?:\s+!(\d+)m)?(?:\s+(\+1d))?(?:\s+@(.+?))?$/i;
 const compactTask=/^-\s*((?:\[\[[^\[\]]+\]\]\s+)+)(\d+(?:[.,]\d+)?)([hms])(?:\s*=\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s+@(.+?)$/i;
 const possibleTask=new RegExp('^-?\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s*[@*]?\\s*'+quantity+'\\s*=?\\s+(\\d+)(?:\\s*\\+?\\s*'+time+')?$','i');
 const possibleArea=new RegExp('^(.+?)\\s+[@*]?'+quantity+'$','i');
 export const isAreaRegister=(source,areas)=>source?.split(/\r?\n/).some(line=>{
  if(isReminder(line))return false;
- const text=expandDailyLine(line.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
+ const text=expandDailyLine(bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
  return timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
   (!/[+=]/.test(text)&&!text.startsWith('@')&&possibleArea.test(text));
 });
@@ -122,7 +123,7 @@ function suggestion(line){
 export function parseAreaRegister(source,areas,defaults=DEFAULTS){
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
-  const line=expandDailyLine(raw.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
+  const line=expandDailyLine(bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
   const sub=/^([ \t]+)-\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s*$/.exec(raw);
   if(sub){
    if(parent===null){warnings.push('Riga '+(index+1)+': sottoriga senza attività superiore.');continue;}
@@ -177,13 +178,13 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
     if(!area)throw Error('Indica un’area valida sopra l’assegnazione o sulla stessa riga.');
     const seconds=secondsOf(value,unit),minutes=seconds/60;
     if(focus&&(Number(focus)<1||Number(focus)>240)||pause&&Number(pause)>=minutes||cycle&&(focus||pause))throw Error('Controlla focus e pausa della sessione.');
-    if(!Number.isInteger(minutes)||minutes>1440)throw Error('Usa una durata da 1 a 1439 minuti interi.');
+    if(seconds<1||minutes>1440)throw Error('Usa una durata da 1 a 1439 minuti interi.');
 
     const linkedNotes=noteLinks(link);
     if(link&&!linkedNotes.length)throw Error('Wikilink non valido.');
     slots.push({area:area.name||area.area,areaId:area.id||area.areaId,minutes,linkedNotes,start:start||null,
      planned:true,sourceRow:index,offset:Number(secondsPart||0),dayOffset:nextDay?1:0,
-     ...(focus?{focusMinutes:Number(focus)}:{}),...(pause?{customBreakMinutes:Number(pause)}:{}),...(cycle?{cycleMinutes:Number(cycle)}:{})});
+     ...(focus?{focusMinutes:Number(focus)}:{}),...(pause?{customBreakMinutes:Number(pause)}:{}),...(cycle?(cycle.endsWith('s')&&seconds===Number(cycle.slice(0,-1))?{singleCycle:true}:{cycleMinutes:Number(cycle.slice(0,-1))/(cycle.endsWith('s')?60:1)}):{})});
     continue;
    }
    if(/^[^-].*?\s+\+\s*\d\d:\d\d\s*-/.test(line)){
@@ -246,6 +247,17 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
   }
   const missing=group.filter(slot=>!slot.start).length;
   if(missing)warnings.push('Riga '+(row+1)+': '+missing+' sessioni senza orario su '+group.length+'.');
+ }
+ const rawLines=source.split(/\r?\n/);
+ const markedRows=new Set();
+ for(const slot of slots){
+  const meta=readMembers(rawLines[slot.sourceRow]||'');
+  if(meta.members){
+   if(markedRows.has(slot.sourceRow))throw Error('Ogni sessione condivisa richiede una riga distinta.');
+   markedRows.add(slot.sourceRow);
+   splitCredit(Math.round(slot.minutes*60),meta.members);
+   Object.assign(slot,meta);
+  }
  }
  const byArea=new Map(budgets.map(item=>[item.areaId,item]));
  for(const slot of slots){

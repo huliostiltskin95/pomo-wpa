@@ -1,3 +1,9 @@
+## 0.10.0
+
+- Associa più task alla stessa sessione, anche da note diverse della stessa area. Selezionale insieme, riordinale, trasferiscile o rimuovile dal pannello.
+- Indica una quota opzionale con `⌚️1x30m=5m`. La daily conserva le quote esplicite, divide il residuo tra quelle automatiche e alimenta il registro di ciascuna nota al secondo.
+- Alterna le sessioni con anteprima, blocco delle sessioni fisse, suddivisione facoltativa delle sessioni lunghe e annullamento.
+
 ## 0.9.1
 
 - La maniglia mantiene il controllo del gesto dopo la pressione prolungata su touch. Il collaudo automatico verifica trascinamento con mouse e touch, selezione multipla e annullamento.

@@ -439,3 +439,37 @@ test('legacy timed ranges retain duration and can be reordered without convertin
  await p.daily.undoOrder();assert.match(f.text,/Lavoro \+10:00-10:30 -30m/);
  await p.onunload();
 });
+
+test('shared task estimates follow future daily rows, preserve elapsed shares, rename and reload',async()=>{
+ const {PluginClass,context}=mockPlugin(false);
+ let clock='2090-10-10T08:00:00';
+ context.Date=class extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return +new Date(clock);}};
+ const plugin=new PluginClass();await plugin.onload();
+ const v=plugin.app.vault,note=await v.create('Libro.md','- [ ] Breve ⌚2x30m=5m +12:00 @Studio ^a');
+ await plugin.taskSync.reconcile(note.path);
+ const daily=v.getAbstractFileByPath('2090-10-10.md');
+ assert.ok(daily,plugin.taskSync.errors.get(note.path));
+ assert.equal(plugin.estimates.totals().get(note.path),600);
+ const other=await v.create('Commento.md','- [ ] Collegamenti ⌚1x30m @Studio ^b');
+ plugin.taskSync.index(other.path,other.text);
+ const ids=plugin.state.sessions.map(s=>s.id);
+ await plugin.setSessionNote([ids[0]],'[[Commento.md#^b|⌚ Collegamenti]]');
+ assert.equal(plugin.estimates.totals().get(other.path),1500);
+ clock='2090-10-10T12:31:00';note.text=note.text.replace('=5m','=7m');
+ await plugin.taskSync.reconcile(note.path);
+ // The second session is already running. Neither reservation can change.
+ assert.equal(plugin.estimates.totals().get(note.path),600);
+ assert.equal(plugin.taskSync.totals(note.path),300);
+ assert.equal(plugin.taskSync.totals(null,'Studio','2090-10-10'),1800);
+ other.text=other.text.replace('[ ]','[x]');await plugin.taskSync.reconcile(other.path);
+ assert.ok(!plugin.state.sessions[0].finished);
+ const renamed=await v.create('Rinominata.md',other.text);other.text='';
+ await plugin.daily.moveReferences(other.path,renamed.path);
+ assert.ok(daily.text.includes('Rinominata.md#^b'));
+ await plugin.onunload();clock='2090-10-11T08:00:00';
+ const next=new PluginClass();await next.onload();await next.daily.initialize();
+ assert.deepEqual(Array.from(next.state.sessions,s=>s.id),Array.from(ids));
+ assert.equal(next.taskSync.totals(renamed.path),1500);assert.equal(next.taskSync.totals(note.path),600);
+ assert.equal(next.taskSync.totals(null,'Studio','2090-10-10'),3600);
+ await next.onunload();
+});

@@ -33,7 +33,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 
-// obsidian/task-sync.js
+// obsidian/shared-ui.js
 var import_obsidian = require("obsidian");
 
 // core/tempo-core.js
@@ -203,17 +203,17 @@ function getAmbientFocusMode(sessions, now = /* @__PURE__ */ new Date()) {
 var taskPrefix = /^\s*(?:[-*+]|\d+[.)])\s+\[([^\]\r\n])\]\s+/u;
 var stamp = /\s*<!--tempvs:(\d{4}-\d\d-\d\d)\|([\d:xm,+-]+|pending)-->/;
 var block = /\s+\^([a-zA-Z0-9-]+)\s*$/;
-var parameter = /⌚\uFE0F?(\d+)x(\d+)m(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
+var parameter = /⌚\uFE0F?(\d+)x(\d+)m(?:=(\d+)([ms]))?(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
 var clock = /^\+(?:[01]\d|2[0-3]):[0-5]\d$/;
 var suggestionTokens = [30, 60].flatMap((minutes2) => [1, 2, 3, 4].map((count) => "\u231A\uFE0F" + count + "x" + minutes2 + "m"));
 function suggestRange(line, ch) {
   if (!taskPrefix.test(line)) return null;
   const left = line.slice(0, ch);
-  const time2 = /⌚\uFE0F?\d+x\d+m(?:\s+\+\d\d:\d\d)*\s+(\+[\d:]*)$/iu.exec(left);
+  const time2 = /⌚\uFE0F?\d+x\d+m(?:=\d+[ms])?(?:\s+\+\d\d:\d\d)*\s+(\+[\d:]*)$/iu.exec(left);
   if (time2) return { from: ch - time2[1].length, to: ch + line.slice(ch).match(/^[\d:]*/)[0].length, time: true };
-  const token = /(?:⌚\uFE0F?[\dxm]*|\btempus)$/iu.exec(left);
+  const token = /(?:⌚\uFE0F?[\dxm=s]*|\btempus)$/iu.exec(left);
   if (!token) return null;
-  return { from: token.index, to: ch + line.slice(ch).match(/^[\dxm]*/i)[0].length, time: false };
+  return { from: token.index, to: ch + line.slice(ch).match(/^[\dxm=s]*/i)[0].length, time: false };
 }
 function parseTask(line) {
   const prefix = taskPrefix.exec(line);
@@ -223,8 +223,15 @@ function parseTask(line) {
   const match = parameter.exec(visible);
   const fail = (message) => ({ error: message });
   if (!match || visible.indexOf("\u231A") !== visible.lastIndexOf("\u231A")) return fail("Usa un solo parametro \u231A\uFE0FNxDm con valori interi positivi.");
-  const count = Number(match[1]), minutes2 = Number(match[2]), times = match[3].trim().split(/\s+/).filter(Boolean);
+  const count = Number(match[1]), minutes2 = Number(match[2]), times = match[5].trim().split(/\s+/).filter(Boolean);
   if (!Number.isSafeInteger(count * minutes2) || count < 1 || minutes2 < 1 || minutes2 > 1439) return fail("Usa sessioni da 1 a 1439 minuti e un numero positivo.");
+  const seconds = match[3] === void 0 ? null : Number(match[3]) * (match[4].toLowerCase() === "m" ? 60 : 1);
+  if (seconds !== null && (!Number.isSafeInteger(seconds) || seconds <= 0)) return fail("Indica una quota positiva in minuti o secondi.");
+  const quota = match[3] === void 0 ? "" : "=" + match[3] + match[4];
+  const area = /\s@([^\s@]+)(?=\s|$)/u.exec(visible)?.[1];
+  const taskId = /🆔\s*([\w-]+)/u.exec(visible)?.[1];
+  const depends = (/⛔\s*([\w,-]+)/u.exec(visible)?.[1] || "").split(",").filter(Boolean);
+  const priority = ["\u23EC", "\u{1F53D}", "", "\u{1F53C}", "\u23EB", "\u{1F53A}"].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0] || "");
   if (times.some((t) => !clock.test(t)) || times.length > 1 && times.length !== count) return fail("Indica un solo +HH:MM oppure un orario per ciascuna sessione.");
   const start = match.index, end = start + match[0].trimEnd().length;
   const metadata = stamp.exec(line);
@@ -232,6 +239,12 @@ function parseTask(line) {
   return {
     count,
     minutes: minutes2,
+    seconds,
+    quota,
+    area,
+    taskId,
+    depends,
+    priority,
     times: times.map((t) => t.slice(1)),
     start,
     end,
@@ -256,13 +269,13 @@ function fileTasks(markdown2) {
       if (/^(?:---|\.\.\.)\s*$/.test(line)) frontmatter = false;
       continue;
     }
-    const marker = /^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
+    const marker2 = /^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      if (marker2 && marker2[1][0] === fence[0] && marker2[1].length >= fence.length && !marker2[2].trim()) fence = null;
       continue;
     }
-    if (marker) {
-      fence = marker[1];
+    if (marker2) {
+      fence = marker2[1];
       continue;
     }
     const task = parseTask(line);
@@ -276,7 +289,7 @@ function markTask(line, id, day, signature) {
   return text + " ^" + id;
 }
 function taskNote(task) {
-  return { path: task.path + "#^" + task.id, label: "\u231A " + task.title.replace(/[\[\]|\r\n]/g, " ").trim() };
+  return { ...task.seconds != null ? { seconds: task.seconds } : {}, path: task.path + "#^" + task.id, label: "\u231A " + task.title.replace(/[\[\]|\r\n]/g, " ").trim() };
 }
 function taskTarget(note) {
   if (!note?.label?.startsWith("\u231A ")) return null;
@@ -313,6 +326,181 @@ function taskStats(records, sessions, now = Date.now()) {
   };
 }
 
+// obsidian/shared-sessions.js
+var marker = /\s+<!-- tempvs-tasks:([\s\S]*?) -->/;
+var identity = /\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/;
+var bareSessionRow = (line) => line.replace(marker, "");
+var primaryNote = (row2) => taskTarget(row2.linkedNotes?.[0]) && row2.members !== void 0 ? null : row2.linkedNotes?.[0];
+function membersOf(row2) {
+  if (row2.members !== void 0) return row2.members;
+  const note = row2.linkedNotes?.[0];
+  return taskTarget(note) ? [{ ...note, seconds: null }] : [];
+}
+function splitCredit(gross, members) {
+  if (!Number.isSafeInteger(gross) || gross < 0) throw Error("Durata della sessione non valida.");
+  let explicit = 0, automatic = 0;
+  const seen = /* @__PURE__ */ new Set();
+  for (const m of members) {
+    if (seen.has(m.path)) throw Error("Task gi\xE0 associata a questa sessione.");
+    seen.add(m.path);
+    if (m.seconds == null) automatic++;
+    else if (Number.isSafeInteger(m.seconds) && m.seconds >= 0) explicit += m.seconds;
+    else throw Error("Usa una durata individuale in secondi interi.");
+  }
+  const free = gross - explicit;
+  if (free < 0) throw Error("Capacit\xE0 insufficiente. Mancano " + -free + " s. Scegli una sessione compatibile pi\xF9 capiente o aggiungine una.");
+  let extra = automatic ? free % automatic : 0;
+  const perTask = automatic ? Math.floor(free / automatic) : 0;
+  const shares = members.map((m) => {
+    if (m.seconds != null) return { ...m, share: m.seconds };
+    const share = perTask + Number(extra > 0);
+    if (extra > 0) extra--;
+    return { ...m, share };
+  });
+  return { shares, residual: automatic ? 0 : free, capacity: free };
+}
+function fileCredits(row2, gross) {
+  if (row2.members === void 0) return [{ path: row2.linkedNotes?.[0]?.path, seconds: gross }];
+  const { shares, residual } = splitCredit(gross, row2.members);
+  return [...shares.map((m) => ({ path: m.path.split("#")[0], seconds: m.share })), { path: primaryNote(row2)?.path, seconds: residual }];
+}
+function readMembers(line) {
+  const match = marker.exec(line);
+  if (!match) return {};
+  const members = [];
+  let rest = match[1].trim();
+  const locked = rest === "!" || rest.startsWith("! ");
+  if (locked) rest = rest.slice(1).trim();
+  while (rest) {
+    const item = /^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?=\s|$)/.exec(rest);
+    if (!item) throw Error("Riferimento a task non valido nella daily.");
+    members.push({ path: item[1], label: item[2], seconds: item[3] === void 0 ? null : Number(item[3]), ...item[4] ? { portion: true } : {} });
+    rest = rest.slice(item[0].length).trim();
+  }
+  return { members, locked };
+}
+function withMembers(line, id, members, locked = false) {
+  const links = members.map((m) => {
+    if (/[\[\]|\r\n]/.test(m.path)) throw Error("Percorso della task non rappresentabile in un wikilink.");
+    return "[[" + m.path + "|" + m.label.replace(/[\[\]|\r\n]/g, " ").replace(/-->/g, "\u2192") + "]]" + (m.seconds == null ? "" : "=" + m.seconds + "s" + (m.portion ? "~" : ""));
+  });
+  return bareSessionRow(line).replace(identity, "") + " <!-- tempvs-tasks:" + ["", ...locked ? ["!"] : [], ...links].join(" ") + " --> <!-- tempvs-allocation:slot-" + id + " -->";
+}
+function decorateRow(line, row2) {
+  return row2.members === void 0 ? line : withMembers(line, row2.sessionId || row2.id, row2.members, row2.locked);
+}
+function distributeParts(row2, lengths) {
+  const { shares } = splitCredit(lengths.reduce((a, b) => a + b, 0), membersOf(row2));
+  let consumed = 0;
+  return lengths.map((length) => {
+    const from = consumed;
+    consumed += length;
+    let cursor = 0;
+    return shares.flatMap(({ share, ...m }) => {
+      const begin = cursor;
+      cursor += share;
+      const overlap = Math.min(consumed, cursor) - Math.max(from, begin);
+      return overlap > 0 ? [{ ...m, seconds: overlap, portion: true }] : [];
+    });
+  });
+}
+
+// obsidian/plain-syntax.js
+var activity = /^([^\[\]]+?)\s+(\d+(?:[.,]\d+)?[hms])(?:\s+x(\d+))?(?:\s+(\d\d:\d\d))?\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+)$/i;
+var range = /^([^\[\]]+?)\s+(\d\d:\d\d\s*-\s*\d\d:\d\d)\s+(\d+(?:[.,]\d+)?[hm])(?=\s|$)/i;
+var timeRange = /^(\d\d:\d\d\s*-\s*\d\d:\d\d)\s+(\d+(?:[.,]\d+)?[hm])\s+([^\[\]]+?)(\s+\[\[.*)?$/i;
+var timedActivity = /^(?:(\d\d:\d\d)\s+)?(\d+(?:[.,]\d+)?[hms])(?:\s+x(\d+))?\s+([^\[\]]+?)\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+)$/i;
+function usesTimeRange(line) {
+  return timeRange.test(line.trim());
+}
+function timeFirstArea(line) {
+  const text = line.trim();
+  const match = timeRange.exec(text) || timedActivity.exec(text);
+  if (!match) return null;
+  const name = match.length === 5 ? match[3] : match[4];
+  const prefix = text.slice(0, text.indexOf("[[") < 0 ? text.length : text.indexOf("[[")).trimEnd();
+  const end = line.indexOf(text) + prefix.length;
+  return { from: end - name.length, to: end };
+}
+function expandRange(line) {
+  if (usesTimeRange(line)) return line.replace(timeRange, "$3 +$1 -$2$4");
+  return line.replace(range, "$1 +$2 -$3");
+}
+var calendarTime = String.raw`(Tutto il giorno|\d\d:\d\d–\d\d:\d\d)`;
+var calendarEntry = new RegExp("^Google Calendar \xB7 " + calendarTime + " \xB7 (.+)$");
+var legacyCalendarEntry = new RegExp("^Calendar \xB7 " + calendarTime + String.raw` · (.*?) <!-- gcal:[\w-]+(?: area:[^ ]+)? -->$`);
+var matchCalendarEntry = (line) => calendarEntry.exec(line) || legacyCalendarEntry.exec(line);
+var isReminder = (line) => Boolean(matchCalendarEntry(line)) || /^\s*\[\[[^\[\]\n|]+(?:\|[^\[\]\n|]+)?\]\]\s*$/.test(line);
+function flexibleAllocation(line) {
+  if (isReminder(line)) return null;
+  const links = line.match(/\[\[[^\[\]\n]+\]\]/g) || [];
+  if (links.length > 1) return null;
+  const fields = (links.length ? line.replace(links[0], " ") : line).trim().split(/\s+/);
+  const duration2 = fields.filter((field2) => /^\d+(?:[.,]\d+)?[hm]$/i.test(field2));
+  const clock5 = fields.filter((field2) => /^\+?(?:[01]\d|2[0-3]):[0-5]\d$/.test(field2));
+  if (fields[0]?.startsWith("@") && !links.length && !clock5.length) return null;
+  if (duration2.length !== 1 || clock5.length > 1) return null;
+  const area = fields.filter((field2) => field2 !== duration2[0] && field2 !== clock5[0]).join(" ");
+  if (!/^@[^@\s\d+\-=[\]]+(?: [^@+\-=[\]]+)*$/u.test(area)) return null;
+  return ["-", ...links, "@" + duration2[0], ...clock5.length ? ["+" + clock5[0].replace(/^\+/, "")] : [], area].join(" ");
+}
+function timeFirstRow(line) {
+  const wiki2 = /\[\[[^\[\]]+\]\]/g;
+  const links = line.match(wiki2) || [];
+  const fields = line.replace(wiki2, " ").trim().split(/\s+/);
+  const clocks = fields.filter((value) => /^\+?(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
+  if (fields.length === 1 && clocks[0]?.startsWith("+"))
+    return { start: clocks[0].slice(1), count: 1, repeated: false, duration: null, links: links.join(" ") };
+  if (clocks.length > 1 || fields.length !== clocks.length + 1) return null;
+  const length = fields.find((value) => value !== clocks[0]);
+  const match = /^(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hms])$/i.exec(length || "");
+  if (!match) return null;
+  return { start: clocks[0]?.replace(/^\+/, ""), count: Number(match[1] ?? 1), repeated: match[1] !== void 0, duration: match[2], links: links.join(" ") };
+}
+var clock2 = "(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?";
+var intervalLine = new RegExp("^(" + clock2 + ")\\s*-\\s*(" + clock2 + ")(?:\\s+[x\xD7](\\d+))?(?:\\s+(\\+1d))?$", "i");
+var clockSeconds = (clock5) => {
+  const [hours, minutes2, seconds = 0] = clock5.split(":").map(Number);
+  return hours * 3600 + minutes2 * 60 + seconds;
+};
+function preciseClock(date) {
+  const parts = [date.getHours(), date.getMinutes()];
+  if (date.getSeconds()) parts.push(date.getSeconds());
+  return parts.map((n) => String(n).padStart(2, "0")).join(":");
+}
+function dailyInterval(line) {
+  const wiki2 = /\[\[[^\[\]]+\]\]/g;
+  const match = intervalLine.exec(line.replace(wiki2, " ").trim());
+  if (!match) return null;
+  const [, start, end, count, nextDay] = match;
+  return {
+    start: start.slice(0, 5),
+    offset: Number(start.slice(6)),
+    seconds: (clockSeconds(end) - clockSeconds(start) + 86400) % 86400,
+    count: count === void 0 ? null : Number(count),
+    dayOffset: nextDay ? 1 : 0,
+    links: (line.match(wiki2) || []).join(" ")
+  };
+}
+function expandDailyLine(line) {
+  const timer = /^(@\d+(?:[.,]\d+)?[hm])\s+(\+(?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\[\[[^\[\]]+\]\]))?$/i.exec(line.trim());
+  if (timer) return ["-", timer[3], timer[1], timer[2]].filter(Boolean).join(" ");
+  if (timeFirstRow(line)) return line;
+  const allocation = flexibleAllocation(line);
+  if (allocation) return allocation;
+  const expanded = expandRange(line);
+  if (expanded !== line) return expanded;
+  const timed = timedActivity.exec(line);
+  if (timed) {
+    const [, start2, duration3, count2, area2, links2] = timed;
+    line = area2 + " " + duration3 + (count2 ? " x" + count2 : "") + (start2 ? " " + start2 : "") + " " + links2;
+  }
+  const match = activity.exec(line);
+  if (!match) return line;
+  const [, area, duration2, count, start, links] = match;
+  return "- " + links.trim() + " " + duration2 + (count ? " = " + count : "") + (start ? " +" + start : "") + " @" + area;
+}
+
 // core/tempo-estimates.js
 var activityStart = /^[ \t]*-[ \t]+\[([ x])\](?=[ \t]+@)/im;
 var isActivitySource = (source) => activityStart.test(source);
@@ -321,10 +509,10 @@ function parseNoteEstimate(source, areas) {
   const mark = activityStart.exec(source);
   if (!mark) return { entries: parseEstimate(source, areas) };
   const lines = source.trim().split(/\r?\n/);
-  const activity2 = lines[0].replace(activityStart, "").trim();
-  if (lines.length !== 1 || !activity2.startsWith("@"))
+  const activity3 = lines[0].replace(activityStart, "").trim();
+  if (lines.length !== 1 || !activity3.startsWith("@"))
     throw Error("Usa una sola riga per l\u2019attivit\xE0: - [ ] @Studio 2h.");
-  const entries = parseEstimate(activity2, areas);
+  const entries = parseEstimate(activity3, areas);
   if (entries[0].kind !== "budget") throw Error("Indica area e stima di concentrazione: - [ ] @Studio 2h.");
   return { entries, completed: mark[1].toLowerCase() === "x" };
 }
@@ -424,221 +612,6 @@ function estimateTime(seconds) {
 }
 function compactEstimateTime(seconds) {
   return estimateTime(seconds).replaceAll(" min", "m").replaceAll(" h", "h").replaceAll(" s", "s").replaceAll(" ", "");
-}
-
-// obsidian/note-ledger.js
-var isLedger = (source) => /^\s*T:/im.test(source);
-var row = /^\s*T:\s*(\d+(?:[.,]\d+)?)([hms]?)(?:\s*\/\s*(\d+(?:[.,]\d+)?)([hms]))?\s+@(.+?)\s*$/i;
-var scale = { h: 3600, m: 60, s: 1 };
-function duration(seconds) {
-  const total = Math.round(seconds);
-  for (const [unit, factor] of Object.entries(scale)) {
-    if (total % factor === 0) return { value: total / factor, unit };
-  }
-}
-function updateLedger(markdown2, totals) {
-  const blocks = findDailyBlocks(markdown2, true), ledgers = blocks.filter((b) => isLedger(b.source));
-  if (ledgers.length > 1) throw Error("Riunisci i totali T: in un solo blocco TEMPVS.");
-  if (blocks.length !== findDailyBlocks(markdown2).length) throw Error("Chiudi il blocco TEMPVS prima di aggiornare il totale.");
-  const block2 = ledgers[0];
-  if (!block2 && blocks.some((b) => isActivitySource(b.source))) return markdown2;
-  const remaining = new Map([...totals].map(([area, seconds]) => [area.toLowerCase(), { area, seconds }]));
-  const seen = /* @__PURE__ */ new Set(), lines = [];
-  function format(area, seconds, target, unit, explicitUnit) {
-    const done = duration(seconds);
-    const left = done.value + (target && !explicitUnit && done.unit === unit ? "" : done.unit);
-    return "T: " + left + (target ? "/" + target + unit : "") + " @" + area;
-  }
-  for (const line of block2?.source.split(/\r?\n/) || []) {
-    if (!line.trim()) {
-      lines.push(line);
-      continue;
-    }
-    const match = line.match(row);
-    if (!match || !match[2] && !match[4]) throw Error("Usa T: 1h @Studio oppure T: 1/7h @Studio.");
-    const [, , , target, unit, area] = match, key2 = area.toLowerCase();
-    if (seen.has(key2)) throw Error("Indica un solo totale per area.");
-    seen.add(key2);
-    lines.push(format(area, remaining.get(key2)?.seconds || 0, target, unit, match[2] === unit));
-    remaining.delete(key2);
-  }
-  for (const { area, seconds } of remaining.values()) lines.push(format(area, seconds));
-  const source = lines.join("\n");
-  if (block2) return source === block2.source.replace(/\r\n/g, "\n") ? markdown2 : replaceDailyBlock(markdown2, block2, source);
-  if (!lines.length) return markdown2;
-  const empty = blocks.find((b) => !b.source.trim());
-  if (empty && findDailyBlocks(markdown2).some((b) => b.start === empty.start)) return replaceDailyBlock(markdown2, empty, source);
-  const nl = markdown2.includes("\r\n") ? "\r\n" : "\n";
-  return markdown2 + (markdown2.endsWith(nl) ? nl : nl + nl) + "```TEMPVS" + nl + lines.join(nl) + nl + "```" + nl;
-}
-function ledgerHeadings(markdown2) {
-  const lines = markdown2.match(/[^\n]*\n|[^\n]+$/g) || [];
-  const headings = [];
-  let offset = 0, fence = null, yaml = false;
-  for (const [index, raw] of lines.entries()) {
-    const line = raw.replace(/\r?\n$/, "");
-    if (index === 0 && /^---\s*$/.test(line)) yaml = true;
-    else if (yaml) {
-      if (/^(?:---|\.\.\.)\s*$/.test(line)) yaml = false;
-    } else if (fence) {
-      if (new RegExp("^ {0,3}" + fence.char + "{" + fence.length + ",}\\s*$").test(line)) fence = null;
-    } else {
-      const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})/);
-      if (marker) fence = { char: marker[1][0], length: marker[1].length };
-      else {
-        const h = line.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/);
-        if (h) headings.push({ level: h[1].length, name: h[2].replace(/[ \t]+#+[ \t]*$/, "").trim(), line: index, start: offset, end: offset + raw.length });
-      }
-    }
-    offset += raw.length;
-  }
-  return headings;
-}
-var sectionKey = (name) => name.trim().normalize("NFC").toLowerCase();
-function updateSectionLedgers(markdown2, totals, sections2 = /* @__PURE__ */ new Map()) {
-  const blocks = findDailyBlocks(markdown2, true);
-  if (blocks.length !== findDailyBlocks(markdown2).length) throw Error("Chiudi il blocco TEMPVS prima di aggiornare il totale.");
-  const headings = ledgerHeadings(markdown2);
-  if (!headings.length) return updateLedger(markdown2, totals);
-  const ledgers = blocks.filter((b) => isLedger(b.source));
-  const sectionTotals = /* @__PURE__ */ new Map();
-  for (const [name, areas] of sections2) {
-    if (!name) continue;
-    const key2 = sectionKey(name), values = sectionTotals.get(key2) || /* @__PURE__ */ new Map();
-    for (const [area, seconds] of areas) values.set(area, (values.get(area) || 0) + seconds);
-    sectionTotals.set(key2, values);
-  }
-  const unique = (name) => headings.filter((h) => sectionKey(h.name) === name).length === 1;
-  const title = headings.filter((h) => h.level === 1).length === 1 && headings[0].level === 1 ? headings[0] : null;
-  const titleKey = title ? sectionKey(title.name) : null;
-  const edits = [], seen = /* @__PURE__ */ new Set();
-  const nl = markdown2.includes("\r\n") ? "\r\n" : "\n";
-  const fenced = (source) => "~~~TEMPVS\n" + source + "\n~~~\n";
-  for (const block2 of ledgers) {
-    const heading = headings.filter((h) => h.line < block2.lineStart).at(-1);
-    const key2 = heading ? sectionKey(heading.name) : "";
-    if (seen.has(key2) || heading && !unique(key2)) throw Error("Heading TEMPVS ambiguo o pi\xF9 registri T: sotto lo stesso heading: " + (heading?.name || "nota"));
-    seen.add(key2);
-    const areas = heading && heading !== title ? sectionTotals.get(key2) || /* @__PURE__ */ new Map() : totals;
-    const updated = updateLedger(fenced(block2.source), areas);
-    const source = findDailyBlocks(updated)[0].source;
-    if (source !== block2.source.replace(/\r\n/g, "\n")) edits.push({ at: block2.start, block: block2, source });
-  }
-  function insert(at, areas) {
-    if (!areas.size) return;
-    const source = findDailyBlocks(updateLedger("", areas))[0]?.source;
-    if (!source) return;
-    const fence = String.fromCharCode(96).repeat(3);
-    edits.push({ at, text: (at > 0 && !markdown2.slice(0, at).endsWith("\n") ? nl : "") + nl + fence + "TEMPVS" + nl + source.replace(/\r?\n/g, nl) + nl + fence + nl + (at < markdown2.length ? nl : "") });
-  }
-  for (const [key2, areas] of sectionTotals) {
-    if (seen.has(key2) || !unique(key2) || key2 === titleKey) continue;
-    const heading = headings.find((h) => sectionKey(h.name) === key2);
-    insert(heading.end, areas);
-  }
-  const unmatched = [...sectionTotals.keys()].some((key2) => !unique(key2));
-  if (!seen.has("") && !(titleKey && seen.has(titleKey)) && (sections2.get("")?.size || unmatched || sectionTotals.has(titleKey) || !sectionTotals.size && totals.size) && !blocks.some((b) => isActivitySource(b.source))) insert(title ? title.end : headings[0].start, totals);
-  let result = markdown2;
-  for (const edit of edits.sort((a, b) => b.at - a.at)) {
-    result = edit.block ? replaceDailyBlock(result, edit.block, edit.source) : result.slice(0, edit.at) + edit.text + result.slice(edit.at);
-  }
-  return result;
-}
-
-// obsidian/plain-syntax.js
-var activity = /^([^\[\]]+?)\s+(\d+(?:[.,]\d+)?[hms])(?:\s+x(\d+))?(?:\s+(\d\d:\d\d))?\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+)$/i;
-var range = /^([^\[\]]+?)\s+(\d\d:\d\d\s*-\s*\d\d:\d\d)\s+(\d+(?:[.,]\d+)?[hm])(?=\s|$)/i;
-var timeRange = /^(\d\d:\d\d\s*-\s*\d\d:\d\d)\s+(\d+(?:[.,]\d+)?[hm])\s+([^\[\]]+?)(\s+\[\[.*)?$/i;
-var timedActivity = /^(?:(\d\d:\d\d)\s+)?(\d+(?:[.,]\d+)?[hms])(?:\s+x(\d+))?\s+([^\[\]]+?)\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+)$/i;
-function usesTimeRange(line) {
-  return timeRange.test(line.trim());
-}
-function timeFirstArea(line) {
-  const text = line.trim();
-  const match = timeRange.exec(text) || timedActivity.exec(text);
-  if (!match) return null;
-  const name = match.length === 5 ? match[3] : match[4];
-  const prefix = text.slice(0, text.indexOf("[[") < 0 ? text.length : text.indexOf("[[")).trimEnd();
-  const end = line.indexOf(text) + prefix.length;
-  return { from: end - name.length, to: end };
-}
-function expandRange(line) {
-  if (usesTimeRange(line)) return line.replace(timeRange, "$3 +$1 -$2$4");
-  return line.replace(range, "$1 +$2 -$3");
-}
-var calendarTime = String.raw`(Tutto il giorno|\d\d:\d\d–\d\d:\d\d)`;
-var calendarEntry = new RegExp("^Google Calendar \xB7 " + calendarTime + " \xB7 (.+)$");
-var legacyCalendarEntry = new RegExp("^Calendar \xB7 " + calendarTime + String.raw` · (.*?) <!-- gcal:[\w-]+(?: area:[^ ]+)? -->$`);
-var matchCalendarEntry = (line) => calendarEntry.exec(line) || legacyCalendarEntry.exec(line);
-var isReminder = (line) => Boolean(matchCalendarEntry(line)) || /^\s*\[\[[^\[\]\n|]+(?:\|[^\[\]\n|]+)?\]\]\s*$/.test(line);
-function flexibleAllocation(line) {
-  if (isReminder(line)) return null;
-  const links = line.match(/\[\[[^\[\]\n]+\]\]/g) || [];
-  if (links.length > 1) return null;
-  const fields = (links.length ? line.replace(links[0], " ") : line).trim().split(/\s+/);
-  const duration2 = fields.filter((field2) => /^\d+(?:[.,]\d+)?[hm]$/i.test(field2));
-  const clock5 = fields.filter((field2) => /^\+?(?:[01]\d|2[0-3]):[0-5]\d$/.test(field2));
-  if (fields[0]?.startsWith("@") && !links.length && !clock5.length) return null;
-  if (duration2.length !== 1 || clock5.length > 1) return null;
-  const area = fields.filter((field2) => field2 !== duration2[0] && field2 !== clock5[0]).join(" ");
-  if (!/^@[^@\s\d+\-=[\]]+(?: [^@+\-=[\]]+)*$/u.test(area)) return null;
-  return ["-", ...links, "@" + duration2[0], ...clock5.length ? ["+" + clock5[0].replace(/^\+/, "")] : [], area].join(" ");
-}
-function timeFirstRow(line) {
-  const wiki2 = /\[\[[^\[\]]+\]\]/g;
-  const links = line.match(wiki2) || [];
-  const fields = line.replace(wiki2, " ").trim().split(/\s+/);
-  const clocks = fields.filter((value) => /^\+?(?:[01]\d|2[0-3]):[0-5]\d$/.test(value));
-  if (fields.length === 1 && clocks[0]?.startsWith("+"))
-    return { start: clocks[0].slice(1), count: 1, repeated: false, duration: null, links: links.join(" ") };
-  if (clocks.length > 1 || fields.length !== clocks.length + 1) return null;
-  const length = fields.find((value) => value !== clocks[0]);
-  const match = /^(?:(\d+)[x×])?(\d+(?:[.,]\d+)?[hms])$/i.exec(length || "");
-  if (!match) return null;
-  return { start: clocks[0]?.replace(/^\+/, ""), count: Number(match[1] ?? 1), repeated: match[1] !== void 0, duration: match[2], links: links.join(" ") };
-}
-var clock2 = "(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?";
-var intervalLine = new RegExp("^(" + clock2 + ")\\s*-\\s*(" + clock2 + ")(?:\\s+[x\xD7](\\d+))?(?:\\s+(\\+1d))?$", "i");
-var clockSeconds = (clock5) => {
-  const [hours, minutes2, seconds = 0] = clock5.split(":").map(Number);
-  return hours * 3600 + minutes2 * 60 + seconds;
-};
-function preciseClock(date) {
-  const parts = [date.getHours(), date.getMinutes()];
-  if (date.getSeconds()) parts.push(date.getSeconds());
-  return parts.map((n) => String(n).padStart(2, "0")).join(":");
-}
-function dailyInterval(line) {
-  const wiki2 = /\[\[[^\[\]]+\]\]/g;
-  const match = intervalLine.exec(line.replace(wiki2, " ").trim());
-  if (!match) return null;
-  const [, start, end, count, nextDay] = match;
-  return {
-    start: start.slice(0, 5),
-    offset: Number(start.slice(6)),
-    seconds: (clockSeconds(end) - clockSeconds(start) + 86400) % 86400,
-    count: count === void 0 ? null : Number(count),
-    dayOffset: nextDay ? 1 : 0,
-    links: (line.match(wiki2) || []).join(" ")
-  };
-}
-function expandDailyLine(line) {
-  const timer = /^(@\d+(?:[.,]\d+)?[hm])\s+(\+(?:[01]\d|2[0-3]):[0-5]\d)(?:\s+(\[\[[^\[\]]+\]\]))?$/i.exec(line.trim());
-  if (timer) return ["-", timer[3], timer[1], timer[2]].filter(Boolean).join(" ");
-  if (timeFirstRow(line)) return line;
-  const allocation = flexibleAllocation(line);
-  if (allocation) return allocation;
-  const expanded = expandRange(line);
-  if (expanded !== line) return expanded;
-  const timed = timedActivity.exec(line);
-  if (timed) {
-    const [, start2, duration3, count2, area2, links2] = timed;
-    line = area2 + " " + duration3 + (count2 ? " x" + count2 : "") + (start2 ? " " + start2 : "") + " " + links2;
-  }
-  const match = activity.exec(line);
-  if (!match) return line;
-  const [, area, duration2, count, start, links] = match;
-  return "- " + links.trim() + " " + duration2 + (count ? " = " + count : "") + (start ? " +" + start : "") + " @" + area;
 }
 
 // core/tempo-areas.js
@@ -975,13 +948,13 @@ function appendTimedSlots(output, match, budget, areas, sourceRow) {
     for (const slot of slots) output.push(slot);
   }
 }
-var plannedTask = /^-\s*(?:(\[\[[^\]\[]+\]\])\s+)?@(\d+(?:[.,]\d+)?)([hms]?)(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d(?:\.\d{1,3})?))?)?(?:\s+-(\d+)m)?(?:\s+~(\d+)m)?(?:\s+!(\d+)m)?(?:\s+(\+1d))?(?:\s+@(.+?))?$/i;
+var plannedTask = /^-\s*(?:((?:\[\[[^\]\[]+\]\]\s*)+)\s+)?@(\d+(?:[.,]\d+)?)([hms]?)(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d(?:\.\d{1,3})?))?)?(?:\s+-(\d+[ms]))?(?:\s+~(\d+)m)?(?:\s+!(\d+)m)?(?:\s+(\+1d))?(?:\s+@(.+?))?$/i;
 var compactTask = /^-\s*((?:\[\[[^\[\]]+\]\]\s+)+)(\d+(?:[.,]\d+)?)([hms])(?:\s*=\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s+@(.+?)$/i;
 var possibleTask = new RegExp("^-?\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s*[@*]?\\s*" + quantity + "\\s*=?\\s+(\\d+)(?:\\s*\\+?\\s*" + time + ")?$", "i");
 var possibleArea = new RegExp("^(.+?)\\s+[@*]?" + quantity + "$", "i");
 var isAreaRegister = (source, areas) => source?.split(/\r?\n/).some((line) => {
   if (isReminder(line)) return false;
-  const text = expandDailyLine(line.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "").trim());
+  const text = expandDailyLine(bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "").trim());
   return timeFirstRow(text) || dailyInterval(text) || matchBudgetHeading(text, areas) || plannedTask.test(text) || /^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text) || !/[+=]/.test(text) && !text.startsWith("@") && possibleArea.test(text);
 });
 function readableDuration(seconds) {
@@ -1019,7 +992,7 @@ function parseAreaRegister(source, areas, defaults = DEFAULTS) {
   const budgets = [], slots = [], warnings = [], numbered = /* @__PURE__ */ new Map();
   let budget, parent = null, plainSection = false;
   for (const [index, raw] of source.split(/\r?\n/).entries()) {
-    const line = expandDailyLine(raw.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "").trim());
+    const line = expandDailyLine(bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "").trim());
     const sub = /^([ \t]+)-\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s*$/.exec(raw);
     if (sub) {
       if (parent === null) {
@@ -1108,7 +1081,7 @@ function parseAreaRegister(source, areas, defaults = DEFAULTS) {
         if (!area2) throw Error("Indica un\u2019area valida sopra l\u2019assegnazione o sulla stessa riga.");
         const seconds2 = secondsOf(value2, unit2), minutes2 = seconds2 / 60;
         if (focus && (Number(focus) < 1 || Number(focus) > 240) || pause && Number(pause) >= minutes2 || cycle && (focus || pause)) throw Error("Controlla focus e pausa della sessione.");
-        if (!Number.isInteger(minutes2) || minutes2 > 1440) throw Error("Usa una durata da 1 a 1439 minuti interi.");
+        if (seconds2 < 1 || minutes2 > 1440) throw Error("Usa una durata da 1 a 1439 minuti interi.");
         const linkedNotes2 = noteLinks(link2);
         if (link2 && !linkedNotes2.length) throw Error("Wikilink non valido.");
         slots.push({
@@ -1123,7 +1096,7 @@ function parseAreaRegister(source, areas, defaults = DEFAULTS) {
           dayOffset: nextDay ? 1 : 0,
           ...focus ? { focusMinutes: Number(focus) } : {},
           ...pause ? { customBreakMinutes: Number(pause) } : {},
-          ...cycle ? { cycleMinutes: Number(cycle) } : {}
+          ...cycle ? cycle.endsWith("s") && seconds2 === Number(cycle.slice(0, -1)) ? { singleCycle: true } : { cycleMinutes: Number(cycle.slice(0, -1)) / (cycle.endsWith("s") ? 60 : 1) } : {}
         });
         continue;
       }
@@ -1198,6 +1171,17 @@ function parseAreaRegister(source, areas, defaults = DEFAULTS) {
     const missing = group.filter((slot) => !slot.start).length;
     if (missing) warnings.push("Riga " + (row2 + 1) + ": " + missing + " sessioni senza orario su " + group.length + ".");
   }
+  const rawLines = source.split(/\r?\n/);
+  const markedRows = /* @__PURE__ */ new Set();
+  for (const slot of slots) {
+    const meta = readMembers(rawLines[slot.sourceRow] || "");
+    if (meta.members) {
+      if (markedRows.has(slot.sourceRow)) throw Error("Ogni sessione condivisa richiede una riga distinta.");
+      markedRows.add(slot.sourceRow);
+      splitCredit(Math.round(slot.minutes * 60), meta.members);
+      Object.assign(slot, meta);
+    }
+  }
   const byArea = new Map(budgets.map((item) => [item.areaId, item]));
   for (const slot of slots) {
     const target = byArea.get(slot.areaId);
@@ -1225,6 +1209,125 @@ function readableCreditSlots(source, areas, defaults) {
     }
   }
   return slots;
+}
+
+// obsidian/note-ledger.js
+var isLedger = (source) => /^\s*T:/im.test(source);
+var row = /^\s*T:\s*(\d+(?:[.,]\d+)?)([hms]?)(?:\s*\/\s*(\d+(?:[.,]\d+)?)([hms]))?\s+@(.+?)\s*$/i;
+var scale = { h: 3600, m: 60, s: 1 };
+function duration(seconds) {
+  const total = Math.round(seconds);
+  for (const [unit, factor] of Object.entries(scale)) {
+    if (total % factor === 0) return { value: total / factor, unit };
+  }
+}
+function updateLedger(markdown2, totals) {
+  const blocks = findDailyBlocks(markdown2, true), ledgers = blocks.filter((b) => isLedger(b.source));
+  if (ledgers.length > 1) throw Error("Riunisci i totali T: in un solo blocco TEMPVS.");
+  if (blocks.length !== findDailyBlocks(markdown2).length) throw Error("Chiudi il blocco TEMPVS prima di aggiornare il totale.");
+  const block2 = ledgers[0];
+  if (!block2 && blocks.some((b) => isActivitySource(b.source))) return markdown2;
+  const remaining = new Map([...totals].map(([area, seconds]) => [area.toLowerCase(), { area, seconds }]));
+  const seen = /* @__PURE__ */ new Set(), lines = [];
+  function format(area, seconds, target, unit, explicitUnit) {
+    const done = duration(seconds);
+    const left = done.value + (target && !explicitUnit && done.unit === unit ? "" : done.unit);
+    return "T: " + left + (target ? "/" + target + unit : "") + " @" + area;
+  }
+  for (const line of block2?.source.split(/\r?\n/) || []) {
+    if (!line.trim()) {
+      lines.push(line);
+      continue;
+    }
+    const match = line.match(row);
+    if (!match || !match[2] && !match[4]) throw Error("Usa T: 1h @Studio oppure T: 1/7h @Studio.");
+    const [, , , target, unit, area] = match, key2 = area.toLowerCase();
+    if (seen.has(key2)) throw Error("Indica un solo totale per area.");
+    seen.add(key2);
+    lines.push(format(area, remaining.get(key2)?.seconds || 0, target, unit, match[2] === unit));
+    remaining.delete(key2);
+  }
+  for (const { area, seconds } of remaining.values()) lines.push(format(area, seconds));
+  const source = lines.join("\n");
+  if (block2) return source === block2.source.replace(/\r\n/g, "\n") ? markdown2 : replaceDailyBlock(markdown2, block2, source);
+  if (!lines.length) return markdown2;
+  const empty = blocks.find((b) => !b.source.trim());
+  if (empty && findDailyBlocks(markdown2).some((b) => b.start === empty.start)) return replaceDailyBlock(markdown2, empty, source);
+  const nl = markdown2.includes("\r\n") ? "\r\n" : "\n";
+  return markdown2 + (markdown2.endsWith(nl) ? nl : nl + nl) + "```TEMPVS" + nl + lines.join(nl) + nl + "```" + nl;
+}
+function ledgerHeadings(markdown2) {
+  const lines = markdown2.match(/[^\n]*\n|[^\n]+$/g) || [];
+  const headings = [];
+  let offset = 0, fence = null, yaml = false;
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.replace(/\r?\n$/, "");
+    if (index === 0 && /^---\s*$/.test(line)) yaml = true;
+    else if (yaml) {
+      if (/^(?:---|\.\.\.)\s*$/.test(line)) yaml = false;
+    } else if (fence) {
+      if (new RegExp("^ {0,3}" + fence.char + "{" + fence.length + ",}\\s*$").test(line)) fence = null;
+    } else {
+      const marker2 = line.match(/^ {0,3}(\x60{3,}|~{3,})/);
+      if (marker2) fence = { char: marker2[1][0], length: marker2[1].length };
+      else {
+        const h = line.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/);
+        if (h) headings.push({ level: h[1].length, name: h[2].replace(/[ \t]+#+[ \t]*$/, "").trim(), line: index, start: offset, end: offset + raw.length });
+      }
+    }
+    offset += raw.length;
+  }
+  return headings;
+}
+var sectionKey = (name) => name.trim().normalize("NFC").toLowerCase();
+function updateSectionLedgers(markdown2, totals, sections2 = /* @__PURE__ */ new Map()) {
+  const blocks = findDailyBlocks(markdown2, true);
+  if (blocks.length !== findDailyBlocks(markdown2).length) throw Error("Chiudi il blocco TEMPVS prima di aggiornare il totale.");
+  const headings = ledgerHeadings(markdown2);
+  if (!headings.length) return updateLedger(markdown2, totals);
+  const ledgers = blocks.filter((b) => isLedger(b.source));
+  const sectionTotals = /* @__PURE__ */ new Map();
+  for (const [name, areas] of sections2) {
+    if (!name) continue;
+    const key2 = sectionKey(name), values = sectionTotals.get(key2) || /* @__PURE__ */ new Map();
+    for (const [area, seconds] of areas) values.set(area, (values.get(area) || 0) + seconds);
+    sectionTotals.set(key2, values);
+  }
+  const unique = (name) => headings.filter((h) => sectionKey(h.name) === name).length === 1;
+  const title = headings.filter((h) => h.level === 1).length === 1 && headings[0].level === 1 ? headings[0] : null;
+  const titleKey = title ? sectionKey(title.name) : null;
+  const edits = [], seen = /* @__PURE__ */ new Set();
+  const nl = markdown2.includes("\r\n") ? "\r\n" : "\n";
+  const fenced = (source) => "~~~TEMPVS\n" + source + "\n~~~\n";
+  for (const block2 of ledgers) {
+    const heading = headings.filter((h) => h.line < block2.lineStart).at(-1);
+    const key2 = heading ? sectionKey(heading.name) : "";
+    if (seen.has(key2) || heading && !unique(key2)) throw Error("Heading TEMPVS ambiguo o pi\xF9 registri T: sotto lo stesso heading: " + (heading?.name || "nota"));
+    seen.add(key2);
+    const areas = heading && heading !== title ? sectionTotals.get(key2) || /* @__PURE__ */ new Map() : totals;
+    const updated = updateLedger(fenced(block2.source), areas);
+    const source = findDailyBlocks(updated)[0].source;
+    if (source !== block2.source.replace(/\r\n/g, "\n")) edits.push({ at: block2.start, block: block2, source });
+  }
+  function insert(at, areas) {
+    if (!areas.size) return;
+    const source = findDailyBlocks(updateLedger("", areas))[0]?.source;
+    if (!source) return;
+    const fence = String.fromCharCode(96).repeat(3);
+    edits.push({ at, text: (at > 0 && !markdown2.slice(0, at).endsWith("\n") ? nl : "") + nl + fence + "TEMPVS" + nl + source.replace(/\r?\n/g, nl) + nl + fence + nl + (at < markdown2.length ? nl : "") });
+  }
+  for (const [key2, areas] of sectionTotals) {
+    if (seen.has(key2) || !unique(key2) || key2 === titleKey) continue;
+    const heading = headings.find((h) => sectionKey(h.name) === key2);
+    insert(heading.end, areas);
+  }
+  const unmatched = [...sectionTotals.keys()].some((key2) => !unique(key2));
+  if (!seen.has("") && !(titleKey && seen.has(titleKey)) && (sections2.get("")?.size || unmatched || sectionTotals.has(titleKey) || !sectionTotals.size && totals.size) && !blocks.some((b) => isActivitySource(b.source))) insert(title ? title.end : headings[0].start, totals);
+  let result = markdown2;
+  for (const edit of edits.sort((a, b) => b.at - a.at)) {
+    result = edit.block ? replaceDailyBlock(result, edit.block, edit.source) : result.slice(0, edit.at) + edit.text + result.slice(edit.at);
+  }
+  return result;
 }
 
 // obsidian/daily-register.js
@@ -1314,6 +1417,11 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
       linkedNotes: slot.linkedNotes,
       ...slot.planned ? { planned: true, sourceRow: slot.sourceRow } : {}
     };
+    if (slot.planned) {
+      for (const key2 of ["focusMinutes", "customBreakMinutes", "cycleMinutes"]) if (slot[key2] != null) record[key2] = slot[key2];
+    }
+    if (slot.singleCycle) record.cycleMinutes = slot.minutes;
+    if (slot.members) Object.assign(record, { members: slot.members, locked: slot.locked });
     if (slot.numbered) {
       record.sessionNumber = slot.sessionNumber;
       numbered.add(sessionId);
@@ -1339,6 +1447,7 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
         date: dayText,
         start: startTime.slice(0, 5),
         end: preciseClock(end).slice(0, 5),
+        ...slot.members ? { members: slot.members, locked: slot.locked } : {},
         ...precise,
         breakEnabled: true,
         noteBlockId: blockId,
@@ -1368,7 +1477,7 @@ function applyRegister(state, plan) {
   const existing = new Map(state.sessions.map((s) => [s.id, s]));
   state.sessions = state.sessions.filter((s) => !replaced.has(s.id)).concat(plan.sessions.map((s) => {
     const old = existing.get(s.id);
-    const sameTime = old?.timerStartedAt === s.timerStartedAt && old?.timerEndsAt === s.timerEndsAt;
+    const sameTime = old && +sessionBounds(old).start === +sessionBounds(s).start && +sessionBounds(old).end === +sessionBounds(s).end;
     return {
       ...s,
       actualSeconds: old?.actualSeconds || 0,
@@ -1408,15 +1517,15 @@ function creditedWork(state, resolve, bindingPath, byArea, { includePlannedInter
     for (const row2 of state.history) {
       if (!row2.registerBlock || !bindingPath(row2.registerBlock)) continue;
       registered.add(row2.sessionId);
-      add(row2.linkedNotes?.[0]?.path, Math.round(row2.minutes * 60), bindingPath(row2.registerBlock), row2.area);
+      for (const credit of fileCredits(row2, Math.round(row2.minutes * 60))) add(credit.path, credit.seconds, bindingPath(row2.registerBlock), row2.area);
     }
     for (const s of state.sessions) {
       if (registered.has(s.id) || !s.noteBlockId || s.dailyRetired || s.manualSuperseded || !bindingPath(s.noteBlockId)) continue;
       const bounds = sessionBounds(s);
-      add(s.linkedNotes?.[0]?.path, (bounds.end - bounds.start) / 1e3, bindingPath(s.noteBlockId), s.area);
+      for (const credit of fileCredits(s, (bounds.end - bounds.start) / 1e3)) add(credit.path, credit.seconds, bindingPath(s.noteBlockId), s.area);
     }
     for (const [source, slots] of partialDays) for (const slot of slots)
-      add(slot.linkedNotes?.[0]?.path, Math.round(slot.minutes * 60), source, slot.area);
+      for (const credit of fileCredits(slot, Math.round(slot.minutes * 60))) add(credit.path, credit.seconds, source, slot.area);
     return totals;
   }
   for (const r of records.values()) {
@@ -1558,7 +1667,7 @@ var dayAfter = (day) => {
   d.setDate(d.getDate() + 1);
   return localDateString(d);
 };
-var planningKey = (session) => JSON.stringify([session.id, session.areaId, session.area, session.title, session.date, session.start, session.end, session.workMinutes, session.breakEnabled, session.customBreakMinutes, session.cycleMinutes, session.noteBlockId, session.linkedNotes, Boolean(session.finished), session.timerStartedAt, session.timerEndsAt, session.manualRecordedAt, Boolean(session.manualSuperseded), Boolean(session.dailyRetired)]);
+var planningKey = (session) => JSON.stringify([session.id, session.areaId, session.area, session.title, session.date, session.start, session.end, session.workMinutes, session.breakEnabled, session.customBreakMinutes, session.cycleMinutes, session.noteBlockId, session.linkedNotes, session.members, session.locked, Boolean(session.finished), session.timerStartedAt, session.timerEndsAt, session.manualRecordedAt, Boolean(session.manualSuperseded), Boolean(session.dailyRetired)]);
 var archivePlanningKey = (state) => JSON.stringify({ sessions: state.sessions.map(planningKey), defaults: state.defaults });
 var isLocked = (session, now = /* @__PURE__ */ new Date()) => session.finished || session.actualSeconds > 0 || session.timerStartedAt || sessionBounds(session).start <= now;
 function daySessions(state, date, blockId) {
@@ -1754,7 +1863,7 @@ function applyDailyPlan(state, proposal) {
 
 // obsidian/daily-allocations.js
 var language = /^tempvs-assegnazioni$/i;
-var identity = /\s+<!-- tempvs-allocation:([\w-]+) -->\s*$/;
+var identity2 = /\s+<!-- tempvs-allocation:([\w-]+) -->\s*$/;
 function allocationBlock(markdown2) {
   const blocks = findDailyBlocks(markdown2, true, language);
   if (blocks.length !== findDailyBlocks(markdown2, false, language).length)
@@ -1766,15 +1875,15 @@ function readAllocations(block2, file, date, areas) {
   const entries = [];
   for (const [index, raw] of (block2?.source || "").split(/\r?\n/).entries()) {
     if (!raw.trim()) continue;
-    const marker = raw.match(identity);
+    const marker2 = raw.match(identity2);
     const links = /\[\[[^\]\n]+\]\]/g;
-    const row2 = raw.replace(identity, "");
+    const row2 = raw.replace(identity2, "");
     const [note] = noteLinks(row2.match(links)?.join(" "));
     try {
       const [request] = parseQuick(row2.replace(links, "").trim(), areas);
       if (!request || request.start || request.minutes > 1439)
         throw Error("Usa una durata da 1 a 1439 minuti senza orario.");
-      entries.push({ ...request, id: marker?.[1] || file.path + ":" + index, date, note, file, raw, index });
+      entries.push({ ...request, id: marker2?.[1] || file.path + ":" + index, date, note, file, raw, index });
     } catch (error) {
       throw Error("Assegnazione TEMPVS, riga " + (index + 1) + ": " + error.message);
     }
@@ -1795,7 +1904,13 @@ function mergeAllocationBlocks(markdown2, file, date, areas) {
 }
 function unifiedAllocationRow({ area, minutes: minutes2, cycleMinutes, focusMinutes, customBreakMinutes, offsetMs, dayOffset, note, id, start }, explicitArea = true) {
   const wiki2 = note ? "[[" + note.path + (note.label && note.label !== note.path ? "|" + note.label : "") + "]] " : "";
-  return "- " + wiki2 + "@" + minutes2 + "m" + (start ? " +" + start + (offsetMs ? ":" + (offsetMs / 1e3).toFixed(3).padStart(6, "0") : "") : "") + (cycleMinutes ? " -" + cycleMinutes + "m" : "") + (focusMinutes ? " ~" + focusMinutes + "m" : "") + (customBreakMinutes !== void 0 ? " !" + customBreakMinutes + "m" : "") + (dayOffset ? " +1d" : "") + (explicitArea ? " @" + area : "") + (id ? " <!-- tempvs-allocation:" + id + " -->" : "");
+  const duration2 = Number.isInteger(minutes2) ? minutes2 + "m" : Math.round(minutes2 * 60) + "s";
+  const row2 = "- " + wiki2 + "@" + duration2 + (start ? " +" + start + (offsetMs ? ":" + (offsetMs / 1e3).toFixed(3).padStart(6, "0") : "") : "") + (cycleMinutes ? " -" + (Number.isInteger(cycleMinutes) ? cycleMinutes + "m" : Math.round(cycleMinutes * 60) + "s") : "") + (focusMinutes ? " ~" + focusMinutes + "m" : "") + (customBreakMinutes !== void 0 ? " !" + customBreakMinutes + "m" : "") + (dayOffset ? " +1d" : "") + (explicitArea ? " @" + area : "") + (id ? " <!-- tempvs-allocation:" + id + " -->" : "");
+  if (note?.seconds != null) {
+    const key2 = id?.startsWith("slot-") ? id.slice(5) : globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    return withMembers(row2.replace(wiki2, ""), key2, [note]);
+  }
+  return row2;
 }
 function appendAreaRow(markdown2, block2, area, row2, areas) {
   const nl = markdown2.includes("\r\n") ? "\r\n" : "\n";
@@ -1963,7 +2078,7 @@ function rewriteTimes(binding, history, sessions, changes, now = Date.now()) {
       if (r.legacy) return legacyRow(s.area, r.minutes, formatTime(start), day !== binding.date, r.linkedNotes, r.cycleMinutes, r.focusMinutes, r.customBreakMinutes);
       if (!Number.isInteger(r.minutes)) {
         if (scope?.name !== r.area || s.cycleMinutes !== r.minutes || start.getMilliseconds()) throw Error("La fascia al secondo richiede una sezione di area.");
-        return intervalRow(preciseClock(start), preciseClock(end), true, day !== binding.date, r.linkedNotes) + " <!-- tempvs-allocation:slot-" + s.id + " -->";
+        return decorateRow(intervalRow(preciseClock(start), preciseClock(end), true, day !== binding.date, r.linkedNotes) + " <!-- tempvs-allocation:slot-" + s.id + " -->", r);
       }
       const row2 = unifiedAllocationRow({
         id: "slot-" + s.id,
@@ -1978,13 +2093,577 @@ function rewriteTimes(binding, history, sessions, changes, now = Date.now()) {
         note: r.linkedNotes?.[0]
       });
       if (r.linkedNotes?.length > 1) throw Error("La riga contiene pi\xF9 risorse. Modifica l\u2019orario nella daily.");
-      return row2;
+      return decorateRow(row2, r);
     }).join("\n");
   }
   return lines.join("\n");
 }
 
+// obsidian/session-edit.js
+function dayRecords(plugin, id) {
+  const binding = plugin.daily.bindings[id];
+  if (!binding) return [];
+  return isRegister(binding.source, plugin.config.areas) ? plugin.state.history.filter((r) => r.registerBlock === id) : legacyRecords(binding, plugin.config.areas, plugin.state.sessions.filter((s) => s.noteBlockId === id));
+}
+function editable(row2, session, now = Date.now()) {
+  return row2.planned && !row2.conflict && !session?.finished && !session?.actualSeconds && (!row2.start || session && +sessionBounds(session).start > now);
+}
+function sessionLine(row2, session, date) {
+  const start = session ? sessionBounds(session).start : null;
+  const notes = row2.linkedNotes || [];
+  const text = unifiedAllocationRow({
+    area: row2.area,
+    minutes: row2.minutes,
+    id: "slot-" + row2.sessionId,
+    start: start && formatTime(start),
+    dayOffset: start && localDateString(start) !== date,
+    offsetMs: start && start.getSeconds() * 1e3 + start.getMilliseconds(),
+    cycleMinutes: session?.cycleMinutes ?? row2.cycleMinutes,
+    focusMinutes: session?.cycleMinutes || row2.cycleMinutes ? void 0 : session?.workMinutes ?? row2.focusMinutes,
+    customBreakMinutes: session?.customBreakMinutes ?? row2.customBreakMinutes
+  });
+  const wiki2 = notes.map((n) => "[[" + n.path + (n.label && n.path !== n.label ? "|" + n.label : "") + "]]").join(" ");
+  const line = wiki2 ? text.replace(/^- /, () => "- " + wiki2 + " ") : text;
+  return row2.members === void 0 ? line : withMembers(line, row2.sessionId, row2.members, row2.locked);
+}
+function replaceSessionRows(binding, records, sessions, replacements) {
+  const lines = binding.source.split(/\r?\n/), byId = new Map(sessions.map((s) => [s.id, s]));
+  const groups = /* @__PURE__ */ new Map();
+  for (const row2 of records) {
+    if (!groups.has(row2.sourceRow)) groups.set(row2.sourceRow, []);
+    groups.get(row2.sourceRow).push(row2);
+  }
+  const legacy = records.some((r) => r.legacy);
+  for (const [index, group] of [...groups].reverse()) {
+    if (!legacy && !group.some((r) => replacements.has(r.sessionId))) continue;
+    if (!Number.isInteger(index) || group.some((r) => !r.planned || r.conflict)) throw Error("La riga contiene una registrazione o un conflitto da risolvere nella daily.");
+    let count = 1;
+    if (group.some((r) => r.sessionNumber)) while (/^\s+-\s*\d/.test(lines[index + count] || "")) count++;
+    lines.splice(index, count, ...group.flatMap((r) => replacements.get(r.sessionId) ?? [sessionLine(r, byId.get(r.sessionId), binding.date)]));
+  }
+  return lines.join("\n");
+}
+function liveTask(plugin, note) {
+  const t = plugin.taskSync.resolve(note);
+  return t && plugin.taskSync.files.get(t.path)?.find((task) => task.id === t.id && !task.error);
+}
+function assertCompatible(plugin, row2, members, task) {
+  const norm = (s) => s?.trim().toLowerCase();
+  const sameFile = members.some((m) => taskTarget(m)?.path === task.path) || row2.linkedNotes?.[0]?.path?.split("#")[0]?.replace(/(?:\.md)?$/i, ".md") === task.path;
+  const explicit = norm(task.area), area = norm(row2.area);
+  if (explicit && explicit !== area || members.some((m) => {
+    const other = liveTask(plugin, m);
+    return other?.area && norm(other.area) !== area;
+  }))
+    throw Error("Conflitto di area. Verifica le aree esplicite delle task e della sessione.");
+  if (!sameFile && !plugin.taskSync.areas(task).some((a) => norm(a.name) === area))
+    throw Error("Le task devono condividere l\u2019area o il file.");
+}
+function memberEdit(daily, id, expected, mutate) {
+  return daily.queue(async () => {
+    const b = daily.bindings[id], p = daily.plugin;
+    if (!b || expected !== void 0 && b.source !== expected) throw Error("La daily \xE8 cambiata. Riapri la sessione.");
+    const ctx = await daily.context(b.path);
+    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
+    const records = dayRecords(p, id), sessions = p.state.sessions, byId = new Map(sessions.map((s) => [s.id, s]));
+    const edits = /* @__PURE__ */ new Map();
+    const update = (key2, fn) => {
+      const row2 = records.find((r) => r.sessionId === key2), s = byId.get(key2);
+      if (!row2 || !editable(row2, s)) throw Error("La sessione \xE8 iniziata o non \xE8 pi\xF9 disponibile.");
+      const draft = { ...row2, members: membersOf(row2).map((m) => ({ ...m })), linkedNotes: [...row2.linkedNotes || []] };
+      if (taskTarget(draft.linkedNotes[0])) draft.linkedNotes.shift();
+      fn(draft);
+      splitCredit(Math.round(row2.minutes * 60), draft.members);
+      edits.set(key2, [sessionLine(draft, s, b.date)]);
+    };
+    mutate(update);
+    const source = replaceSessionRows(b, records, sessions, edits);
+    if (source === b.source) return;
+    const plan = prepareDailyPlan({ source, date: b.date, blockId: id, state: p.state, previousSource: b.source, protectedBlockIds: daily.protectedBlocks(id) });
+    if (plan.records.length !== records.length) throw Error("Numero di sessioni cambiato durante l\u2019associazione.");
+    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true });
+  });
+}
+
+// obsidian/alternate.js
+function activity2(row2, gross, resolve) {
+  const weights = /* @__PURE__ */ new Map();
+  const add = (path, seconds) => {
+    if (!path || !seconds) return;
+    const file = resolve(path.split("#")[0]).toLowerCase().replace(/\.md$/, "");
+    weights.set(file, (weights.get(file) || 0) + seconds);
+  };
+  const { shares, residual } = splitCredit(gross, membersOf(row2));
+  for (const m of shares) add(m.path, m.share);
+  add(primaryNote(row2)?.path, residual);
+  if (!weights.size) return ["@" + row2.area];
+  const max = Math.max(...weights.values());
+  return [...weights].filter(([, v]) => v >= max / 2).map(([k]) => k).sort();
+}
+function intersection(a, b) {
+  return a.some((x) => b.includes(x));
+}
+function mustPrecede(a, b) {
+  return intersection(a.ids, b.deps);
+}
+function advance(streak, item) {
+  return new Map(item.keys.map((key2) => [key2, (streak.get(key2) || 0) + item.ms]));
+}
+function over(streak, item, limit) {
+  return Math.max(0, ...item.keys.map((key2) => Math.min(item.ms, (streak.get(key2) || 0) + item.ms - limit)));
+}
+function rank(streak, item, limit) {
+  return over(streak, item, limit);
+}
+function alternate(items, limit = 36e5) {
+  const sorted = [...items].sort((a, b) => a.start - b.start);
+  let best;
+  for (const batch of [true, false]) {
+    const placed = [];
+    let streak = /* @__PURE__ */ new Map(), lastEnd, excess = 0, distance = 0;
+    let batchKeys = null, changes = 0, previousKeys = [];
+    for (let index = 0; index < sorted.length; ) {
+      const first = sorted[index], pool = [first];
+      let end = first.start + first.ms;
+      if (!first.fixed) while (index + pool.length < sorted.length) {
+        const next = sorted[index + pool.length];
+        if (next.fixed || next.start !== end) break;
+        pool.push(next);
+        end += next.ms;
+      }
+      const count = pool.length;
+      let time2 = first.start;
+      if (time2 !== lastEnd) {
+        streak = /* @__PURE__ */ new Map();
+        previousKeys = [];
+      }
+      batchKeys = null;
+      while (pool.length) {
+        const ready = pool.filter((x) => !pool.some((y) => y !== x && mustPrecede(y, x)) && !pool.slice(0, pool.indexOf(x)).some((y) => intersection(y.ids, x.ids)));
+        const choices = ready.length ? ready : [pool[0]];
+        const cost = Math.min(...choices.map((x) => rank(streak, x, limit)));
+        const valid = choices.filter((x) => rank(streak, x, limit) === cost);
+        let next = valid[0];
+        if (next !== pool[0] || batchKeys) {
+          const similar = batch && batchKeys && valid.filter((x) => intersection(batchKeys, x.keys));
+          const candidates = similar?.length ? similar : valid;
+          next = candidates.reduce((a, b) => b.priority > a.priority ? b : a);
+          batchKeys = batch && next !== pool[0] ? next.keys : null;
+        }
+        const spill = over(streak, next, limit);
+        if (previousKeys.length && !intersection(previousKeys, next.keys)) changes++;
+        placed.push({ ...next, time: time2, spill });
+        excess += spill;
+        distance += Math.abs(next.start - time2);
+        streak = advance(streak, next);
+        previousKeys = next.keys;
+        pool.splice(pool.indexOf(next), 1);
+        time2 += next.ms;
+      }
+      lastEnd = time2;
+      index += count;
+    }
+    if (!best || excess < best.excess || excess === best.excess && (changes < best.changes || changes === best.changes && distance < best.distance)) best = { placed, excess, distance, changes };
+  }
+  if (best.excess) {
+    const evaluate = (list2) => {
+      let run2 = /* @__PURE__ */ new Map(), end2, excess = 0;
+      for (const item of list2) {
+        if (item.time !== end2) run2 = /* @__PURE__ */ new Map();
+        const spill = over(run2, item, limit);
+        excess += spill;
+        run2 = advance(run2, item);
+        end2 = item.time + item.ms;
+      }
+      return excess;
+    };
+    const ordered = (list2) => list2.every((x, i) => list2.slice(i + 1).every((y) => !mustPrecede(y, x) && !(intersection(x.ids, y.ids) && x.start > y.start)));
+    const list = best.placed;
+    let improved = true;
+    while (improved && best.excess) {
+      improved = false;
+      for (let i = 0; i < list.length && !improved; i++) {
+        const a = list[i];
+        if (a.fixed) continue;
+        for (let j = i + 1; j < list.length; j++) {
+          const b = list[j];
+          if (b.fixed || a.ms !== b.ms || intersection(a.keys, b.keys)) continue;
+          list[i] = { ...b, time: a.time };
+          list[j] = { ...a, time: b.time };
+          const excess = evaluate(list);
+          if (excess < best.excess && ordered(list)) {
+            best.excess = excess;
+            improved = true;
+            break;
+          }
+          list[i] = a;
+          list[j] = b;
+        }
+      }
+    }
+    let run = /* @__PURE__ */ new Map(), end;
+    for (const item of list) {
+      if (item.time !== end) run = /* @__PURE__ */ new Map();
+      item.spill = over(run, item, limit);
+      run = advance(run, item);
+      end = item.time + item.ms;
+    }
+  }
+  return best;
+}
+function fixedWindows(source, date) {
+  return source.split(/\r?\n/).flatMap((line) => {
+    const match = matchCalendarEntry(line);
+    if (!match) return [];
+    const [from, to] = match[1] === "Tutto il giorno" ? ["00:00", "24:00"] : match[1].split("\u2013");
+    return [[+/* @__PURE__ */ new Date(date + "T" + from), +/* @__PURE__ */ new Date(date + "T" + to)]];
+  });
+}
+function propose(plugin, day, split = true, now = Date.now()) {
+  const entry = Object.entries(plugin.daily.bindings).find(([, b2]) => b2.date === day);
+  if (!entry) throw Error("Apri una daily con sessioni pianificate.");
+  const [id, b] = entry, records = dayRecords(plugin, id), byId = new Map(records.map((r) => [r.sessionId, r]));
+  const calendar = fixedWindows(b.source, b.date);
+  const sessions = plugin.state.sessions.filter((s) => !s.dailyRetired && !s.manualSuperseded);
+  const items = [], skipped = records.filter((r) => r.planned && !r.start).length;
+  for (const s of sessions) {
+    const row2 = byId.get(s.id);
+    if (!row2 && s.date !== day) continue;
+    const { start, end } = sessionBounds(s), ms = +end - +start;
+    const fixed = !row2 || !editable(row2, s, now) || row2.locked || calendar.some(([a, z]) => +start < z && +end > a);
+    const base = row2 || s, tasks = membersOf(base).map((m) => liveTask(plugin, m)).filter(Boolean);
+    const flexible = split && !fixed && ms > 36e5 && Number.isInteger(ms / 6e4) && !s.customBreakMinutes;
+    const step = Math.min(60, s.cycleMinutes && s.cycleMinutes <= 60 ? s.cycleMinutes : Math.max(1, Math.round((plugin.state.defaults.workMinutes || 25) * 6 / 5))) * 6e4;
+    const lengths = flexible ? Array.from({ length: Math.ceil(ms / step) }, (_, i) => Math.min(step, ms - i * step)) : [ms];
+    const parts = lengths.length > 1 && membersOf(base).length ? distributeParts(base, lengths.map((x) => x / 1e3)) : null;
+    let pos = +start;
+    for (const [i, length] of lengths.entries()) {
+      const piece = lengths.length === 1 ? base : { ...base, minutes: length / 6e4, sessionId: i ? s.id + "-part-" + (i + 1) : s.id, ...parts ? { members: parts[i] } : {} };
+      const relevant = parts ? membersOf(piece).map((m) => liveTask(plugin, m)).filter(Boolean) : tasks;
+      items.push({
+        id: piece.sessionId || s.id,
+        origin: s.id,
+        row: piece,
+        s,
+        start: pos,
+        ms: length,
+        fixed,
+        divided: lengths.length > 1,
+        keys: activity2(piece, Math.round(length / 1e3), (path) => plugin.daily.resolveCreditPath?.(path, b.path) || path),
+        ids: relevant.flatMap((t) => t.taskId ? [t.taskId] : []),
+        deps: relevant.flatMap((t) => t.depends || []),
+        priority: relevant.length ? Math.max(...relevant.map((t) => t.priority)) : 2
+      });
+      pos += length;
+    }
+  }
+  const { placed } = alternate(items);
+  const edits = /* @__PURE__ */ new Map(), changes = [], exceptions = [];
+  for (const item of placed) {
+    const { row: row2, s, time: time2, ms } = item;
+    if (item.spill) exceptions.push(formatTime(new Date(time2)) + " \xB7 " + item.keys.join(", "));
+    if (!item.divided && time2 === item.start) continue;
+    if (item.fixed) throw Error("Un impegno fisso \xE8 cambiato.");
+    const next = {
+      ...s,
+      timerStartedAt: new Date(time2).toISOString(),
+      timerEndsAt: new Date(time2 + ms).toISOString(),
+      ...item.divided ? { cycleMinutes: ms / 6e4, workMinutes: ms / 72e3 } : {}
+    };
+    const rows = edits.get(item.origin) || [];
+    rows.push(sessionLine(row2, next, b.date));
+    edits.set(item.origin, rows);
+    changes.push({ old: item.start, time: time2, ms, label: item.keys.join(", "), split: item.divided });
+  }
+  if (skipped) exceptions.push(skipped + " sessioni senza orario da programmare.");
+  for (const item of placed) if (placed.some((other) => other !== item && mustPrecede(other, item) && other.time + other.ms > item.time))
+    throw Error("Una dipendenza Tasks \xE8 incompatibile con gli orari fissi. Correggi la dipendenza o la fascia nella daily.");
+  const source = replaceSessionRows(b, records, sessions, edits);
+  return {
+    id,
+    before: b.source,
+    source: edits.size ? source : b.source,
+    changes,
+    exceptions,
+    until: Math.min(...changes.flatMap((x) => [x.old, x.time])),
+    day
+  };
+}
+function applyOrder(daily, proposal, undo = false) {
+  return daily.queue(async () => {
+    const b = daily.bindings[proposal.id];
+    if (!b || b.source !== proposal.before || Date.now() >= proposal.until) throw Error("La daily \xE8 cambiata o la sessione \xE8 iniziata. Riapri l\u2019anteprima.");
+    const ctx = await daily.context(b.path);
+    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
+    if (!undo) {
+      const fresh = propose(daily.plugin, b.date, proposal.allowSplit);
+      if (fresh.source !== proposal.source) throw Error("Vincoli o priorit\xE0 cambiati. Riapri l\u2019anteprima.");
+    }
+    const plan = prepareDailyPlan({
+      source: proposal.source,
+      date: b.date,
+      blockId: proposal.id,
+      state: daily.plugin.state,
+      previousSource: b.source,
+      protectedBlockIds: daily.protectedBlocks(proposal.id)
+    });
+    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true });
+    daily.lastAutoOrder = undo ? null : { ...proposal, before: proposal.source, source: proposal.before };
+    daily.plugin.refresh?.(true);
+  });
+}
+
+// obsidian/shared-ui.js
+function action(el, label, fn) {
+  const button2 = el.createEl("button", { text: label, attr: { type: "button" } });
+  button2.onclick = async () => {
+    button2.disabled = true;
+    try {
+      await fn();
+    } catch (e) {
+      new import_obsidian.Notice(e.message);
+    } finally {
+      button2.disabled = false;
+    }
+  };
+  return button2;
+}
+function sessionOptions(p, task, day) {
+  const rows = [];
+  for (const [id, b] of Object.entries(p.daily.bindings)) {
+    if (b.date !== day) continue;
+    for (const row2 of dayRecords(p, id)) {
+      const s = p.state.sessions.find((s2) => s2.id === row2.sessionId), members = membersOf(row2);
+      if (!editable(row2, s) || members.some((m) => m.path === task.path + "#^" + task.id)) continue;
+      try {
+        assertCompatible(p, row2, members, task);
+      } catch {
+        continue;
+      }
+      const capacity = splitCredit(Math.round(row2.minutes * 60), members).capacity;
+      rows.push({ row: row2, capacity, fits: capacity >= (task.seconds ?? 1), id, source: b.source });
+    }
+  }
+  return rows.sort((a, b) => Number(b.fits) - Number(a.fits) || Number(b.capacity > 0) - Number(a.capacity > 0) || (a.row.start || "99").localeCompare(b.row.start || "99"));
+}
+async function addTasks(p, id, key2, tasks, expected, origin) {
+  const current = dayRecords(p, id).find((row2) => row2.sessionId === key2);
+  if (!current) throw Error("Sessione non disponibile.");
+  const selected = membersOf(current).slice();
+  for (const t of tasks) {
+    assertCompatible(p, current, selected, t);
+    selected.push({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: t.seconds });
+  }
+  if (!origin) {
+    try {
+      splitCredit(Math.round(current.minutes * 60), selected);
+    } catch (error) {
+      if (!error.message.startsWith("Capacit\xE0 insufficiente")) throw error;
+      const candidate = dayRecords(p, id).find((row2) => {
+        if (row2.sessionId === key2 || !editable(row2, p.state.sessions.find((s) => s.id === row2.sessionId))) return false;
+        const members = [...membersOf(row2)];
+        try {
+          for (const t of tasks) {
+            assertCompatible(p, row2, members, t);
+            members.push({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: t.seconds });
+          }
+          splitCredit(Math.round(row2.minutes * 60), members);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      throw Error(error.message + (candidate ? " Disponibile: " + candidate.area + " \xB7 " + (candidate.start || "senza orario") + " \xB7 " + readableDuration(candidate.minutes * 60) + "." : ""));
+    }
+  }
+  const pending = [];
+  for (const t of tasks) pending.push(await p.taskSync.identify(t));
+  await memberEdit(p.daily, id, expected, (update) => {
+    let moving;
+    if (origin) update(origin, (draft) => {
+      const index = draft.members.findIndex((m) => m.path === taskNote(pending[0]).path);
+      if (index < 0) throw Error("Associazione cambiata.");
+      [moving] = draft.members.splice(index, 1);
+    });
+    update(key2, (draft) => {
+      for (const task of pending) {
+        assertCompatible(p, draft, draft.members, task);
+        draft.members.push(moving || { ...taskNote(task), seconds: task.seconds });
+      }
+    });
+  });
+}
+function chooseSession(p, task, day, origin) {
+  const modal = new import_obsidian.Modal(p.app);
+  modal.onClose = () => modal.contentEl.empty();
+  modal.onOpen = () => {
+    modal.contentEl.createEl("h3", { text: "Sessioni compatibili \xB7 " + task.title });
+    const options = sessionOptions(p, task, day);
+    if (!options.length) modal.contentEl.createEl("p", { text: "Nessuna sessione compatibile in questa daily. Programma una sessione dal pannello della task." });
+    for (const o of options) action(modal.contentEl, (o.row.start || "Senza orario") + " \xB7 " + o.row.area + " \xB7 " + readableDuration(o.capacity) + " disponibili", async () => {
+      await addTasks(p, o.id, o.row.sessionId, [task], o.source, origin);
+      modal.close();
+    });
+  };
+  modal.open();
+}
+function chooseTasks(p, id, row2, expected) {
+  const modal = new import_obsidian.Modal(p.app);
+  modal.onClose = () => modal.contentEl.empty();
+  modal.onOpen = () => {
+    const el = modal.contentEl;
+    el.createEl("h3", { text: "Aggiungi task \xB7 " + row2.area });
+    const selected = /* @__PURE__ */ new Set(), existing = membersOf(row2);
+    const search = el.createEl("input", { attr: { type: "search", placeholder: "Cerca task o file" } });
+    const list = el.createDiv();
+    function show() {
+      list.empty();
+      for (const tasks of p.taskSync.files.values()) for (const t of tasks) {
+        if (t.error || t.done || existing.some((m) => m.path === t.path + "#^" + t.id)) continue;
+        if (!(t.path + " " + t.title).toLowerCase().includes(search.value.toLowerCase())) continue;
+        const label = list.createDiv().createEl("label"), check = label.createEl("input", { attr: { type: "checkbox" } });
+        label.createSpan({ text: t.title + " \xB7 " + t.path + (t.area ? " @" + t.area : "") });
+        check.checked = selected.has(t);
+        check.onchange = () => check.checked ? selected.add(t) : selected.delete(t);
+      }
+    }
+    search.oninput = show;
+    show();
+    action(el, "Associa le task selezionate", async () => {
+      if (!selected.size) return;
+      await addTasks(p, id, row2.sessionId, [...selected], expected);
+      modal.close();
+    });
+  };
+  modal.open();
+}
+function sessionTasks(parent, p, row2, id, session, view) {
+  if (!row2 || !id) return;
+  const b = p.daily.bindings[id];
+  if (!b) return;
+  const canEdit = editable(row2, session);
+  const members = membersOf(row2), { shares, residual } = splitCredit(Math.round(row2.minutes * 60), members);
+  if (!canEdit && !shares.length) return;
+  const details = parent.createEl("details", { cls: "tempvs-session-tasks" }), key2 = row2.sessionId;
+  const opened = view.memberPanels ?? (view.memberPanels = /* @__PURE__ */ new Set());
+  details.open = opened.has(key2);
+  details.ontoggle = () => {
+    if (details.isConnected) {
+      if (details.open) opened.add(key2);
+      else opened.delete(key2);
+    }
+  };
+  details.createEl("summary", { text: (members.length ? members.length + " task" : "Gestisci task") + (row2.locked ? " \xB7 bloccata" : "") });
+  const change = (fn) => memberEdit(p.daily, id, b.source, (update) => update(key2, fn));
+  for (const [index, m] of shares.entries()) {
+    const line = details.createDiv(), task = liveTask(p, m);
+    const title = task?.title || m.label.replace(/^⌚ /, "");
+    line.createSpan({ text: (task ? task.done ? "\u2611 " : "\u2610 " : "") + title + " \xB7 " + readableDuration(m.share) + " (" + (m.portion ? "quota suddivisa" : m.seconds == null ? "calcolata" : "esplicita") + ") " });
+    const path = m.path.split("#")[0];
+    const link = line.createEl("a", { cls: "internal-link", text: path, attr: { href: m.path } });
+    link.onclick = (e) => {
+      e.preventDefault();
+      p.app.workspace.openLinkText(m.path, b.path, false);
+    };
+    if (!canEdit) continue;
+    for (const [delta, label] of [[-1, "\u2191"], [1, "\u2193"]]) {
+      if (!members[index + delta]) continue;
+      action(line, label, () => change((d) => {
+        const [member] = d.members.splice(index, 1);
+        d.members.splice(index + delta, 0, member);
+      }));
+    }
+    action(line, "Rimuovi", () => change((d) => {
+      d.members.splice(index, 1);
+    }));
+    if (task && !task.done) {
+      action(line, "Trasferisci", () => chooseSession(p, task, b.date, key2));
+      const handle = line.createEl("button", { text: "\u283F", cls: "tempvs-drag-handle", attr: { type: "button", "aria-label": "Trascina " + title } });
+      handle.onpointerdown = (e) => {
+        if (e.button !== 0 || view.orderGesture) return;
+        e.preventDefault();
+        const pointer = e.pointerId, doc = handle.ownerDocument;
+        handle.setPointerCapture(pointer);
+        view.orderGesture = true;
+        const finish = (event) => {
+          if (event.pointerId !== pointer) return;
+          handle.onpointerup = null;
+          handle.onpointercancel = null;
+          view.orderGesture = false;
+          const target = event.type === "pointerup" && doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-task-drop]");
+          if (target && target.dataset.taskDrop !== key2 && target.dataset.dayBlock === id)
+            addTasks(p, id, target.dataset.taskDrop, [task], b.source, key2).catch((err) => new import_obsidian.Notice(err.message));
+          if (view.orderRefreshPending) {
+            view.orderRefreshPending = false;
+            view.update(true);
+          }
+        };
+        handle.onpointerup = finish;
+        handle.onpointercancel = finish;
+      };
+    }
+  }
+  if (residual) details.createEl("small", { text: readableDuration(residual) + " senza task" });
+  if (canEdit) {
+    parent.dataset.taskDrop = key2;
+    parent.dataset.dayBlock = id;
+    action(details, "Aggiungi task", () => chooseTasks(p, id, row2, b.source));
+    action(details, row2.locked ? "Sblocca sessione" : "Blocca sessione", () => change((d) => {
+      d.locked = !d.locked;
+    }));
+  }
+}
+function alternateModal(p, day) {
+  const modal = new import_obsidian.Modal(p.app);
+  modal.onClose = () => modal.contentEl.empty();
+  let split = true;
+  const show = () => {
+    const box = modal.contentEl;
+    box.empty();
+    box.createEl("h3", { text: "Alterna le sessioni \xB7 " + day });
+    const check = box.createEl("label", { text: "Suddividi le sessioni flessibili oltre 60 minuti " }).createEl("input", { attr: { type: "checkbox" } });
+    check.checked = split;
+    check.onchange = () => {
+      split = check.checked;
+      show();
+    };
+    let plan;
+    try {
+      plan = propose(p, day, split);
+      plan.allowSplit = split;
+    } catch (e) {
+      box.createEl("p", { text: e.message });
+      return;
+    }
+    if (!plan.changes.length) box.createEl("p", { text: "Gli orari restano invariati." });
+    for (const c of plan.changes) box.createDiv({ text: formatTime(new Date(c.old)) + " \u2192 " + formatTime(new Date(c.time)) + " \xB7 " + readableDuration(c.ms / 1e3) + " \xB7 " + c.label + (c.split ? " (suddivisione)" : "") });
+    if (plan.exceptions.length) box.createEl("p", { text: "Eccezioni \xB7 " + plan.exceptions.join(" \xB7 ") });
+    if (plan.changes.length) action(box, "Applica alla daily", async () => {
+      await applyOrder(p.daily, plan);
+      modal.close();
+    });
+  };
+  modal.onOpen = show;
+  modal.open();
+}
+function installAlternate(p) {
+  p.addCommand({ id: "alternate-day", name: "Alterna le sessioni della giornata", callback: () => {
+    const file = p.app.workspace.getActiveFile?.();
+    const day = file && p.daily.panelDay(file) || p.app.workspace.getLeavesOfType?.("tempvs-timer")?.[0]?.view?.day || localDateString();
+    alternateModal(p, day);
+  } });
+  p.addCommand({ id: "undo-alternate-day", name: "Annulla ultimo riordinamento automatico", callback: () => undoAlternate(p) });
+}
+function undoAlternate(p) {
+  if (!p.daily.lastAutoOrder) {
+    new import_obsidian.Notice("Nessun riordinamento automatico da annullare.");
+    return;
+  }
+  return applyOrder(p.daily, p.daily.lastAutoOrder, true).catch((e) => new import_obsidian.Notice(e.message));
+}
+
 // obsidian/task-sync.js
+var import_obsidian2 = require("obsidian");
 var makeId = () => "tv-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
 var TaskSync = class {
   constructor(plugin) {
@@ -2017,7 +2696,7 @@ var TaskSync = class {
     return result;
   }
   notify(path, message) {
-    if (this.errors.get(path) !== message) new import_obsidian.Notice("TEMPVS \xB7 " + path + ": " + message);
+    if (this.errors.get(path) !== message) new import_obsidian2.Notice("TEMPVS \xB7 " + path + ": " + message);
     this.errors.set(path, message);
   }
   schedule(path) {
@@ -2059,6 +2738,7 @@ var TaskSync = class {
     return current.id ? current : this.edit(current, (line) => markTask(line, makeId()));
   }
   areas(task) {
+    if (task.area) return this.plugin.config.areas.filter((a) => a.name.toLowerCase() === task.area.toLowerCase());
     const note = this.plugin.estimates.find(task.path);
     if (note && !note.archived) return this.plugin.estimates.availableAreas(note);
     const names = this.ledgerAreas.get(task.path);
@@ -2075,9 +2755,15 @@ var TaskSync = class {
   totals(path, area, day) {
     let seconds = 0;
     const seen = /* @__PURE__ */ new Set(), now = Date.now();
-    const add = (note, source, gross) => {
-      const raw = note?.path?.split("#")[0];
-      if (!path || raw && (raw === path || this.daily.resolveCreditPath(raw, source) === path)) seconds += gross;
+    const add = (row2, source, gross) => {
+      if (!path) {
+        seconds += gross;
+        return;
+      }
+      for (const c of fileCredits(row2, Math.round(gross))) {
+        const raw = c.path?.split("#")[0];
+        if (raw && (raw === path || this.daily.resolveCreditPath(raw, source) === path)) seconds += c.seconds;
+      }
     };
     const sessions = this.plugin.state.sessions;
     const byId = new Map(sessions.map((s) => [s.id, s]));
@@ -2087,13 +2773,13 @@ var TaskSync = class {
       seen.add(r.sessionId);
       if (area && area !== r.area || day && day !== r.registerDay) continue;
       const s = byId.get(r.sessionId);
-      if (!r.planned || s && (s.finished || +sessionBounds(s).end <= now)) add(r.linkedNotes?.[0], source, r.minutes * 60);
+      if (!r.planned || s && (s.finished || +sessionBounds(s).end <= now)) add(r, source, r.minutes * 60);
     }
     for (const s of sessions) {
       const source = this.daily.bindings[s.noteBlockId]?.path;
       if (!source || seen.has(s.id) || s.dailyRetired || s.manualSuperseded || area && area !== s.area || day && day !== s.date) continue;
       const { start, end } = sessionBounds(s);
-      if (s.finished || +end <= now) add(s.linkedNotes?.[0], source, (+end - +start) / 1e3);
+      if (s.finished || +end <= now) add(s, source, (+end - +start) / 1e3);
     }
     return seconds;
   }
@@ -2109,12 +2795,12 @@ var TaskSync = class {
         if (!binding || isRegister(binding.source, this.plugin.config.areas)) continue;
         records.push(...legacyRecords(binding, this.plugin.config.areas, this.lastState.sessions.filter((s) => s.noteBlockId === id)));
       }
-      for (const r of records) {
-        const ref = this.resolve(r.linkedNotes?.[0], this.daily.bindings[r.registerBlock]?.path);
+      for (const r of records) for (const m of splitCredit(Math.round(r.minutes * 60), membersOf(r)).shares) {
+        const ref = this.resolve(m, this.daily.bindings[r.registerBlock]?.path);
         if (!ref || !r.registerBlock) continue;
         const key2 = ref.path + "#" + ref.id;
         if (!this.byTask.has(key2)) this.byTask.set(key2, []);
-        this.byTask.get(key2).push(r);
+        this.byTask.get(key2).push({ ...r, grossMinutes: r.minutes, minutes: m.share / 60 });
       }
       this.sessions = new Map(this.lastState.sessions.map((s) => [s.id, s]));
     }
@@ -2129,6 +2815,7 @@ var TaskSync = class {
     for (const task of tasks) {
       try {
         if ("error" in task) throw Error(task.error);
+        if (task.id) await this.daily.syncMemberEstimate?.(task);
         if (task.done) continue;
         if (task.token === task.signature) {
           await this.reflect(task);
@@ -2149,6 +2836,10 @@ var TaskSync = class {
   async apply(original, chosenArea) {
     let task = await this.identify(original);
     const { rows } = this.stats(task);
+    if (rows.some((r) => r.members !== void 0)) {
+      if (task.times.length && task.signature !== task.token) throw Error("Questa task condivide una sessione. Modifica gli orari dalla daily.");
+      return;
+    }
     const days = new Set(rows.map((r) => r.registerDay));
     if (days.size > 1) throw Error("La task \xE8 distribuita su pi\xF9 giornate. Modifica gli orari nelle rispettive daily.");
     const day = task.day || [...days][0] || localDateString();
@@ -2196,7 +2887,7 @@ var TaskSync = class {
   async reflect(task) {
     const { rows } = this.stats(task);
     const list = [...rows].sort((a, b) => a.date.localeCompare(b.date) || (a.start || "").localeCompare(b.start || ""));
-    const full = list.length === task.count && list.every((r) => r.start && r.start.length === 5 && r.minutes === task.minutes && r.registerDay === list[0].registerDay);
+    const full = list.length === task.count && list.every((r) => r.start && r.start.length === 5 && (r.grossMinutes ?? r.minutes) === task.minutes && r.registerDay === list[0].registerDay);
     let clocks = [];
     if (full) {
       const times = list.map((r) => r.start);
@@ -2207,7 +2898,7 @@ var TaskSync = class {
       else if (compact) clocks = [times[0]];
     }
     if (clocks.join() === task.times.join()) return;
-    const text = "\u231A\uFE0F" + task.count + "x" + task.minutes + "m" + clocks.map((c) => " +" + c).join("");
+    const text = "\u231A\uFE0F" + task.count + "x" + task.minutes + "m" + (task.quota || "") + clocks.map((c) => " +" + c).join("");
     const token = [task.count + "x" + task.minutes + "m", ...clocks.map((c) => "+" + c)].join(",");
     await this.edit(task, (line) => markTask(line.slice(0, task.start) + text + line.slice(task.end), task.id, list[0]?.registerDay || task.day, token));
   }
@@ -2223,15 +2914,15 @@ var TaskSync = class {
 };
 
 // obsidian/task-ui.js
-var import_obsidian2 = require("obsidian");
-var action = (el, label, fn) => {
+var import_obsidian3 = require("obsidian");
+var action2 = (el, label, fn) => {
   const b = el.createEl("button", { text: label, attr: { type: "button" } });
   b.onclick = async () => {
     b.disabled = true;
     try {
       await fn();
     } catch (e) {
-      new import_obsidian2.Notice(e.message);
+      new import_obsidian3.Notice(e.message);
     } finally {
       b.disabled = false;
     }
@@ -2241,7 +2932,7 @@ var action = (el, label, fn) => {
 var field = (el, label, type, value, attrs = {}) => el.createEl("label", { text: label + " " }).createEl("input", { attr: { type, value, required: "", ...attrs } });
 function installTaskSuggest(plugin) {
   if (!plugin.registerEditorSuggest) return;
-  class Suggest extends import_obsidian2.EditorSuggest {
+  class Suggest extends import_obsidian3.EditorSuggest {
     onTrigger(cursor, editor, file) {
       const line = editor.getLine(cursor.line), range2 = suggestRange(line, cursor.ch);
       if (!range2) return null;
@@ -2254,12 +2945,13 @@ function installTaskSuggest(plugin) {
         const next = /* @__PURE__ */ new Date(), hour = formatTime(next);
         return [.../* @__PURE__ */ new Set([/^\+(?:[01]\d|2[0-3]):[0-5]\d$/.test(query) ? query : "+" + hour, "+09:00", "+15:00", "+18:00"])].concat("Scegli orario\u2026");
       }
-      return [...suggestionTokens, "Durata personalizzata\u2026"];
+      return [...suggestionTokens, "\u231A\uFE0F1x30m=5m", "Durata personalizzata\u2026"];
     }
     renderSuggestion(value, el) {
       const m = /(\d+)x(\d+)m/.exec(value);
       el.createSpan({ text: value });
-      if (m) el.createEl("small", { text: " \xB7 " + readableDuration(Number(m[1]) * Number(m[2]) * 60) + " lordi" });
+      if (value.includes("=")) el.createEl("small", { text: " \xB7 sessione 30 min, quota task 5 min" });
+      else if (m) el.createEl("small", { text: " \xB7 " + readableDuration(Number(m[1]) * Number(m[2]) * 60) + " lordi" });
     }
     selectSuggestion(value) {
       const { editor, start, end } = this.context, original = editor.getRange(start, end);
@@ -2272,7 +2964,8 @@ function installTaskSuggest(plugin) {
         insert(value);
         return;
       }
-      const modal = new import_obsidian2.Modal(plugin.app);
+      const modal = new import_obsidian3.Modal(plugin.app);
+      modal.onClose = () => modal.contentEl.empty();
       modal.onOpen = () => {
         modal.contentEl.createEl("h3", { text: value.slice(0, -1) });
         const form = modal.contentEl.createEl("form", { cls: "tempvs-form" });
@@ -2286,7 +2979,7 @@ function installTaskSuggest(plugin) {
             insert(time2 ? "+" + time2.value : "\u231A\uFE0F" + count.value + "x" + minutes2.value + "m");
             modal.close();
           } catch (err) {
-            new import_obsidian2.Notice(err.message);
+            new import_obsidian3.Notice(err.message);
           }
         };
       };
@@ -2306,7 +2999,7 @@ function renderTaskList(el, plugin, path) {
       list.createEl("small", { text: task.error, attr: { role: "alert" } });
       continue;
     }
-    const stats = plugin.taskSync.stats(task), estimated = task.count * task.minutes * 60, left = estimated - stats.seconds;
+    const stats = plugin.taskSync.stats(task), estimated = task.count * (task.seconds ?? task.minutes * 60), left = estimated - stats.seconds;
     const details = list.createEl("details");
     const key2 = path + "#" + (task.id || task.index), open = plugin.taskPanels ?? (plugin.taskPanels = /* @__PURE__ */ new Set());
     details.open = open.has(key2);
@@ -2318,19 +3011,20 @@ function renderTaskList(el, plugin, path) {
     };
     details.createEl("summary", { text: (task.done ? "\u2611 " : "\u2610 ") + task.title + " \xB7 " + stats.done + "/" + task.count + " svolte" });
     details.createEl("small", { text: "Stima " + readableDuration(estimated) + " \xB7 " + stats.scheduled + " programmate \xB7 " + readableDuration(stats.seconds) + " svolti \xB7 " + (left < 0 ? "oltre la stima " : "residuo ") + readableDuration(Math.abs(left)) });
-    if (!task.done) action(details, "Pianifica task", () => taskModal(plugin, task));
+    if (!task.done) action2(details, "Pianifica task", () => taskModal(plugin, task));
     for (const row2 of stats.rows) {
       const line = details.createDiv();
       line.createSpan({ text: row2.date + " \xB7 " + (row2.start || "Senza orario") + " \xB7 " + readableDuration(row2.minutes * 60) + " \xB7 " + (row2.done ? "svolta" : "programmata") });
-      if (!row2.locked && row2.start) action(line, "Modifica orario", () => timeModal(plugin, row2));
+      if (!row2.locked && row2.start) action2(line, "Modifica orario", () => timeModal(plugin, row2));
     }
   }
 }
 function timeModal(plugin, row2) {
-  const modal = new import_obsidian2.Modal(plugin.app);
+  const modal = new import_obsidian3.Modal(plugin.app);
+  modal.onClose = () => modal.contentEl.empty();
   modal.onOpen = () => {
     const time2 = field(modal.contentEl, "Nuovo inizio", "time", row2.start.slice(0, 5));
-    action(modal.contentEl, "Salva", async () => {
+    action2(modal.contentEl, "Salva", async () => {
       if (!time2.reportValidity()) return;
       const target = +/* @__PURE__ */ new Date(row2.date + "T" + time2.value);
       await plugin.daily.moveTimes(/* @__PURE__ */ new Map([[row2.sessionId, target]]));
@@ -2341,7 +3035,8 @@ function timeModal(plugin, row2) {
 }
 async function taskModal(plugin, original) {
   const sync = plugin.taskSync, task = await sync.identify(original), areas = sync.areas(task), note = taskNote(task);
-  const modal = new import_obsidian2.Modal(plugin.app);
+  const modal = new import_obsidian3.Modal(plugin.app);
+  modal.onClose = () => modal.contentEl.empty();
   modal.onOpen = () => {
     modal.contentEl.createEl("h3", { text: task.title });
     const form = modal.contentEl.createDiv({ cls: "tempvs-form" });
@@ -2355,23 +3050,28 @@ async function taskModal(plugin, original) {
       if (!validDay(day.value)) throw Error("Scegli una giornata.");
     };
     if (task.times.length && task.signature !== task.token)
-      action(form, "Applica gli orari scritti nella task", () => sync.enqueue(async () => {
+      action2(form, "Applica gli orari scritti nella task", () => sync.enqueue(async () => {
         await sync.apply(task, area.value);
         modal.close();
       }));
-    action(form, "Programma nella daily", () => sync.enqueue(async () => {
+    action2(form, "Programma nella daily", () => sync.enqueue(async () => {
       await check();
       if (!count.reportValidity() || !time2.reportValidity()) return;
       const slots = startsFor({ ...task, count: count.valueAsNumber, times: [time2.value] }, day.value);
       await plugin.daily.writeAllocations(slots.map((s) => ({ date: day.value, area: area.value, start: s.start, minutes: task.minutes, cycleMinutes: task.minutes, dayOffset: s.date !== day.value, note })));
       modal.close();
     }));
-    action(form, "Assegna sessioni libere o budget", async () => {
+    action2(form, "Associa a una sessione esistente", async () => {
+      await check();
+      modal.close();
+      chooseSession(plugin, task, day.value);
+    });
+    action2(form, "Assegna sessioni libere o budget", async () => {
       await check();
       modal.close();
       await plugin.estimates.planNote({ id: note.path, path: note.path, title: note.label }, areas.filter((a) => a.name === area.value), day.value);
     });
-    action(form, "Avvia timer adesso", async () => {
+    action2(form, "Avvia timer adesso", async () => {
       await check();
       await plugin.start(area.value, task.minutes, 25, void 0, note, task.minutes);
       modal.close();
@@ -2387,7 +3087,7 @@ function taskCaption(plugin, note) {
 }
 
 // obsidian/order-ui.js
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 function orderControls(parent, view, sessions) {
   const plugin = view.plugin, now = Date.now();
   const future = sessions.filter((s) => !s.finished && !s.registerMinutes && !s.actualSeconds && +sessionBounds(s).start > now);
@@ -2410,7 +3110,7 @@ function orderControls(parent, view, sessions) {
         await plugin.daily.moveTimes(times);
       }
     } catch (e) {
-      new import_obsidian3.Notice(e.message);
+      new import_obsidian4.Notice(e.message);
     }
   };
   for (const [index, s] of future.entries()) {
@@ -2489,13 +3189,18 @@ function orderControls(parent, view, sessions) {
   }
   if (plugin.daily.lastOrder?.day === view.day) {
     const b = box.createEl("button", { text: "Annulla riordino" });
-    b.onclick = () => plugin.daily.undoOrder().catch((e) => new import_obsidian3.Notice(e.message));
+    b.onclick = () => plugin.daily.undoOrder().catch((e) => new import_obsidian4.Notice(e.message));
   }
 }
 
 // obsidian/parser-guide.js
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 var sections = [
+  ["Sessioni condivise", [
+    ["Distinguere sessione e quota", "- [ ] Bibliografia \u231A\uFE0F1x30m=5m @Studio", "La sessione dura 30 minuti lordi. La task riceve 5 minuti nella propria nota. Con =90s puoi indicare una quota in secondi."],
+    ["Ripartire il tempo", "Gestisci task \u2192 Aggiungi task", "Tre task senza quota ricevono 10 minuti ciascuna. Se la prima indica =6m, le altre due ne ricevono 12 ciascuna. Con sole quote esplicite il residuo resta alla nota principale, se presente."],
+    ["Alternare le attivit\xE0", "Alterna le sessioni della giornata", "Controlla l\u2019anteprima e applicala alla daily. Il limite \xE8 60 minuti lordi. Blocca sessione mantiene un orario fisso. Puoi annullare finch\xE9 la daily coincide e le sessioni sono future."]
+  ]],
   ["Task Markdown", [
     ["Stimare e usare i suggerimenti", "- [ ] Lettura \u231A\uFE0F3x30m", "90 minuti lordi. Digita tempus oppure \u231A nella task. Scegli una durata proposta o personalizzata. Dopo il parametro, + suggerisce un orario."],
     ["Programmare direttamente", "- [ ] Lettura \u231A\uFE0F3x30m +12:09", "La daily riceve 12:09, 12:39 e 13:09. Puoi anche indicare tre inizi distinti. La scadenza di Tasks resta indipendente."],
@@ -2520,7 +3225,7 @@ var sections = [
     ["Rileggere la vecchia sintassi", "- [[Tucidide]] @2h = 4 +10:00", "Le daily gi\xE0 scritte continuano a usare le regole originali."]
   ]]
 ];
-var ParserGuide = class extends import_obsidian4.Modal {
+var ParserGuide = class extends import_obsidian5.Modal {
   onOpen() {
     const root = this.contentEl;
     root.addClass("tempvs-parser-guide");
@@ -2547,8 +3252,8 @@ var ParserGuide = class extends import_obsidian4.Modal {
 };
 
 // obsidian/split-modal.js
-var import_obsidian5 = require("obsidian");
-var SplitSessionModal = class extends import_obsidian5.Modal {
+var import_obsidian6 = require("obsidian");
+var SplitSessionModal = class extends import_obsidian6.Modal {
   constructor(plugin, session) {
     super(plugin.app);
     this.plugin = plugin;
@@ -2570,7 +3275,7 @@ var SplitSessionModal = class extends import_obsidian5.Modal {
         await this.plugin.daily.splitSession(this.session.id, input.value, this.source);
         this.close();
       } catch (error) {
-        new import_obsidian5.Notice(error.message);
+        new import_obsidian6.Notice(error.message);
       } finally {
         submit.disabled = false;
       }
@@ -10005,10 +10710,10 @@ function expandCalendar(ics, calendar, days) {
   const last = windows.at(-1).end;
   const events = component.getAllSubcomponents("vevent").map((c) => new ICALmodule.Event(c, { exceptions: [] }));
   const keyPrefix = encode(calendar) + "-";
-  function add(event, identity2, startTime, endTime) {
+  function add(event, identity3, startTime, endTime) {
     if (event.component.getFirstPropertyValue("status") === "CANCELLED") return;
     const start = startTime.toJSDate(), end = endTime.toJSDate();
-    const key2 = keyPrefix + encode(JSON.stringify([event.uid, identity2]));
+    const key2 = keyPrefix + encode(JSON.stringify([event.uid, identity3]));
     for (const w of windows) {
       if (start >= w.end || end < w.start || end <= w.start && +end !== +start) continue;
       const from = new Date(Math.max(+start, +w.start)), until = new Date(Math.min(+end, +w.end));
@@ -10136,7 +10841,7 @@ function agendaTotals(day, sessions, registered, events) {
 }
 
 // obsidian/main.js
-var import_obsidian11 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // obsidian/syntax.js
 var tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?::\d{2})?(?:-\d{2}:\d{2}(?::\d{2})?)?|\b\d+[x×](?=\d)|[x×]\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
@@ -10321,21 +11026,21 @@ function syntaxExtension(getAreas = () => []) {
       if (pos == null || !this.blocks.some((block2) => pos >= block2.start && pos < block2.end)) return false;
       const line = view.state.doc.lineAt(pos);
       const link = wikiTokens(line.text).find((token) => pos >= line.from + token.from && pos < line.from + token.to);
-      const { editorInfoField, Notice: Notice11 } = require("obsidian");
+      const { editorInfoField, Notice: Notice12 } = require("obsidian");
       const info = view.state.field(editorInfoField, false);
       if (!link || !info?.file) return false;
       event.preventDefault();
-      void info.app.workspace.openLinkText(link.target, info.file.path, false).catch((e) => new Notice11(e.message));
+      void info.app.workspace.openLinkText(link.target, info.file.path, false).catch((e) => new Notice12(e.message));
       return true;
     } }
   });
 }
 
 // obsidian/note-picker.js
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 var fold = (text) => String(text).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
 var safeLabel = (text) => String(text).replace(/[\r\n|\[\]]/g, " ").trim();
-var SessionNotePicker = class extends import_obsidian6.Modal {
+var SessionNotePicker = class extends import_obsidian7.Modal {
   constructor(app, save, tasks) {
     super(app);
     this.save = save;
@@ -10352,11 +11057,11 @@ var SessionNotePicker = class extends import_obsidian6.Modal {
     });
     this.searchFiles();
   }
-  choice(parent, title, action3, subtitle) {
+  choice(parent, title, action4, subtitle) {
     const button2 = parent.createEl("button", { attr: { type: "button" } });
     button2.createSpan({ text: title });
     if (subtitle) button2.createEl("small", { text: subtitle });
-    button2.onclick = action3;
+    button2.onclick = action4;
     return button2;
   }
   searchFiles() {
@@ -10384,7 +11089,7 @@ var SessionNotePicker = class extends import_obsidian6.Modal {
           const ref = taskNote(await this.tasks.identify(task));
           await this.commit("[[" + ref.path + "|" + ref.label + "]]");
         } catch (error) {
-          new import_obsidian6.Notice(error.message);
+          new import_obsidian7.Notice(error.message);
         }
       }, task.path);
       const matches = this.files.filter((entry) => words.every((word) => entry.search.includes(word)));
@@ -10433,7 +11138,7 @@ var SessionNotePicker = class extends import_obsidian6.Modal {
       await this.save(value);
       this.close();
     } catch (error) {
-      new import_obsidian6.Notice(error.message);
+      new import_obsidian7.Notice(error.message);
     } finally {
       this.saving = false;
     }
@@ -10468,7 +11173,7 @@ function groupSessions(sessions, estimates = []) {
   const groups = [];
   for (const session of sessions) {
     const notes = sessionNotes(session, estimates);
-    const key2 = JSON.stringify([session.areaId || session.area || session.title, session.noteBlockId || "", session.date, notes]);
+    const key2 = JSON.stringify([session.areaId || session.area || session.title, session.noteBlockId || "", session.date, session.members !== void 0 ? session.id : null, notes]);
     const last = groups.at(-1);
     if (last && last.key === key2 && +sessionBounds(last.sessions.at(-1)).end === +sessionBounds(session).start) last.sessions.push(session);
     else groups.push({ key: key2, notes, sessions: [session] });
@@ -10477,11 +11182,11 @@ function groupSessions(sessions, estimates = []) {
 }
 
 // obsidian/note-estimates.js
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 var uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-var action2 = (el, label, fn) => {
+var action3 = (el, label, fn) => {
   const b = el.createEl("button", { text: label });
-  b.onclick = () => Promise.resolve().then(fn).catch((e) => new import_obsidian7.Notice(e.message));
+  b.onclick = () => Promise.resolve().then(fn).catch((e) => new import_obsidian8.Notice(e.message));
   return b;
 };
 var NoteEstimates = class {
@@ -10500,15 +11205,15 @@ var NoteEstimates = class {
   }
   async sync(context) {
     const { file, block: block2 } = context, { entries, completed } = parseNoteEstimate(block2.source, this.plugin.config.areas), old = this.find(file.path);
-    const activity2 = completed !== void 0;
-    if (old && !old.archived && Boolean(old.activity) === activity2 && (!activity2 || old.completed === completed) && JSON.stringify(old.entries) === JSON.stringify(entries)) return;
+    const activity3 = completed !== void 0;
+    if (old && !old.archived && Boolean(old.activity) === activity3 && (!activity3 || old.completed === completed) && JSON.stringify(old.entries) === JSON.stringify(entries)) return;
     await this.plugin.change(() => {
       var _a;
       const notes = (_a = this.plugin.config).noteEstimates ?? (_a.noteEstimates = {});
       const preferred = "note:" + encodeURIComponent(this.vault) + "/" + encodeURIComponent(file.path);
       const id = old?.id || (notes[preferred] ? preferred + "/" + uid() : preferred);
       const note = notes[id] = { ...old, ...!old ? this.plugin.noteFlags?.[file.path] : {}, id, vault: this.vault, path: file.path, title: file.basename, entries, archived: false, completed: old?.completed || !old && this.plugin.noteFlags?.[file.path]?.completed || false };
-      if (activity2) {
+      if (activity3) {
         note.activity = true;
         if (note.completed !== completed) {
           const live = completed ? this.liveProgress(note, this.totals(false)) : void 0;
@@ -10542,7 +11247,7 @@ var NoteEstimates = class {
       const group = groups.get(key2) || [];
       group.push(s);
       groups.set(key2, group);
-      if (s.finished || s.linkedNotes?.length || s.noteEstimateId || sessionBounds(s).start <= /* @__PURE__ */ new Date()) occupied.add(key2);
+      if (s.finished || s.members?.length || s.linkedNotes?.length || s.noteEstimateId || sessionBounds(s).start <= /* @__PURE__ */ new Date()) occupied.add(key2);
     }
     return [...groups].filter(([key2]) => !occupied.has(key2)).map(([, sessions]) => sessions).sort((a, b) => sessionBounds(a[0]).start - sessionBounds(b[0]).start);
   }
@@ -10558,13 +11263,13 @@ var NoteEstimates = class {
     return this.plugin.config.areas.filter((area) => note.entries.some((entry) => matchesArea(entry, { area: area.name, areaId: area.id })));
   }
   renderPlanAction(parent, note, areas, day) {
-    action2(parent, "Pianifica nota", () => this.planNote(note, areas, day || localDateString()));
+    action3(parent, "Pianifica nota", () => this.planNote(note, areas, day || localDateString()));
   }
   async planNote(note, areas, day = localDateString()) {
     if (!areas.length) throw Error("Nessuna area disponibile per questa nota.");
     const daily = this.plugin.daily;
     let info = await daily.dayBudgets(day);
-    const modal = new import_obsidian7.Modal(this.plugin.app);
+    const modal = new import_obsidian8.Modal(this.plugin.app);
     modal.onOpen = () => {
       modal.contentEl.createEl("h2", { text: "Pianifica nota" });
       const form = modal.contentEl.createEl("form", { cls: "tempvs-form" });
@@ -10658,7 +11363,7 @@ var NoteEstimates = class {
             else await this.plugin.assignTime({ area: chosen.name, areaId: chosen.id, minutes: amount }, target, { path: note.path, label: note.title }, true);
           }
           modal.close();
-          new import_obsidian7.Notice("Nota collegata alla giornata del " + target + ".");
+          new import_obsidian8.Notice("Nota collegata alla giornata del " + target + ".");
         } catch (e) {
           error.textContent = e.message;
           date.disabled = select.disabled = session.disabled = false;
@@ -10688,7 +11393,7 @@ var NoteEstimates = class {
   }
   render(parent, note, day = localDateString(), panel = false, totals = this.progressTotals()) {
     const p = this.progress(note, totals), box = parent.createDiv({ cls: "tempvs-estimate" });
-    if (panel) action2(box, note.title, () => this.plugin.app.workspace.openLinkText(note.path, "", false));
+    if (panel) action3(box, note.title, () => this.plugin.app.workspace.openLinkText(note.path, "", false));
     const names = [...new Set(note.entries.map((entry) => entry.area).filter(Boolean))];
     const time2 = note.activity ? compactEstimateTime(p.done) + "/" + compactEstimateTime(p.estimated) : "Tempo in daily " + estimateTime(p.done) + " su " + estimateTime(p.estimated);
     box.createEl("p", { text: (names.join(" / ") || "Tutte le aree") + " \xB7 " + time2 });
@@ -10700,7 +11405,7 @@ var NoteEstimates = class {
     if (!note.completed && area) this.renderPlanAction(actions, note, areas, day);
     const menu = actions.createEl("details", { cls: "tempvs-estimate-menu" });
     menu.createEl("summary", { text: "\u22EF", attr: { "aria-label": "Azioni studio" } });
-    if (!note.completed && area) action2(menu, "Avvia " + area.name, () => this.start(note, { area: area.name, areaId: area.id, minutes: choices.minutes || 30 }));
+    if (!note.completed && area) action3(menu, "Avvia " + area.name, () => this.start(note, { area: area.name, areaId: area.id, minutes: choices.minutes || 30 }));
     if (!note.completed) {
       if (areas.length > 1) {
         const select = menu.createEl("select", { attr: { "aria-label": "Area di avvio" } });
@@ -10718,14 +11423,14 @@ var NoteEstimates = class {
         const minutes2 = input.valueAsNumber;
         if (!Number.isInteger(minutes2) || minutes2 < 1 || minutes2 > 1439) {
           input.value = String(choices.minutes || 30);
-          new import_obsidian7.Notice("Scegli da 1 a 1439 minuti.");
+          new import_obsidian8.Notice("Scegli da 1 a 1439 minuti.");
           return;
         }
         choices.minutes = minutes2;
         this.preferences.set(note.id, choices);
       };
     }
-    action2(menu, note.completed ? "Riapri attivit\xE0" : "Segna completata", () => {
+    action3(menu, note.completed ? "Riapri attivit\xE0" : "Segna completata", () => {
       if (note.activity) return this.plugin.daily.toggleActivity(note.path, !note.completed);
       return this.plugin.change(() => {
         const current = this.plugin.config.noteEstimates[note.id];
@@ -10744,7 +11449,7 @@ var NoteEstimates = class {
     parent.createEl("h4", { text: "Note e stime" });
     for (const [path, seconds] of totals.legacy) if (!estimatedPaths.has(path)) {
       const row2 = parent.createDiv();
-      action2(row2, path.split("/").pop().replace(/\.md$/i, ""), () => this.plugin.app.workspace.openLinkText(path, "", false));
+      action3(row2, path.split("/").pop().replace(/\.md$/i, ""), () => this.plugin.app.workspace.openLinkText(path, "", false));
       row2.createSpan({ text: " \xB7 " + estimateTime(seconds) });
     }
     for (const note of notes) {
@@ -10764,13 +11469,13 @@ var NoteEstimates = class {
     select.createEl("option", { value: "", text: "Solo area \xB7 nessuna nota" });
     for (const n of notes) select.createEl("option", { value: n.id, text: n.title + (n.completed ? " (completata)" : "") });
     select.value = session.noteEstimateId || "";
-    select.onchange = () => this.assign(session.id, select.value).catch((e) => new import_obsidian7.Notice(e.message));
+    select.onchange = () => this.assign(session.id, select.value).catch((e) => new import_obsidian8.Notice(e.message));
   }
 };
 
 // obsidian/daily-planner-modal.js
-var import_obsidian8 = require("obsidian");
-var DailyPlannerModal = class extends import_obsidian8.Modal {
+var import_obsidian9 = require("obsidian");
+var DailyPlannerModal = class extends import_obsidian9.Modal {
   constructor(controller, file) {
     super(controller.plugin.app);
     this.controller = controller;
@@ -10817,7 +11522,7 @@ var DailyPlannerModal = class extends import_obsidian8.Modal {
         if (end.value && !start.value) throw Error("Indica anche l\u2019orario di inizio.");
         await controller.appendPlannerRow(file, row2(), area.value);
         this.close();
-        new import_obsidian8.Notice("Riga aggiunta alla nota quotidiana.");
+        new import_obsidian9.Notice("Riga aggiunta alla nota quotidiana.");
       } catch (e) {
         error.textContent = e.message;
       } finally {
@@ -10904,7 +11609,7 @@ function archivedLinkResolver(files, estimates, vaultName) {
 }
 
 // obsidian/daily-blocks.js
-var import_obsidian9 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 function newDailyPlanIds(plan, state) {
   const existing = new Set(state.sessions.map((session) => session.id));
   if (plan.records) {
@@ -10991,7 +11696,7 @@ var DailyBlocks = class {
         this.plugin.refresh?.(true);
       }));
       this.plugin.registerEvent(vault.on("delete", (file) => {
-        this.plugin.estimates?.archive(file.path).catch((e) => new import_obsidian9.Notice(e.message));
+        this.plugin.estimates?.archive(file.path).catch((e) => new import_obsidian10.Notice(e.message));
       }));
       this.plugin.registerEvent(vault.on("rename", (file, oldPath) => {
         const newPath = file.path;
@@ -10999,14 +11704,14 @@ var DailyBlocks = class {
           this.plugin.taskSync.files.delete(path);
           this.plugin.taskSync.schedule(newPath + path.slice(oldPath.length));
         }
-        this.queue(() => this.moveReferences(oldPath, newPath)).catch((e) => new import_obsidian9.Notice("TEMPVS: " + e.message));
+        this.queue(() => this.moveReferences(oldPath, newPath)).catch((e) => new import_obsidian10.Notice("TEMPVS: " + e.message));
       }));
     }
     if (vault?.on) this.plugin.registerEvent(vault.on("create", (file) => {
       if (file.extension === "md") {
         this.schedule(file.path);
         this.plugin.taskSync?.schedule(file.path);
-        this.queue(() => this.syncLedgers()).catch((error) => new import_obsidian9.Notice(error.message));
+        this.queue(() => this.syncLedgers()).catch((error) => new import_obsidian10.Notice(error.message));
       }
     }));
     const cache = this.plugin.app.metadataCache;
@@ -11024,13 +11729,13 @@ var DailyBlocks = class {
       try {
         new DailyPlannerModal(this, await this.plannerTarget()).open();
       } catch (error) {
-        new import_obsidian9.Notice(error.message);
+        new import_obsidian10.Notice(error.message);
       }
     } });
     this.plugin.addCommand({ id: "insert-daily-plan", name: "Inserisci blocco TEMPVS nella nota", editorCallback: (editor) => editor.replaceSelection("```TEMPVS\n\n```\n") });
     this.plugin.app.workspace.onLayoutReady?.(() => {
       this.ready = this.initialize().catch((error) => {
-        new import_obsidian9.Notice("TEMPVS: " + error.message);
+        new import_obsidian10.Notice("TEMPVS: " + error.message);
         throw error;
       });
       this.ready.catch(() => {
@@ -11043,7 +11748,7 @@ var DailyBlocks = class {
     const binding = Object.values(this.bindings).find((entry) => entry.date === date);
     const settings = internalPlugins?.getPluginById("daily-notes")?.instance?.options || {};
     const format = settings.format || "YYYY-MM-DD";
-    const name = (0, import_obsidian9.moment)?.(date, "YYYY-MM-DD", true)?.format?.(format) || date;
+    const name = (0, import_obsidian10.moment)?.(date, "YYYY-MM-DD", true)?.format?.(format) || date;
     const path = [settings.folder, name + ".md"].filter(Boolean).join("/").replace(/^\/+|\/+(?=\/)/g, "");
     const activeMatches = active?.extension === "md" && (active.basename === date || active.basename === name.split("/").at(-1));
     const cached = this.allocationsByDay.get(date)?.[0]?.file;
@@ -11076,7 +11781,7 @@ var DailyBlocks = class {
     const areas = this.plugin.state.defaults.simple.areas;
     const append = transform || ((text) => rows.reduce((out, row2) => {
       const block2 = findDailyBlocks(out)[0];
-      if (row2.start && row2.note?.label?.startsWith("\u231A ") && block2?.source.trim() && !isRegister(block2.source, areas)) {
+      if (row2.start && row2.note?.seconds == null && row2.note?.label?.startsWith("\u231A ") && block2?.source.trim() && !isRegister(block2.source, areas)) {
         return replaceDailyBlock(out, block2, block2.source + "\n" + legacyRow(row2.area, row2.minutes, row2.start, row2.dayOffset, [row2.note], row2.cycleMinutes, row2.focusMinutes, row2.customBreakMinutes));
       }
       if (!respectBudget) return appendUnifiedAllocation(out, row2, areas);
@@ -11097,9 +11802,9 @@ var DailyBlocks = class {
         }
         const template = settings.template && (this.plugin.app.metadataCache?.getFirstLinkpathDest?.(settings.template, "") || vault.getAbstractFileByPath(settings.template));
         const initial = template?.extension === "md" ? await vault.read(template) : "";
-        const day = (0, import_obsidian9.moment)?.(allocation.date, "YYYY-MM-DD", true);
+        const day = (0, import_obsidian10.moment)?.(allocation.date, "YYYY-MM-DD", true);
         const title = path.split("/").at(-1).slice(0, -3);
-        const body = initial.replace(/{{title}}/gi, () => title).replace(/{{date(?::([^}]+))?}}/gi, (_all, format) => day?.format?.(format || "YYYY-MM-DD") || allocation.date).replace(/{{time(?::([^}]+))?}}/gi, (all, format) => (0, import_obsidian9.moment)?.()?.format?.(format || "HH:mm") || all);
+        const body = initial.replace(/{{title}}/gi, () => title).replace(/{{date(?::([^}]+))?}}/gi, (_all, format) => day?.format?.(format || "YYYY-MM-DD") || allocation.date).replace(/{{time(?::([^}]+))?}}/gi, (all, format) => (0, import_obsidian10.moment)?.()?.format?.(format || "HH:mm") || all);
         markdown2 = append(body);
         this.validateAllocationSource(markdown2, allocation.date, path, respectBudget ? allocation.area : null);
         file2 = await vault.create(path, markdown2);
@@ -11117,7 +11822,7 @@ var DailyBlocks = class {
       await this.syncFile(file.path);
     } catch (error) {
       this.schedule(file.path);
-      new import_obsidian9.Notice("Assegnazione salvata. Sincronizzazione TEMPVS: " + error.message);
+      new import_obsidian10.Notice("Assegnazione salvata. Sincronizzazione TEMPVS: " + error.message);
     }
   }
   validateAllocationSource(markdown2, date, path, area) {
@@ -11143,7 +11848,19 @@ var DailyBlocks = class {
       if (context?.date !== entry.date || !blockId || lines?.[entry.index] !== entry.raw)
         throw Error("L\u2019assegnazione \xE8 cambiata. Riapri la giornata e riprova.");
       const simple = timeFirstRow(entry.raw);
-      if (simple) {
+      if (entry.members && start) {
+        const row2 = { ...entry, start, sessionId: entry.id };
+        const instant = /* @__PURE__ */ new Date(entry.date + "T" + start);
+        lines[entry.index] = sessionLine(row2, {
+          timerStartedAt: instant.toISOString(),
+          timerEndsAt: new Date(+instant + entry.minutes * 6e4).toISOString(),
+          date: entry.date,
+          start,
+          end: start,
+          cycleMinutes: entry.cycleMinutes,
+          workMinutes: entry.focusMinutes
+        }, entry.date);
+      } else if (simple) {
         const rows = [];
         if (start) rows.push([start, (simple.repeated ? "1x" : "") + simple.duration, simple.links].filter(Boolean).join(" "));
         if (simple.count > 1) rows.push([simple.count - 1 + "x" + simple.duration, simple.links].filter(Boolean).join(" "));
@@ -11213,7 +11930,7 @@ var DailyBlocks = class {
           this.plugin.allocations = this.plugin.allocations.filter((item) => item.id !== entry.id);
         });
       } catch (error) {
-        new import_obsidian9.Notice("TEMPVS: assegnazione del " + entry.date + " ancora da trasferire. " + error.message);
+        new import_obsidian10.Notice("TEMPVS: assegnazione del " + entry.date + " ancora da trasferire. " + error.message);
       }
     }
   }
@@ -11223,11 +11940,11 @@ var DailyBlocks = class {
     const format = settings.format || "YYYY-MM-DD";
     const active = workspace.getActiveFile?.();
     if (active?.extension === "md") {
-      if (this.bindingId(active.path) || (0, import_obsidian9.moment)(active.basename, format, true).isValid() || /^\d{4}-\d\d-\d\d$/.test(active.basename)) return active;
+      if (this.bindingId(active.path) || (0, import_obsidian10.moment)(active.basename, format, true).isValid() || /^\d{4}-\d\d-\d\d$/.test(active.basename)) return active;
       const context = await this.context(active.path).catch(() => null);
       if (context?.date) return active;
     }
-    const today2 = (0, import_obsidian9.moment)();
+    const today2 = (0, import_obsidian10.moment)();
     const binding = Object.values(this.bindings).find((b) => b.date === today2.format("YYYY-MM-DD"));
     const path = binding?.path || [settings.folder, today2.format(format) + ".md"].filter(Boolean).join("/").replace(/^\/+|\/+(?=\/)/g, "");
     const file = vault.getAbstractFileByPath(path);
@@ -11269,7 +11986,7 @@ var DailyBlocks = class {
       const next = appendAreaRow(markdown2, context?.block, area, row2, areas);
       const merged = findDailyBlocks(next)[0];
       if (!merged || !merged.source.split(/\r?\n/).includes(row2)) throw Error("Chiudi il blocco di codice aperto nella nota.");
-      const date = context?.date || resolveDailyDate("", file, { moment: import_obsidian9.moment, format: internalPlugins?.getPluginById("daily-notes")?.instance?.options?.format || "YYYY-MM-DD", frontmatter: metadataCache?.getFileCache(file)?.frontmatter });
+      const date = context?.date || resolveDailyDate("", file, { moment: import_obsidian10.moment, format: internalPlugins?.getPluginById("daily-notes")?.instance?.options?.format || "YYYY-MM-DD", frontmatter: metadataCache?.getFileCache(file)?.frontmatter });
       const id = this.bindingId(file.path) || blockIdentity(original) || uid2();
       this.validateBinding(id, file.path, date);
       const proposal = prepareDailyPlan({ source: merged.source, date, blockId: id, state: this.plugin.state, previousSource: this.bindings[id]?.source, protectedBlockIds: this.protectedBlocks(id) });
@@ -11290,7 +12007,7 @@ var DailyBlocks = class {
       await this.syncFile(file.path);
     } catch (error) {
       this.schedule(file.path);
-      new import_obsidian9.Notice("Riga salvata. Sincronizzazione TEMPVS: " + error.message);
+      new import_obsidian10.Notice("Riga salvata. Sincronizzazione TEMPVS: " + error.message);
     }
   }
   async moveReferences(oldPath, newPath) {
@@ -11311,7 +12028,7 @@ var DailyBlocks = class {
     const notes = (plugin.estimates?.notes || []).filter((n) => n.vault === plugin.estimates.vault && relocated(n.path) !== n.path);
     const records = [...plugin.state.sessions, ...plugin.state.history || []];
     const sourceOf = (r) => this.bindings[r.noteBlockId]?.path || "";
-    const changes = records.filter((r) => r.linkedNotes?.some((n) => move(n.path, sourceOf(r)) !== n.path));
+    const changes = records.filter((r) => [...r.members || [], ...r.linkedNotes || []].some((n) => move(n.path, sourceOf(r)) !== n.path));
     const allocations = (plugin.allocations || []).map((entry) => {
       if (!entry.note) return entry;
       const path = move(entry.note.path);
@@ -11323,7 +12040,7 @@ var DailyBlocks = class {
     try {
       await plugin.change(() => {
         if (allocationsChanged) plugin.allocations = allocations;
-        for (const r of changes) for (const n of r.linkedNotes) {
+        for (const r of changes) for (const n of [...r.members || [], ...r.linkedNotes || []]) {
           const path = move(n.path, sourceOf(r));
           if (n.path === n.label) n.label = path;
           n.path = path;
@@ -11446,7 +12163,7 @@ var DailyBlocks = class {
       try {
         if (/tempvs-assegnazioni/i.test(markdown2)) await this.migrateAllocationBlock(file);
       } catch (error) {
-        new import_obsidian9.Notice("TEMPVS: blocco precedente conservato in " + file.path + ". " + error.message);
+        new import_obsidian10.Notice("TEMPVS: blocco precedente conservato in " + file.path + ". " + error.message);
       }
       try {
         await this.syncFile(file.path, { force: true });
@@ -11456,7 +12173,7 @@ var DailyBlocks = class {
       }
     }
     this.indexing = false;
-    for (const [path, tasks] of this.plugin.taskSync?.files || []) if (tasks.some((t) => t.day)) this.plugin.taskSync.schedule(path);
+    for (const [path, tasks] of this.plugin.taskSync?.files || []) if (tasks.some((t) => t.day || t.id && t.seconds != null)) this.plugin.taskSync.schedule(path);
     await this.plugin.persist?.();
     await this.syncLedgers();
     this.plugin.refresh?.(true);
@@ -11490,12 +12207,12 @@ var DailyBlocks = class {
       if (!file.path.startsWith(prefix)) return null;
       const name = file.path.slice(prefix.length, -3), format = options.format || "YYYY-MM-DD";
       if (format === "YYYY-MM-DD") return validDay(name) ? name : null;
-      const parsed = (0, import_obsidian9.moment)?.(name, format, true);
+      const parsed = (0, import_obsidian10.moment)?.(name, format, true);
       return parsed?.isValid() ? parsed.format("YYYY-MM-DD") : null;
     }
     try {
       return resolveDailyDate("", file, {
-        moment: import_obsidian9.moment || globalThis.moment,
+        moment: import_obsidian10.moment || globalThis.moment,
         format: this.plugin.app.internalPlugins?.getPluginById("daily-notes")?.instance?.options?.format || "YYYY-MM-DD",
         frontmatter: void 0
       });
@@ -11755,13 +12472,44 @@ var DailyBlocks = class {
       const interval = Number.isInteger(row2) && dailyInterval(lines[row2]);
       if (!Number.isInteger(row2) || siblings.length > 1 && !interval) throw Error("Scegli una fascia su una riga individuale.");
       const scope = lines.slice(0, row2).reverse().map((line) => matchBudgetHeading(line, this.plugin.state.defaults.simple.areas)).find(Boolean);
-      const { rows } = splitRows(session, binding.date, clock5, scope?.name.toLowerCase() === session.area.toLowerCase(), Boolean(scope?.plain || scope?.duration || interval?.count));
+      const { rows, cut } = splitRows(session, binding.date, clock5, scope?.name.toLowerCase() === session.area.toLowerCase(), Boolean(scope?.plain || scope?.duration || interval?.count));
+      if (session.members) {
+        const { start, end } = sessionBounds(session);
+        const lengths = [(+cut - +start) / 1e3, (+end - +cut) / 1e3], parts = distributeParts(session, lengths);
+        for (const [i, from] of [start, cut].entries()) {
+          const record = { ...siblings.find((h) => h.sessionId === sessionId), sessionId: i ? uid2() : sessionId, minutes: lengths[i] / 60, members: parts[i] };
+          rows[i] = sessionLine(record, { ...session, timerStartedAt: from.toISOString(), cycleMinutes: Math.min(lengths[i] / 60, session.cycleMinutes || lengths[i] / 60) }, binding.date);
+        }
+      }
       const at = siblings.findIndex((h) => h.sessionId === sessionId);
       const replacement = siblings.flatMap((h, i) => i === at ? rows : [intervalRow(h.start, h.end, true, h.date !== binding.date, h.linkedNotes)]);
       lines.splice(row2, 1, ...replacement);
       const source = lines.join("\n");
       const plan = prepareDailyPlan({ source, date: binding.date, blockId: id, state: this.plugin.state, previousSource: binding.source, protectedBlockIds: this.protectedBlocks(id) });
       await this.commit({ ...ctx, ...plan, originalSource: binding.source, preserveSource: true, split: { id: sessionId, row: row2 + at } });
+    });
+  }
+  async syncMemberEstimate(task) {
+    const key2 = task.path + "#^" + task.id, byId = new Map(this.plugin.state.sessions.map((s) => [s.id, s]));
+    const updates = /* @__PURE__ */ new Map();
+    for (const row2 of this.plugin.state.history) {
+      const m = membersOf(row2).find((m2) => m2.path === key2);
+      if (!m || m.portion || !editable(row2, byId.get(row2.sessionId)) || !row2.members && task.seconds == null) continue;
+      if (task.area && task.area.toLowerCase() !== row2.area.toLowerCase()) throw Error("Conflitto di area nella sessione condivisa.");
+      const label = "\u231A " + task.title.replace(/[\[\]|\r\n]/g, " ").trim();
+      if (m.seconds === task.seconds && m.label === label) continue;
+      const list = updates.get(row2.registerBlock) || [];
+      list.push({ row: row2, label });
+      updates.set(row2.registerBlock, list);
+    }
+    for (const [id, list] of updates) await memberEdit(this, id, this.bindings[id]?.source, (update) => {
+      for (const { row: row2, label } of list) update(row2.sessionId, (draft) => {
+        const m = draft.members.find((m2) => m2.path === key2);
+        if (m) {
+          m.seconds = task.seconds;
+          m.label = label;
+        }
+      });
     });
   }
   moveTimes(changes) {
@@ -11840,10 +12588,12 @@ var DailyBlocks = class {
             continue;
           }
           const wiki2 = links.map((n) => "[[" + n.path + (n.label && n.label !== n.path ? "|" + n.label : "") + "]]").join(" ");
-          const original = lines[index];
+          const original = bareSessionRow(lines[index]).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "");
           if (/\[\[[^\]]+\]\]/.test(original)) lines[index] = original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g, () => wiki2);
           else if (/^\s*-/.test(original)) lines[index] = original.replace(/^(\s*-\s*)/, (_, prefix) => prefix + wiki2 + " ");
           else lines[index] = original + " " + wiki2;
+          if (row2.members) lines[index] = withMembers(lines[index], sessionId, row2.members, row2.locked);
+          else if (binding.source.split(/\r?\n/)[index].includes("<!-- tempvs-allocation:slot-")) lines[index] += " <!-- tempvs-allocation:slot-" + sessionId + " -->";
         }
       }
       const source = lines.filter((line) => line !== null).join("\n");
@@ -11946,7 +12696,7 @@ var DailyBlocks = class {
     this.children.clear();
   }
 };
-var DailyBlock = class extends import_obsidian9.MarkdownRenderChild {
+var DailyBlock = class extends import_obsidian10.MarkdownRenderChild {
   constructor(el, controller, ctx, source) {
     super(el);
     this.controller = controller;
@@ -12005,8 +12755,10 @@ var DailyBlock = class extends import_obsidian9.MarkdownRenderChild {
           code.createSpan({ text: "Google Calendar \xB7 " + calendar[1] + " \xB7 " + calendar[2] });
           continue;
         }
-        renderSyntaxLine(code, line.replace(/\s+<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/, ""), this.controller.plugin.config.areas, (target, newLeaf) => this.controller.plugin.app.workspace.openLinkText(target, this.ctx.sourcePath, newLeaf).catch((e) => new import_obsidian9.Notice(e.message)));
+        renderSyntaxLine(code, bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/, ""), this.controller.plugin.config.areas, (target, newLeaf) => this.controller.plugin.app.workspace.openLinkText(target, this.ctx.sourcePath, newLeaf).catch((e) => new import_obsidian10.Notice(e.message)));
         const caption = taskCaption(this.controller.plugin, records.find((r) => r.sourceRow === index)?.linkedNotes?.[0]);
+        const members = records.find((r) => r.sourceRow === index)?.members;
+        if (members?.length) code.createEl("small", { text: " \u21B3 " + members.map((m) => m.label).join(" \xB7 ") });
         if (caption) code.createEl("small", { text: " \u21B3 " + caption });
         const heading = matchBudgetHeading(line, areas);
         if (heading?.plain) {
@@ -12058,13 +12810,13 @@ var DailyBlock = class extends import_obsidian9.MarkdownRenderChild {
 };
 
 // obsidian/main.js
-var import_obsidian12 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 
 // obsidian/cloud-adapter.js
-var import_obsidian10 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 function confirmTempvs(app, title, description) {
   return new Promise((resolve) => {
-    class Confirmation extends import_obsidian10.Modal {
+    class Confirmation extends import_obsidian11.Modal {
       onOpen() {
         this.setTitle(title);
         this.contentEl.createEl("p", { text: description });
@@ -12353,9 +13105,9 @@ var FocusEndChime = class {
 var VIEW_TYPE = "tempvs-timer";
 var ZERO = () => normalizeArchive({ sessions: [] });
 var uuid = () => globalThis.crypto?.randomUUID?.() || String(Date.now()) + "-" + Math.random().toString(36).slice(2);
-var button = (parent, label, action3) => {
+var button = (parent, label, action4) => {
   const el = parent.createEl("button", { text: label });
-  el.addEventListener("click", () => Promise.resolve().then(action3).catch((e) => new import_obsidian12.Notice(e.message)));
+  el.addEventListener("click", () => Promise.resolve().then(action4).catch((e) => new import_obsidian13.Notice(e.message)));
   return el;
 };
 var today = () => localDateString();
@@ -12365,16 +13117,16 @@ var shiftDate = (value, change) => {
   d.setDate(d.getDate() + change);
   return localDateString(d);
 };
-var iconButton = (parent, icon, label, action3) => {
+var iconButton = (parent, icon, label, action4) => {
   const el = parent.createEl("button", { cls: "tempvs-icon-button", attr: { "aria-label": label, "title": label } });
-  (0, import_obsidian12.setIcon)(el, icon);
-  el.addEventListener("click", () => Promise.resolve().then(action3).catch((e) => new import_obsidian12.Notice(e.message)));
+  (0, import_obsidian13.setIcon)(el, icon);
+  el.addEventListener("click", () => Promise.resolve().then(action4).catch((e) => new import_obsidian13.Notice(e.message)));
   return el;
 };
 var setPanel = (el, show) => {
   el.hidden = !show;
 };
-var TempvsView = class extends import_obsidian12.ItemView {
+var TempvsView = class extends import_obsidian13.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -12406,7 +13158,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
     }
   }
   loadAllocations() {
-    this.plugin.daily.loadAllocations(this.day).catch((error) => new import_obsidian12.Notice(error.message));
+    this.plugin.daily.loadAllocations(this.day).catch((error) => new import_obsidian13.Notice(error.message));
   }
   async onClose() {
     this.visibilityObserver?.disconnect();
@@ -12511,7 +13263,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
       form.dataset.busy = "true";
       const submit = form.querySelector('[type="submit"]');
       submit.disabled = true;
-      plugin.start(area.value, Number(gross.value), Number(focus.value), pause.value === "" ? void 0 : Number(pause.value)).then(() => this.togglePanel(null, true)).catch((err) => new import_obsidian12.Notice(err.message)).finally(() => {
+      plugin.start(area.value, Number(gross.value), Number(focus.value), pause.value === "" ? void 0 : Number(pause.value)).then(() => this.togglePanel(null, true)).catch((err) => new import_obsidian13.Notice(err.message)).finally(() => {
         delete form.dataset.busy;
         submit.disabled = false;
       });
@@ -12584,7 +13336,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
         updatePlanMode();
         this.togglePanel(null, true);
         this.selectDay(date);
-      }).catch((err) => new import_obsidian12.Notice(err.message)).finally(() => {
+      }).catch((err) => new import_obsidian13.Notice(err.message)).finally(() => {
         delete plan.dataset.busy;
         submit.disabled = false;
       });
@@ -12596,15 +13348,15 @@ var TempvsView = class extends import_obsidian12.ItemView {
     const soundChoice = sounds.createEl("select", { cls: "tempvs-sound-choice", attr: { "aria-label": "Rumore ambientale" } });
     for (const [value, label] of [["white", "Rumore bianco"], ["brown", "Rumore marrone"], ["rain", "Pioggia"], ["fire", "Caminetto"]]) soundChoice.createEl("option", { value, text: label });
     soundChoice.value = plugin.audioKind;
-    soundChoice.addEventListener("change", () => void plugin.selectAmbient(soundChoice.value).catch((e) => new import_obsidian12.Notice(e.message)));
+    soundChoice.addEventListener("change", () => void plugin.selectAmbient(soundChoice.value).catch((e) => new import_obsidian13.Notice(e.message)));
     const soundVolume = sounds.createDiv({ cls: "tempvs-sound-volume" });
     soundVolume.createEl("label", { text: "Volume", attr: { for: "tempvs-volume" } });
     const slider = soundVolume.createEl("input", { cls: "tempvs-volume-slider", attr: { type: "range", id: "tempvs-volume", min: "0", max: "100", step: "1", "aria-label": "Volume audio" } });
     slider.value = String(plugin.audioVolume);
     slider.addEventListener("input", () => plugin.adjustAmbientVolume(Number(slider.value)));
-    slider.addEventListener("change", () => void plugin.persist().catch((e) => new import_obsidian12.Notice(e.message)));
+    slider.addEventListener("change", () => void plugin.persist().catch((e) => new import_obsidian13.Notice(e.message)));
     const soundToggle = sounds.createEl("button", { cls: "tempvs-sound-toggle mod-cta", text: "Avvia suono" });
-    soundToggle.addEventListener("click", () => void plugin.toggleAmbient().catch((e) => new import_obsidian12.Notice(e.message)));
+    soundToggle.addEventListener("click", () => void plugin.toggleAmbient().catch((e) => new import_obsidian13.Notice(e.message)));
     sounds.createDiv({ cls: "tempvs-sound-status", attr: { role: "status", "aria-live": "polite" } });
     const volumeValue = soundVolume.createEl("output", { text: slider.value + "%", "attr": { "aria-label": "Volume selezionato" } });
     slider.addEventListener("input", () => {
@@ -12703,7 +13455,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
       const link = row2.createEl("a", { cls: "internal-link tempvs-session-resource", text: label, attr: { href: note.path, title: note.path } });
       link.addEventListener("click", (event) => {
         event.preventDefault();
-        void this.plugin.app.workspace.openLinkText(note.path, source, event.metaKey || event.ctrlKey).catch((e) => new import_obsidian12.Notice(e.message));
+        void this.plugin.app.workspace.openLinkText(note.path, source, event.metaKey || event.ctrlKey).catch((e) => new import_obsidian13.Notice(e.message));
       });
       if (task) row2.createEl("small", { cls: "tempvs-task-caption", text: "\u21B3 " + taskCaption(this.plugin, note) });
       if (index > 0) iconButton(row2, "arrow-up", "Rendi principale " + label, () => this.plugin.setSessionNote(ids, "", { primaryPath: note.path }));
@@ -12797,6 +13549,10 @@ var TempvsView = class extends import_obsidian12.ItemView {
       if (s.dailyRetired || s.manualSuperseded) return false;
       return s.date === this.day || this.day === today() && sessionBounds(s).start <= now && sessionBounds(s).end > now;
     }).sort((a, b) => sessionBounds(a).start - sessionBounds(b).start);
+    const block2 = Object.keys(plugin.dailyNotes || {}).find((id) => plugin.dailyNotes[id] === binding);
+    const rows = new Map((block2 ? dayRecords(plugin, block2) : []).map((r) => [r.sessionId, r]));
+    if (binding && sessions.length) button(list, "Alterna le sessioni della giornata", () => alternateModal(plugin, this.day));
+    if (plugin.daily.lastAutoOrder?.day === this.day) button(list, "Annulla alternanza", () => undoAlternate(plugin));
     orderControls(list, this, sessions);
     const expanded = this.expandedGroups ?? (this.expandedGroups = /* @__PURE__ */ new Set());
     const timeline = registered.map((record) => ({
@@ -12832,6 +13588,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
         row2.createEl("td", { text: record.area });
         row2.createEl("td", { text: record.end ? record.start + "\u2013" + record.end : record.start || "\u2014" });
         const cell = row2.createEl("td"), note = record.linkedNotes[0];
+        if (record.members) sessionTasks(cell, plugin, record, block2, null, this);
         if (note) button(cell, note.label, () => plugin.app.workspace.openLinkText(note.path, plugin.dailyNotes[record.registerBlock]?.path || "", false));
         else cell.textContent = "\u2014";
         row2.createEl("td", { text: readableDuration(Math.round(record.minutes * 60)) });
@@ -12851,6 +13608,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
       const done = group.sessions.filter((s) => s.finished || sessionBounds(s).end <= now).length;
       info.createEl("small", { cls: "tempvs-muted", text: `${ids.length} ${ids.length === 1 ? "sessione" : "sessioni"} \xB7 ${durationLabel((end - start) / 6e4)} \xB7 ${done} concluse` + (current ? " \xB7 " + (current.paused ? "Focus sospeso" : "In corso") : "") });
       this.renderSessionNotes(info, group.notes, first, ids);
+      if (ids.length === 1) sessionTasks(item, plugin, rows.get(first.id), block2, first, this);
       if (ids.length > 1) {
         const detail = info.createEl("details", { cls: "tempvs-session-cycles" });
         const key2 = ids.join("|");
@@ -12866,6 +13624,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
           const gross = Math.round(s.cycleMinutes * 60), focus = Math.round(gross * 5 / 6);
           row2.createEl("span", { text: preciseClock(start2) + "\u2013" + preciseClock(end2) + " \xB7 " + (s.finished || end2 <= now ? "Conclusa" : s.id === active?.id ? "In corso" : "Programmata") + (s.cycleMinutes ? " \xB7 " + readableDuration(focus) + " focus / " + readableDuration(gross - focus) + " pausa" : "") });
           this.renderSessionNotes(row2, group.notes, s, [s.id]);
+          sessionTasks(row2, plugin, rows.get(s.id), block2, s, this);
           if (!s.finished && start2 > now) iconButton(row2, "trash-2", "Elimina sessione " + preciseClock(start2), () => plugin.removeSession(s.id));
         }
       } else if (!first.finished && sessionBounds(first).start > now) {
@@ -12876,7 +13635,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
     if (byArea.size) {
       list.createEl("p", { text: "Sessioni per area \xB7 " + [...byArea].map(([area2, seconds]) => area2 + " " + readableDuration(seconds)).join(" \xB7 ") });
     }
-    if (sessions.some((s) => taskTarget(s.linkedNotes?.[0])) || registered.some((r) => taskTarget(r.linkedNotes?.[0]))) {
+    if (sessions.some((s) => s.members?.length || taskTarget(s.linkedNotes?.[0])) || registered.some((r) => taskTarget(r.linkedNotes?.[0]))) {
       for (const area2 of byArea.keys()) list.createEl("small", { text: area2 + " \xB7 svolto " + readableDuration(plugin.taskSync.totals(null, area2, this.day)) });
     }
     if (chronological > 0) {
@@ -12889,6 +13648,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
       heading.createEl("strong", { text: allocation.area + " \xB7 " + label });
       if (!allocation.budgetSession) iconButton(heading, "trash-2", "Elimina tempo assegnato", () => plugin.removeAllocation(allocation));
       const links = item.createDiv({ cls: "tempvs-allocation-links" });
+      if (allocation.unified) sessionTasks(item, plugin, rows.get(allocation.id), block2, null, this);
       if (allocation.budgetSession) button(links, "Collega nota", () => new SessionNotePicker(plugin.app, (link) => plugin.daily.takeBudgetSession(allocation.file, allocation.date, allocation.area, allocation.seconds, { link }), plugin.taskSync).open());
       if (allocation.note) {
         const note = button(links, allocation.note.label, () => plugin.app.workspace.openLinkText(allocation.note.path, allocation.file?.path || "", false));
@@ -12911,7 +13671,7 @@ var TempvsView = class extends import_obsidian12.ItemView {
         try {
           await plugin.scheduleAllocation(allocation, time2.value);
         } catch (error) {
-          new import_obsidian12.Notice(error.message);
+          new import_obsidian13.Notice(error.message);
         } finally {
           submit.disabled = false;
         }
@@ -12919,13 +13679,13 @@ var TempvsView = class extends import_obsidian12.ItemView {
     }
     if (!events.length && !sessions.length && !registered.length && !budgets.length && !plugin.allocatedOn(this.day).length) {
       const empty = list.createDiv({ cls: "tempvs-empty" });
-      (0, import_obsidian12.setIcon)(empty.createDiv({ cls: "tempvs-empty-icon" }), "calendar-check");
+      (0, import_obsidian13.setIcon)(empty.createDiv({ cls: "tempvs-empty-icon" }), "calendar-check");
       empty.createEl("strong", { text: "Spazio per i tuoi progetti" });
       empty.createEl("p", { text: "Nessuna sessione in agenda. Avvia un focus o pianifica un momento per questa giornata." });
     }
   }
 };
-var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
+var TempvsSettings = class extends import_obsidian13.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -12935,8 +13695,8 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
     const open = new Set([...el.querySelectorAll("details[open]")].map((item) => item.dataset.section));
     el.empty();
     el.createEl("h2", { text: "TEMPVS \u2014 Impostazioni" });
-    new import_obsidian12.Setting(el).setName("Modalit\xE0 e-ink").setDesc("Su questo dispositivo, il conto alla rovescia si aggiorna solo nel pannello visibile. Con Obsidian aperto ricevi un avviso a inizio sessione, pausa e ripresa.").addToggle((t) => t.setValue(this.plugin.eink).onChange((value) => this.plugin.setEink(value)));
-    new import_obsidian12.Setting(el).setName("Avvisi sonori").setDesc("Segnale udibile ai cambi tra concentrazione e pausa, quando Obsidian \xE8 in primo piano.").addToggle((t) => t.setValue(this.plugin.chimeEnabled).onChange(async (value) => {
+    new import_obsidian13.Setting(el).setName("Modalit\xE0 e-ink").setDesc("Su questo dispositivo, il conto alla rovescia si aggiorna solo nel pannello visibile. Con Obsidian aperto ricevi un avviso a inizio sessione, pausa e ripresa.").addToggle((t) => t.setValue(this.plugin.eink).onChange((value) => this.plugin.setEink(value)));
+    new import_obsidian13.Setting(el).setName("Avvisi sonori").setDesc("Segnale udibile ai cambi tra concentrazione e pausa, quando Obsidian \xE8 in primo piano.").addToggle((t) => t.setValue(this.plugin.chimeEnabled).onChange(async (value) => {
       this.plugin.chimeEnabled = value;
       if (value) this.plugin.chime.arm();
       await this.plugin.persist();
@@ -12949,7 +13709,7 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
       return details;
     };
     const timer = section("Timer e pause");
-    new import_obsidian12.Setting(timer).setName("Layout del timer").setDesc("Automatico, pannello laterale oppure scheda ampia su iPad e desktop.").addDropdown((d) => d.addOptions({ auto: "Automatico", side: "Pannello laterale", wide: "Scheda ampia" }).setValue(this.plugin.layout).onChange(async (v) => {
+    new import_obsidian13.Setting(timer).setName("Layout del timer").setDesc("Automatico, pannello laterale oppure scheda ampia su iPad e desktop.").addDropdown((d) => d.addOptions({ auto: "Automatico", side: "Pannello laterale", wide: "Scheda ampia" }).setValue(this.plugin.layout).onChange(async (v) => {
       this.plugin.layout = v;
       await this.plugin.persist();
       await this.plugin.openView(true);
@@ -12958,13 +13718,13 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
       ["timerStyle", "Aspetto del timer", { digits: "Sole cifre", bar: "Cifre con barra", ring: "Cifre con anello" }],
       ["clockSize", "Dimensione delle cifre", { small: "Piccole", medium: "Medie", large: "Grandi" }]
     ]) {
-      new import_obsidian12.Setting(timer).setName(label).addDropdown((d) => d.addOptions(choices).setValue(this.plugin[key2]).onChange(async (value) => {
+      new import_obsidian13.Setting(timer).setName(label).addDropdown((d) => d.addOptions(choices).setValue(this.plugin[key2]).onChange(async (value) => {
         this.plugin[key2] = value;
         this.plugin.refresh(true);
         await this.plugin.persist();
       }));
     }
-    new import_obsidian12.Setting(timer).setName("Minuti focus predefiniti").addText((t) => t.setValue(String(this.plugin.state.defaults.workMinutes)).onChange(async (v) => {
+    new import_obsidian13.Setting(timer).setName("Minuti focus predefiniti").addText((t) => t.setValue(String(this.plugin.state.defaults.workMinutes)).onChange(async (v) => {
       const n = Number(v);
       if (Number.isInteger(n) && n >= 1 && n <= 240) {
         await this.plugin.change(() => {
@@ -12973,19 +13733,19 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
         for (const binding of Object.values(this.plugin.dailyNotes)) if (binding.budgets?.some((b) => b.sessionSeconds)) this.plugin.daily.schedule(binding.path);
       }
     }));
-    new import_obsidian12.Setting(timer).setName("Pause automatiche").addToggle((t) => t.setValue(Boolean(this.plugin.state.defaults.breakEnabled)).onChange(async (v) => this.plugin.change(() => {
+    new import_obsidian13.Setting(timer).setName("Pause automatiche").addToggle((t) => t.setValue(Boolean(this.plugin.state.defaults.breakEnabled)).onChange(async (v) => this.plugin.change(() => {
       this.plugin.state.defaults.breakEnabled = v;
     })));
-    new import_obsidian12.Setting(timer).setName("Prova avviso").setDesc("Tocca per attivare e verificare l'audio su questo dispositivo.").addButton((b) => b.setButtonText("Riproduci").onClick(() => {
+    new import_obsidian13.Setting(timer).setName("Prova avviso").setDesc("Tocca per attivare e verificare l'audio su questo dispositivo.").addButton((b) => b.setButtonText("Riproduci").onClick(() => {
       void this.plugin.chime.play("break").then((ok) => {
-        if (!ok) new import_obsidian12.Notice("Audio non disponibile: controlla il volume e riprova toccando Riproduci.");
+        if (!ok) new import_obsidian13.Notice("Audio non disponibile: controlla il volume e riprova toccando Riproduci.");
       });
     }));
     const calendars = section("Google Calendar");
     calendars.createEl("p", { text: "Aggiungi l\u2019indirizzo iCal di ogni calendario da leggere su questo dispositivo. TEMPVS aggiorna le daily esistenti dal " + this.plugin.calendar.since + " ogni 15 minuti con Obsidian aperto." });
     for (const raw of this.plugin.calendar.urls) {
       const name = decodeURIComponent(calendarAddress(raw).calendar);
-      new import_obsidian12.Setting(calendars).setName(name).addButton((b) => b.setButtonText("Scollega").onClick(() => {
+      new import_obsidian13.Setting(calendars).setName(name).addButton((b) => b.setButtonText("Scollega").onClick(() => {
         this.plugin.setCalendarUrls(this.plugin.calendar.urls.filter((url) => url !== raw));
         this.display();
       }));
@@ -12999,13 +13759,13 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
     });
     button(calendars, "Aggiorna calendari ora", async () => {
       await this.plugin.calendarImport.sync();
-      new import_obsidian12.Notice("Calendari aggiornati.");
+      new import_obsidian13.Notice("Calendari aggiornati.");
     });
     const areas = section("Gestisci aree");
     areas.createEl("p", { cls: "tempvs-muted", text: "Rinomina, riordina o elimina le aree senza perdere sessioni e statistiche. La descrizione Markdown resta associata all'area." });
     for (const [index, area] of this.plugin.config.areas.entries()) {
       const section2 = areas.createDiv({ cls: "tempvs-area-config" });
-      const heading = new import_obsidian12.Setting(section2).setName(area.name);
+      const heading = new import_obsidian13.Setting(section2).setName(area.name);
       const nameInput = section2.createEl("input", { attr: { type: "text", maxlength: "80", "aria-label": "Nuovo nome area " + area.name, value: area.name } });
       const colorInput = section2.createEl("input", { attr: { type: "color", "aria-label": "Colore area " + area.name, value: area.color || "#54769b" } });
       const details = section2.createEl("details");
@@ -13026,9 +13786,9 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
             if (next !== previous) this.plugin.remapArea(previous, next);
           });
           this.display();
-          new import_obsidian12.Notice("Area aggiornata.");
+          new import_obsidian13.Notice("Area aggiornata.");
         } catch (e) {
-          new import_obsidian12.Notice(e.message);
+          new import_obsidian13.Notice(e.message);
         }
       }));
       heading.addButton((b) => b.setButtonText("\u2191").setTooltip("Sposta in alto").setDisabled(index === 0).onClick(async () => {
@@ -13039,7 +13799,7 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
           });
           this.display();
         } catch (e) {
-          new import_obsidian12.Notice(e.message);
+          new import_obsidian13.Notice(e.message);
         }
       }));
       heading.addButton((b) => b.setButtonText("\u2193").setTooltip("Sposta in basso").setDisabled(index === this.plugin.config.areas.length - 1).onClick(async () => {
@@ -13050,7 +13810,7 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
           });
           this.display();
         } catch (e) {
-          new import_obsidian12.Notice(e.message);
+          new import_obsidian13.Notice(e.message);
         }
       }));
       if (this.plugin.config.areas.length > 1) {
@@ -13066,32 +13826,32 @@ var TempvsSettings = class extends import_obsidian12.PluginSettingTab {
               this.plugin.config.areas = this.plugin.config.areas.filter((a) => a.name !== area.name);
             });
             this.display();
-            new import_obsidian12.Notice("Area eliminata e dati trasferiti.");
+            new import_obsidian13.Notice("Area eliminata e dati trasferiti.");
           } catch (e) {
-            new import_obsidian12.Notice(e.message);
+            new import_obsidian13.Notice(e.message);
           }
         }));
       }
     }
-    const addArea = new import_obsidian12.Setting(areas).setName("Nuova area");
+    const addArea = new import_obsidian13.Setting(areas).setName("Nuova area");
     let addName = "";
     addArea.addText((t) => t.setPlaceholder("Nome della nuova area").onChange((v) => {
       addName = v;
     }));
     addArea.addButton((b) => b.setButtonText("Aggiungi").onClick(async () => {
       const name = addName.trim();
-      if (!name || name.length > 80 || this.plugin.config.areas.some((a) => a.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return new import_obsidian12.Notice("Nome area non valido o gi\xE0 utilizzato.");
+      if (!name || name.length > 80 || this.plugin.config.areas.some((a) => a.name.toLocaleLowerCase() === name.toLocaleLowerCase())) return new import_obsidian13.Notice("Nome area non valido o gi\xE0 utilizzato.");
       try {
         await this.plugin.change(() => this.plugin.config.areas.push({ name, description: "", color: "#54769B" }));
         this.display();
-        new import_obsidian12.Notice("Area aggiunta.");
+        new import_obsidian13.Notice("Area aggiunta.");
       } catch (e) {
-        new import_obsidian12.Notice(e.message);
+        new import_obsidian13.Notice(e.message);
       }
     }));
   }
 };
-var TempvsPlugin = class extends import_obsidian12.Plugin {
+var TempvsPlugin = class extends import_obsidian13.Plugin {
   async onload() {
     try {
       const data = await this.loadData();
@@ -13112,7 +13872,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
       this.allocations = [];
       this.timerFlags = data?.timerFlags || {};
       this.noteFlags = data?.noteFlags || {};
-      this.compact = typeof data?.ui?.compact === "boolean" ? data.ui.compact : import_obsidian12.Platform.isMobile;
+      this.compact = typeof data?.ui?.compact === "boolean" ? data.ui.compact : import_obsidian13.Platform.isMobile;
       this.layout = ["auto", "side", "wide"].includes(data?.ui?.layout) ? data.ui.layout : "auto";
       this.timerStyle = ["digits", "ring"].includes(data?.ui?.timerStyle) ? data.ui.timerStyle : "bar";
       this.clockSize = ["small", "large"].includes(data?.ui?.clockSize) ? data.ui.clockSize : "medium";
@@ -13121,7 +13881,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
       this.audioVolume = data?.audio?.volume !== void 0 && Number.isFinite(savedVolume) ? Math.max(0, Math.min(100, Math.round(savedVolume))) : 25;
       this.chimeEnabled = data?.notifications?.sound !== false;
     } catch (error) {
-      new import_obsidian12.Notice("TEMPVS: dati non validi, archivio lasciato intatto. " + error.message, 1e4);
+      new import_obsidian13.Notice("TEMPVS: dati non validi, archivio lasciato intatto. " + error.message, 1e4);
       throw error;
     }
     this.einkStorageKey = "tempvs:eink:" + (this.app.vault?.getName?.() || "");
@@ -13146,16 +13906,17 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
     this.addCommand({ id: "plan-markdown-task", name: "Pianifica task sotto il cursore", editorCallback: (editor, view) => {
       const task = this.taskSync.index(view.file.path, editor.getValue()).find((t) => t.index === editor.getCursor().line);
       if (!task || task.error || task.done) {
-        new import_obsidian12.Notice(task?.error || "Scegli una task aperta con \u231A\uFE0FNxDm.");
+        new import_obsidian13.Notice(task?.error || "Scegli una task aperta con \u231A\uFE0FNxDm.");
         return;
       }
-      taskModal(this, task).catch((e) => new import_obsidian12.Notice(e.message));
+      taskModal(this, task).catch((e) => new import_obsidian13.Notice(e.message));
     } });
     this.daily = new DailyBlocks(this);
     this.daily.start();
-    this.calendarImport = new CalendarImport(this, async (url) => (await (0, import_obsidian11.requestUrl)({ url, method: "GET" })).text);
+    installAlternate(this);
+    this.calendarImport = new CalendarImport(this, async (url) => (await (0, import_obsidian12.requestUrl)({ url, method: "GET" })).text);
     const syncCalendars = () => {
-      if (this.calendar.urls.length) this.calendarImport.sync().catch((e) => new import_obsidian12.Notice(e.message));
+      if (this.calendar.urls.length) this.calendarImport.sync().catch((e) => new import_obsidian13.Notice(e.message));
     };
     this.app.workspace.onLayoutReady?.(async () => {
       await this.daily.ready;
@@ -13178,17 +13939,17 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
       if (!checking) {
         const note = this.estimates.find(file.path);
         const areas = note && !note.archived ? this.estimates.availableAreas(note) : this.config.areas;
-        this.estimates.planNote({ path: file.path, title: file.basename }, areas).catch((error) => new import_obsidian12.Notice(error.message));
+        this.estimates.planNote({ path: file.path, title: file.basename }, areas).catch((error) => new import_obsidian13.Notice(error.message));
       }
       return true;
     } });
     this.addCommand({ id: "parser-guide", name: "Guida alla sintassi TEMPVS", callback: () => new ParserGuide(this.app).open() });
     this.addCommand({ id: "open-tempvs", name: "Apri timer TEMPVS", callback: () => this.openView() });
-    this.addCommand({ id: "pause-tempvs", name: "Pausa o riprendi TEMPVS", callback: () => this.togglePause().catch((e) => new import_obsidian12.Notice(e.message)) });
-    this.addCommand({ id: "finish-tempvs", name: "Concludi sessione TEMPVS", callback: () => this.finish().catch((e) => new import_obsidian12.Notice(e.message)) });
+    this.addCommand({ id: "pause-tempvs", name: "Pausa o riprendi TEMPVS", callback: () => this.togglePause().catch((e) => new import_obsidian13.Notice(e.message)) });
+    this.addCommand({ id: "finish-tempvs", name: "Concludi sessione TEMPVS", callback: () => this.finish().catch((e) => new import_obsidian13.Notice(e.message)) });
     this.addCommand({ id: "toggle-compact-view", name: "Espandi o compatta il pannello TEMPVS", callback: () => this.setCompact(!this.compact) });
     this.addRibbonIcon("timer", "Apri TEMPVS", () => this.openView());
-    if (!import_obsidian12.Platform.isMobile) {
+    if (!import_obsidian13.Platform.isMobile) {
       this.status = this.addStatusBarItem();
       this.status.addClass("tempvs-status");
       this.status.setAttribute("role", "button");
@@ -13248,7 +14009,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
       if (this.app.saveLocalStorage) this.app.saveLocalStorage("tempo-pomodoro:eink", value ? "on" : "off");
       else window.localStorage.setItem(this.einkStorageKey, value ? "on" : "off");
     } catch {
-      new import_obsidian12.Notice("Preferenza e-ink applicata per questa apertura di Obsidian.");
+      new import_obsidian13.Notice("Preferenza e-ink applicata per questa apertura di Obsidian.");
     }
     this.lastNoticeCheck = Date.now();
     this.lastNotifiedPhase = this.currentNoticePhase(new Date(this.lastNoticeCheck));
@@ -13312,7 +14073,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
           this.showPhaseNotice(current, beginning);
         }
         this.record();
-        if (this.dirty) this.persist().catch((e) => new import_obsidian12.Notice(e.message));
+        if (this.dirty) this.persist().catch((e) => new import_obsidian13.Notice(e.message));
       }
       this.refresh(true);
     }, Math.min(2147483647, Math.max(1, next - now)));
@@ -13334,7 +14095,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
   }
   showPhaseNotice(current, beginning) {
     const message = beginning ? "TEMPVS \xB7 Inizia la sessione \u2014 " + current.area : current.kind === "break" ? "TEMPVS \xB7 Inizia la pausa \u2014 " + current.area : "TEMPVS \xB7 Riprende la concentrazione \u2014 " + current.area;
-    new import_obsidian12.Notice(message, 6500);
+    new import_obsidian13.Notice(message, 6500);
     if (this.chimeEnabled) void this.chime.play(current.kind).catch((error) => console.warn("TEMPVS: avviso acustico non disponibile", error));
   }
   refreshAudioControls() {
@@ -13356,7 +14117,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
     const active = this.active();
     const audible = Boolean(active && !active.paused && getPhase(active).kind === "work");
     const started = this.ambient.start(this.audioKind, this.audioVolume / 100, audible);
-    if (!await started) new import_obsidian12.Notice("Impossibile avviare l'audio: verifica i permessi su Obsidian e iPadOS.");
+    if (!await started) new import_obsidian13.Notice("Impossibile avviare l'audio: verifica i permessi su Obsidian e iPadOS.");
     else this.syncAmbient();
   }
   async selectAmbient(kind) {
@@ -13367,7 +14128,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
       this.audioVolume / 100,
       getAmbientFocusMode(this.state.sessions.filter((s) => !s.finished)) === "focus" && !this.active()?.paused
     ) : null;
-    if (restarted && !await restarted) new import_obsidian12.Notice("Impossibile cambiare il rumore ambientale.");
+    if (restarted && !await restarted) new import_obsidian13.Notice("Impossibile cambiare il rumore ambientale.");
     this.syncAmbient();
     await this.persist();
   }
@@ -13432,7 +14193,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
     this.record();
     const now = Date.now();
     if (this.dirty && now - this.lastSave >= 15e3) {
-      this.persist().catch((e) => new import_obsidian12.Notice("TEMPVS: salvataggio fallito: " + e.message));
+      this.persist().catch((e) => new import_obsidian13.Notice("TEMPVS: salvataggio fallito: " + e.message));
       this.lastSave = now;
     }
     if (Math.floor(now / 15e3) !== Math.floor((now - 1e3) / 15e3)) this.daily?.refresh();
@@ -13512,10 +14273,23 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
   }
   async applySessionNote(ids, input, options) {
     const updates = /* @__PURE__ */ new Map();
+    const [target] = noteLinks(input), task = taskTarget(target) && liveTask(this, target);
+    if (task) {
+      const first = this.state.sessions.find((s) => s.id === ids[0]);
+      const block2 = first?.noteBlockId, b = this.daily.bindings[block2];
+      if (!b) throw Error("Sessione assente dalla daily.");
+      return memberEdit(this.daily, block2, b.source, (update) => {
+        for (const id of ids) update(id, (draft) => {
+          if (draft.members.some((m) => m.path === target.path)) return;
+          assertCompatible(this, draft, draft.members, task);
+          draft.members.push({ ...target, seconds: task.seconds });
+        });
+      });
+    }
     for (const id of ids) {
       const session = this.state.sessions.find((s) => s.id === id);
       if (!session) throw Error("La sessione non \xE8 pi\xF9 disponibile.");
-      if (options.onlyFree && (session.finished || session.dailyRetired || session.manualSuperseded || session.linkedNotes?.length || session.noteEstimateId || sessionBounds(session).start <= /* @__PURE__ */ new Date())) throw Error("La sessione non \xE8 pi\xF9 libera.");
+      if (options.onlyFree && (session.finished || session.dailyRetired || session.manualSuperseded || session.members?.length || session.linkedNotes?.length || session.noteEstimateId || sessionBounds(session).start <= /* @__PURE__ */ new Date())) throw Error("La sessione non \xE8 pi\xF9 libera.");
       const links = updatedSessionNotes(session, input, { ...options, replacePrimary: true, estimates: this.estimates?.notes || [] });
       updates.set(id, input.trim() ? links.slice(0, 1) : links);
     }
@@ -13569,7 +14343,7 @@ var TempvsPlugin = class extends import_obsidian12.Plugin {
     if (!requests.length) throw Error("Inserisci almeno una sessione.");
     if (requests.some((r) => !r.start)) throw Error("Per ora specifica +HH:MM per ogni sessione. Le fasce automatiche saranno aggiunte successivamente.");
     await this.scheduleRequests(requests, date);
-    new import_obsidian12.Notice("TEMPVS: " + requests.length + " sessioni programmate.");
+    new import_obsidian13.Notice("TEMPVS: " + requests.length + " sessioni programmate.");
   }
   async assignTime(request, date, note, respectBudget = false) {
     if (!validDay(date)) throw Error("Data non valida.");

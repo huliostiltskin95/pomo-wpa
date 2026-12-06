@@ -1,3 +1,5 @@
+import {bareSessionRow,membersOf,withMembers,distributeParts} from './shared-sessions.js';
+import {memberEdit,editable,dayRecords,sessionLine} from './session-edit.js';
 import {renderTaskList,taskCaption} from './task-ui.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
@@ -137,7 +139,7 @@ export class DailyBlocks {
   const areas=this.plugin.state.defaults.simple.areas;
   const append=transform||(text=>rows.reduce((out,row)=>{
    const block=findDailyBlocks(out)[0];
-   if(row.start&&row.note?.label?.startsWith('⌚ ')&&block?.source.trim()&&!isRegister(block.source,areas)){
+   if(row.start&&row.note?.seconds==null&&row.note?.label?.startsWith('⌚ ')&&block?.source.trim()&&!isRegister(block.source,areas)){
     return replaceDailyBlock(out,block,block.source+'\n'+legacyRow(row.area,row.minutes,row.start,row.dayOffset,[row.note],row.cycleMinutes,row.focusMinutes,row.customBreakMinutes));
    }
    if(!respectBudget)return appendUnifiedAllocation(out,row,areas);
@@ -199,6 +201,12 @@ export class DailyBlocks {
    if(context?.date!==entry.date||!blockId||lines?.[entry.index]!==entry.raw)
     throw Error('L’assegnazione è cambiata. Riapri la giornata e riprova.');
    const simple=timeFirstRow(entry.raw);
+   if(entry.members&&start){
+    const row={...entry,start,sessionId:entry.id};
+    const instant=new Date(entry.date+'T'+start);
+    lines[entry.index]=sessionLine(row,{timerStartedAt:instant.toISOString(),timerEndsAt:new Date(+instant+entry.minutes*60000).toISOString(),
+     date:entry.date,start,end:start,cycleMinutes:entry.cycleMinutes,workMinutes:entry.focusMinutes},entry.date);
+   }else
    if(simple){
     const rows=[];
     if(start)rows.push([start,(simple.repeated?'1x':'')+simple.duration,simple.links].filter(Boolean).join(' '));
@@ -351,7 +359,7 @@ export class DailyBlocks {
   const notes=(plugin.estimates?.notes||[]).filter(n=>n.vault===plugin.estimates.vault&&relocated(n.path)!==n.path);
   const records=[...plugin.state.sessions,...(plugin.state.history||[])];
   const sourceOf=r=>this.bindings[r.noteBlockId]?.path||'';
-  const changes=records.filter(r=>r.linkedNotes?.some(n=>move(n.path,sourceOf(r))!==n.path));
+  const changes=records.filter(r=>[...(r.members||[]),...(r.linkedNotes||[])].some(n=>move(n.path,sourceOf(r))!==n.path));
   const allocations=(plugin.allocations||[]).map(entry=>{
    if(!entry.note)return entry;
    const path=move(entry.note.path);
@@ -363,7 +371,7 @@ export class DailyBlocks {
   try{
    await plugin.change(()=>{
     if(allocationsChanged)plugin.allocations=allocations;
-    for(const r of changes)for(const n of r.linkedNotes){
+    for(const r of changes)for(const n of [...(r.members||[]),...(r.linkedNotes||[])]){
      const path=move(n.path,sourceOf(r));
      if(n.path===n.label)n.label=path;
      n.path=path;
@@ -452,7 +460,7 @@ export class DailyBlocks {
    try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.partialDays.has(file.path)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
   }
   this.indexing=false;
-  for(const [path,tasks] of this.plugin.taskSync?.files||[])if(tasks.some(t=>t.day))this.plugin.taskSync.schedule(path);
+  for(const [path,tasks] of this.plugin.taskSync?.files||[])if(tasks.some(t=>t.day||t.id&&t.seconds!=null))this.plugin.taskSync.schedule(path);
   await this.plugin.persist?.();
   await this.syncLedgers();
   this.plugin.refresh?.(true);
@@ -695,7 +703,15 @@ export class DailyBlocks {
   const interval=Number.isInteger(row)&&dailyInterval(lines[row]);
   if(!Number.isInteger(row)||siblings.length>1&&!interval)throw Error('Scegli una fascia su una riga individuale.');
   const scope=lines.slice(0,row).reverse().map(line=>matchBudgetHeading(line,this.plugin.state.defaults.simple.areas)).find(Boolean);
-  const {rows}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase(),Boolean(scope?.plain||scope?.duration||interval?.count));
+  const {rows,cut}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase(),Boolean(scope?.plain||scope?.duration||interval?.count));
+  if(session.members){
+   const {start,end}=sessionBounds(session);
+   const lengths=[(+cut-+start)/1000,(+end-+cut)/1000],parts=distributeParts(session,lengths);
+   for(const [i,from] of [start,cut].entries()){
+    const record={...siblings.find(h=>h.sessionId===sessionId),sessionId:i?uid():sessionId,minutes:lengths[i]/60,members:parts[i]};
+    rows[i]=sessionLine(record,{...session,timerStartedAt:from.toISOString(),cycleMinutes:Math.min(lengths[i]/60,session.cycleMinutes||lengths[i]/60)},binding.date);
+   }
+  }
   const at=siblings.findIndex(h=>h.sessionId===sessionId);
   const replacement=siblings.flatMap((h,i)=>i===at?rows:[intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes)]);
   lines.splice(row,1,...replacement);
@@ -703,6 +719,25 @@ export class DailyBlocks {
   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
   await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
  });}
+ async syncMemberEstimate(task){
+  const key=task.path+'#^'+task.id,byId=new Map(this.plugin.state.sessions.map(s=>[s.id,s]));
+  const updates=new Map();
+  for(const row of this.plugin.state.history){
+   const m=membersOf(row).find(m=>m.path===key);
+   if(!m||m.portion||!editable(row,byId.get(row.sessionId))||(!row.members&&task.seconds==null))continue;
+   if(task.area&&task.area.toLowerCase()!==row.area.toLowerCase())throw Error('Conflitto di area nella sessione condivisa.');
+   const label='⌚ '+task.title.replace(/[\[\]|\r\n]/g,' ').trim();
+   if(m.seconds===task.seconds&&m.label===label)continue;
+   const list=updates.get(row.registerBlock)||[];
+   list.push({row,label});updates.set(row.registerBlock,list);
+  }
+  for(const [id,list] of updates)await memberEdit(this,id,this.bindings[id]?.source,update=>{
+   for(const {row,label} of list)update(row.sessionId,draft=>{
+    const m=draft.members.find(m=>m.path===key);
+    if(m){m.seconds=task.seconds;m.label=label;}
+   });
+  });
+ }
  moveTimes(changes){return this.queue(async()=>{
   const first=this.plugin.state.sessions.find(s=>s.id===changes.keys().next().value);
   const id=first?.noteBlockId,b=this.bindings[id];
@@ -774,10 +809,12 @@ export class DailyBlocks {
         }
         if(links===null){lines[index]=null;continue;}
         const wiki=links.map(n=>'[['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join(' ');
-        const original=lines[index];
+        const original=bareSessionRow(lines[index]).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'');
         if(/\[\[[^\]]+\]\]/.test(original))lines[index]=original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g,()=>wiki);
         else if(/^\s*-/.test(original))lines[index]=original.replace(/^(\s*-\s*)/,(_,prefix)=>prefix+wiki+' ');
         else lines[index]=original+' '+wiki;
+        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked);
+        else if(binding.source.split(/\r?\n/)[index].includes('<!-- tempvs-allocation:slot-'))lines[index]+=' <!-- tempvs-allocation:slot-'+sessionId+' -->';
       }
     }
     const source=lines.filter(line=>line!==null).join('\n');
@@ -896,9 +933,11 @@ class DailyBlock extends MarkdownRenderChild {
      code.createSpan({text:'Google Calendar · '+calendar[1]+' · '+calendar[2]});
      continue;
     }
-    renderSyntaxLine(code,line.replace(/\s+<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/,''),this.controller.plugin.config.areas,(target,newLeaf)=>
+    renderSyntaxLine(code,bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/,''),this.controller.plugin.config.areas,(target,newLeaf)=>
      this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message)));
     const caption=taskCaption(this.controller.plugin,records.find(r=>r.sourceRow===index)?.linkedNotes?.[0]);
+    const members=records.find(r=>r.sourceRow===index)?.members;
+    if(members?.length)code.createEl('small',{text:' ↳ '+members.map(m=>m.label).join(' · ')});
     if(caption)code.createEl("small",{text:" ↳ "+caption});
     const heading=matchBudgetHeading(line,areas);
     if(heading?.plain){

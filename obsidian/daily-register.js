@@ -1,3 +1,4 @@
+import {fileCredits} from './shared-sessions.js';
 import {isReminder,preciseClock} from './plain-syntax.js';
 import {grossCycle} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
@@ -78,6 +79,9 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   claimed.add(sessionId);
   const record={sessionId,registerBlock:blockId,noteBlockId:blockId,slotIndex:index,date:dayText,registerDay:date,sourceRow:slot.sourceRow,
    title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
+  if(slot.planned)for(const key of ['focusMinutes','customBreakMinutes','cycleMinutes'])if(slot[key]!=null)record[key]=slot[key];
+  if(slot.singleCycle)record.cycleMinutes=slot.minutes;
+  if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked});
   if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
   const cycleMinutes=slot.singleCycle?slot.minutes:slot.cycleMinutes;
@@ -93,7 +97,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
     {workMinutes:slot.focusMinutes??state.defaults.workMinutes,breakEnabled:state.defaults.breakEnabled,
      ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})}):null;
    sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime.slice(0,5),end:preciseClock(end).slice(0,5),
-    ...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes})});
+    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes})});
   }
  }
  const other=state.sessions.filter(s=>!claimed.has(s.id)&&s.noteBlockId!==blockId&&!s.dailyRetired&&!s.manualSuperseded);
@@ -118,7 +122,7 @@ export function applyRegister(state,plan){
  const existing=new Map(state.sessions.map(s=>[s.id,s]));
  state.sessions=state.sessions.filter(s=>!replaced.has(s.id)).concat(plan.sessions.map(s=>{
   const old=existing.get(s.id);
-  const sameTime=old?.timerStartedAt===s.timerStartedAt&&old?.timerEndsAt===s.timerEndsAt;
+  const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
   return {...s,actualSeconds:old?.actualSeconds||0,
    ...(sameTime?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.phaseSchedule}: {})};
  }));
@@ -155,15 +159,15 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
   for(const row of state.history){
    if(!row.registerBlock||!bindingPath(row.registerBlock))continue;
    registered.add(row.sessionId);
-   add(row.linkedNotes?.[0]?.path,Math.round(row.minutes*60),bindingPath(row.registerBlock),row.area);
+   for(const credit of fileCredits(row,Math.round(row.minutes*60)))add(credit.path,credit.seconds,bindingPath(row.registerBlock),row.area);
   }
   for(const s of state.sessions){
    if(registered.has(s.id)||!s.noteBlockId||s.dailyRetired||s.manualSuperseded||!bindingPath(s.noteBlockId))continue;
    const bounds=sessionBounds(s);
-   add(s.linkedNotes?.[0]?.path,(bounds.end-bounds.start)/1000,bindingPath(s.noteBlockId),s.area);
+   for(const credit of fileCredits(s,(bounds.end-bounds.start)/1000))add(credit.path,credit.seconds,bindingPath(s.noteBlockId),s.area);
   }
   for(const [source,slots] of partialDays)for(const slot of slots)
-   add(slot.linkedNotes?.[0]?.path,Math.round(slot.minutes*60),source,slot.area);
+   for(const credit of fileCredits(slot,Math.round(slot.minutes*60)))add(credit.path,credit.seconds,source,slot.area);
   return totals;
  }
  for(const r of records.values()){

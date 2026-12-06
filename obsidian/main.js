@@ -1,3 +1,5 @@
+import {sessionTasks,alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
+import {dayRecords,memberEdit,assertCompatible,liveTask} from './session-edit.js';
 import {TaskSync} from './task-sync.js';
 import {installTaskSuggest,taskCaption,taskModal} from './task-ui.js';
 import {taskTarget} from './task-syntax.js';
@@ -414,6 +416,10 @@ class TempvsView extends ItemView {
       if(s.dailyRetired||s.manualSuperseded)return false;
       return s.date===this.day || (this.day===today()&&sessionBounds(s).start<=now&&sessionBounds(s).end>now);
     }).sort((a,b)=>sessionBounds(a).start-sessionBounds(b).start);
+    const block=Object.keys(plugin.dailyNotes||{}).find(id=>plugin.dailyNotes[id]===binding);
+    const rows=new Map((block?dayRecords(plugin,block):[]).map(r=>[r.sessionId,r]));
+    if(binding&&sessions.length)button(list,'Alterna le sessioni della giornata',()=>alternateModal(plugin,this.day));
+    if(plugin.daily.lastAutoOrder?.day===this.day)button(list,'Annulla alternanza',()=>undoAlternate(plugin));
     orderControls(list,this,sessions);
     const expanded=this.expandedGroups??=new Set();
     const timeline=registered.map(record=>({
@@ -448,6 +454,7 @@ class TempvsView extends ItemView {
         tint(row,record.areaId,record.area);
         row.createEl('td',{text:record.area});row.createEl('td',{text:record.end?record.start+'–'+record.end:record.start||'—'});
         const cell=row.createEl('td'),note=record.linkedNotes[0];
+        if(record.members)sessionTasks(cell,plugin,record,block,null,this);
         if(note)button(cell,note.label,()=>plugin.app.workspace.openLinkText(note.path,plugin.dailyNotes[record.registerBlock]?.path||'',false));
         else cell.textContent='—';
         row.createEl('td',{text:readableDuration(Math.round(record.minutes*60))});
@@ -467,6 +474,7 @@ class TempvsView extends ItemView {
       const done=group.sessions.filter(s=>s.finished||sessionBounds(s).end<=now).length;
       info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
       this.renderSessionNotes(info,group.notes,first,ids);
+      if(ids.length===1)sessionTasks(item,plugin,rows.get(first.id),block,first,this);
       if(ids.length>1){
         const detail=info.createEl("details",{cls:"tempvs-session-cycles"});
         const key=ids.join('|');detail.open=expanded.has(key);
@@ -479,6 +487,7 @@ class TempvsView extends ItemView {
           row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished||end<=now?'Conclusa':s.id===active?.id?'In corso':'Programmata')+
             (s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
           this.renderSessionNotes(row,group.notes,s,[s.id]);
+          sessionTasks(row,plugin,rows.get(s.id),block,s,this);
           if(!s.finished&&start>now)iconButton(row,"trash-2","Elimina sessione "+preciseClock(start),()=>plugin.removeSession(s.id));
         }
       }else if(!first.finished&&sessionBounds(first).start>now){
@@ -489,7 +498,7 @@ class TempvsView extends ItemView {
     if(byArea.size){
       list.createEl('p',{text:'Sessioni per area · '+[...byArea].map(([area,seconds])=>area+' '+readableDuration(seconds)).join(' · ')});
     }
-    if(sessions.some(s=>taskTarget(s.linkedNotes?.[0]))||registered.some(r=>taskTarget(r.linkedNotes?.[0]))){
+    if(sessions.some(s=>s.members?.length||taskTarget(s.linkedNotes?.[0]))||registered.some(r=>taskTarget(r.linkedNotes?.[0]))){
       for(const area of byArea.keys())list.createEl('small',{text:area+' · svolto '+readableDuration(plugin.taskSync.totals(null,area,this.day))});
     }
     if(chronological>0){
@@ -503,6 +512,7 @@ class TempvsView extends ItemView {
       heading.createEl("strong",{text:allocation.area+" · "+label});
       if(!allocation.budgetSession)iconButton(heading,"trash-2","Elimina tempo assegnato",()=>plugin.removeAllocation(allocation));
       const links=item.createDiv({cls:"tempvs-allocation-links"});
+      if(allocation.unified)sessionTasks(item,plugin,rows.get(allocation.id),block,null,this);
       if(allocation.budgetSession)button(links,'Collega nota',()=>new SessionNotePicker(plugin.app,link=>
         plugin.daily.takeBudgetSession(allocation.file,allocation.date,allocation.area,allocation.seconds,{link}),plugin.taskSync).open());
       if(allocation.note){
@@ -726,7 +736,7 @@ export default class TempvsPlugin extends Plugin {
       if(!task||task.error||task.done){new Notice(task?.error||'Scegli una task aperta con ⌚️NxDm.');return;}
       taskModal(this,task).catch(e=>new Notice(e.message));
     }});
-    this.daily=new DailyBlocks(this);this.daily.start();
+    this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};
     this.app.workspace.onLayoutReady?.(async()=>{await this.daily.ready;await this.persist();syncCalendars();});
@@ -1035,10 +1045,23 @@ export default class TempvsPlugin extends Plugin {
   }
   async applySessionNote(ids,input,options){
     const updates=new Map();
+    const [target]=noteLinks(input),task=taskTarget(target)&&liveTask(this,target);
+    if(task){
+      const first=this.state.sessions.find(s=>s.id===ids[0]);
+      const block=first?.noteBlockId,b=this.daily.bindings[block];
+      if(!b)throw Error('Sessione assente dalla daily.');
+      return memberEdit(this.daily,block,b.source,update=>{
+        for(const id of ids)update(id,draft=>{
+          if(draft.members.some(m=>m.path===target.path))return;
+          assertCompatible(this,draft,draft.members,task);
+          draft.members.push({...target,seconds:task.seconds});
+        });
+      });
+    }
     for(const id of ids){
       const session=this.state.sessions.find(s=>s.id===id);
       if(!session)throw Error('La sessione non è più disponibile.');
-      if(options.onlyFree&&(session.finished||session.dailyRetired||session.manualSuperseded||session.linkedNotes?.length||session.noteEstimateId||sessionBounds(session).start<=new Date()))throw Error('La sessione non è più libera.');
+      if(options.onlyFree&&(session.finished||session.dailyRetired||session.manualSuperseded||session.members?.length||session.linkedNotes?.length||session.noteEstimateId||sessionBounds(session).start<=new Date()))throw Error('La sessione non è più libera.');
       const links=updatedSessionNotes(session,input,{...options,replacePrimary:true,estimates:this.estimates?.notes||[]});
       updates.set(id,input.trim()?links.slice(0,1):links);
     }

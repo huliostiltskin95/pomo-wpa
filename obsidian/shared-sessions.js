@@ -1,0 +1,79 @@
+// The daily keeps the source links, their order and the explicit seconds.
+// Computed shares are derived from that snapshot, including after a restart.
+import {taskTarget} from './task-syntax.js';
+
+const marker=/\s+<!-- tempvs-tasks:([\s\S]*?) -->/;
+const identity=/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/;
+export const bareSessionRow=line=>line.replace(marker,'');
+export const primaryNote=row=>taskTarget(row.linkedNotes?.[0])&&row.members!==undefined?null:row.linkedNotes?.[0];
+export function membersOf(row){
+ if(row.members!==undefined)return row.members;
+ const note=row.linkedNotes?.[0];
+ return taskTarget(note)?[{...note,seconds:null}]:[];
+}
+export function splitCredit(gross,members){
+ if(!Number.isSafeInteger(gross)||gross<0)throw Error('Durata della sessione non valida.');
+ let explicit=0,automatic=0;
+ const seen=new Set();
+ for(const m of members){
+  if(seen.has(m.path))throw Error('Task già associata a questa sessione.');
+  seen.add(m.path);
+  if(m.seconds==null)automatic++;
+  else if(Number.isSafeInteger(m.seconds)&&m.seconds>=0)explicit+=m.seconds;
+  else throw Error('Usa una durata individuale in secondi interi.');
+ }
+ const free=gross-explicit;
+ if(free<0)throw Error('Capacità insufficiente. Mancano '+(-free)+' s. Scegli una sessione compatibile più capiente o aggiungine una.');
+ let extra=automatic?free%automatic:0;
+ const perTask=automatic?Math.floor(free/automatic):0;
+ const shares=members.map(m=>{
+  if(m.seconds!=null)return {...m,share:m.seconds};
+  const share=perTask+Number(extra>0);
+  if(extra>0)extra--;
+  return {...m,share};
+ });
+ return {shares,residual:automatic?0:free,capacity:free};
+}
+export function fileCredits(row,gross){
+ if(row.members===undefined)return [{path:row.linkedNotes?.[0]?.path,seconds:gross}];
+ const {shares,residual}=splitCredit(gross,row.members);
+ return [...shares.map(m=>({path:m.path.split('#')[0],seconds:m.share})),{path:primaryNote(row)?.path,seconds:residual}];
+}
+export function readMembers(line){
+ const match=marker.exec(line);
+ if(!match)return {};
+ const members=[];let rest=match[1].trim();
+ const locked=rest==='!'||rest.startsWith('! ');
+ if(locked)rest=rest.slice(1).trim();
+ while(rest){
+  const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?=\s|$)/.exec(rest);
+  if(!item)throw Error('Riferimento a task non valido nella daily.');
+  members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{})});
+  rest=rest.slice(item[0].length).trim();
+ }
+ return {members,locked};
+}
+export function withMembers(line,id,members,locked=false){
+ const links=members.map(m=>{
+  if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
+  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''));
+ });
+ return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
+}
+export function decorateRow(line,row){
+ return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked);
+}
+export function distributeParts(row,lengths){
+ const {shares}=splitCredit(lengths.reduce((a,b)=>a+b,0),membersOf(row));
+ // Partition integer seconds cumulatively, keeping exactly the same per-task totals.
+ let consumed=0;
+ return lengths.map(length=>{
+  const from=consumed;consumed+=length;
+  let cursor=0;
+  return shares.flatMap(({share,...m})=>{
+   const begin=cursor;cursor+=share;
+   const overlap=Math.min(consumed,cursor)-Math.max(from,begin);
+   return overlap>0?[{...m,seconds:overlap,portion:true}]:[];
+  });
+ });
+}

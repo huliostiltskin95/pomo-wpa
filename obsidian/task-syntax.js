@@ -4,17 +4,17 @@ import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
 export const taskPrefix=/^\s*(?:[-*+]|\d+[.)])\s+\[([^\]\r\n])\]\s+/u;
 const stamp=/\s*<!--tempvs:(\d{4}-\d\d-\d\d)\|([\d:xm,+-]+|pending)-->/;
 const block=/\s+\^([a-zA-Z0-9-]+)\s*$/;
-const parameter=/⌚\uFE0F?(\d+)x(\d+)m(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
+const parameter=/⌚\uFE0F?(\d+)x(\d+)m(?:=(\d+)([ms]))?(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
 const clock=/^\+(?:[01]\d|2[0-3]):[0-5]\d$/;
 export const suggestionTokens=[30,60].flatMap(minutes=>[1,2,3,4].map(count=>'⌚️'+count+'x'+minutes+'m'));
 export function suggestRange(line,ch){
  if(!taskPrefix.test(line))return null;
  const left=line.slice(0,ch);
- const time=/⌚\uFE0F?\d+x\d+m(?:\s+\+\d\d:\d\d)*\s+(\+[\d:]*)$/iu.exec(left);
+ const time=/⌚\uFE0F?\d+x\d+m(?:=\d+[ms])?(?:\s+\+\d\d:\d\d)*\s+(\+[\d:]*)$/iu.exec(left);
  if(time)return {from:ch-time[1].length,to:ch+(line.slice(ch).match(/^[\d:]*/)[0].length),time:true};
- const token=/(?:⌚\uFE0F?[\dxm]*|\btempus)$/iu.exec(left);
+ const token=/(?:⌚\uFE0F?[\dxm=s]*|\btempus)$/iu.exec(left);
  if(!token)return null;
- return {from:token.index,to:ch+line.slice(ch).match(/^[\dxm]*/i)[0].length,time:false};
+ return {from:token.index,to:ch+line.slice(ch).match(/^[\dxm=s]*/i)[0].length,time:false};
 }
 export function parseTask(line){
  const prefix=taskPrefix.exec(line);
@@ -25,14 +25,21 @@ export function parseTask(line){
  const match=parameter.exec(visible);
  const fail=message=>({error:message});
  if(!match||visible.indexOf('⌚')!==visible.lastIndexOf('⌚'))return fail('Usa un solo parametro ⌚️NxDm con valori interi positivi.');
- const count=Number(match[1]),minutes=Number(match[2]),times=match[3].trim().split(/\s+/).filter(Boolean);
+ const count=Number(match[1]),minutes=Number(match[2]),times=match[5].trim().split(/\s+/).filter(Boolean);
  if(!Number.isSafeInteger(count*minutes)||count<1||minutes<1||minutes>1439)return fail('Usa sessioni da 1 a 1439 minuti e un numero positivo.');
+ const seconds=match[3]===undefined?null:Number(match[3])*(match[4].toLowerCase()==='m'?60:1);
+ if(seconds!==null&&(!Number.isSafeInteger(seconds)||seconds<=0))return fail('Indica una quota positiva in minuti o secondi.');
+ const quota=match[3]===undefined?'':'='+match[3]+match[4];
+ const area=/\s@([^\s@]+)(?=\s|$)/u.exec(visible)?.[1];
+ const taskId=/🆔\s*([\w-]+)/u.exec(visible)?.[1];
+ const depends=(/⛔\s*([\w,-]+)/u.exec(visible)?.[1]||'').split(',').filter(Boolean);
+ const priority=['⏬','🔽','','🔼','⏫','🔺'].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||'');
  if(times.some(t=>!clock.test(t))||times.length>1&&times.length!==count)return fail('Indica un solo +HH:MM oppure un orario per ciascuna sessione.');
  const start=match.index,end=start+match[0].trimEnd().length;
  const metadata=stamp.exec(line);
  const title=(line.slice(prefix[0].length,start)+line.slice(end)).replace(stamp,'').replace(block,'')
   .replace(/(?:📅|🛫|⏳|✅|➕|❌)\s*\d{4}-\d\d-\d\d|[🔺⏫🔼🔽⏬]|(?:🆔|⛔)\s*[\w,-]+/gu,'').trim()||'Task';
- return {count,minutes,times:times.map(t=>t.slice(1)),start,end,title,id:block.exec(line)?.[1],
+ return {count,minutes,seconds,quota,area,taskId,depends,priority,times:times.map(t=>t.slice(1)),start,end,title,id:block.exec(line)?.[1],
   done:/[xX-]/.test(prefix[1]),day:metadata?.[1],signature:metadata?.[2],token:[count+'x'+minutes+'m',...times].join(','),line};
 }
 export function fileTasks(markdown){
@@ -54,7 +61,7 @@ export function markTask(line,id,day,signature){
  return text+' ^'+id;
 }
 export function taskNote(task){
- return {path:task.path+'#^'+task.id,label:'⌚ '+task.title.replace(/[\[\]|\r\n]/g,' ').trim()};
+ return {...(task.seconds!=null?{seconds:task.seconds}:{}),path:task.path+'#^'+task.id,label:'⌚ '+task.title.replace(/[\[\]|\r\n]/g,' ').trim()};
 }
 export function taskTarget(note){
  if(!note?.label?.startsWith('⌚ '))return null;

@@ -24,7 +24,7 @@ export function groupSessions(sessions,estimates=[]){
  const groups=[];
  for(const session of sessions){
   const notes=sessionNotes(session,estimates);
-  const key=JSON.stringify([session.areaId||session.area||session.title,session.noteBlockId||'',session.date,notes]);
+  const key=JSON.stringify([session.areaId||session.area||session.title,session.noteBlockId||'',session.date,session.members!==undefined?session.id:null,notes]);
   const last=groups.at(-1);
   if(last&&last.key===key&&+sessionBounds(last.sessions.at(-1)).end===+sessionBounds(session).start)last.sessions.push(session);
   else groups.push({key,notes,sessions:[session]});

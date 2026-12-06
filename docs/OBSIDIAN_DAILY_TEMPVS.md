@@ -1,3 +1,19 @@
+## Sessioni condivise e alternanza
+
+In una task, `⌚️2x30m=5m` richiede due sessioni da 30 minuti con una quota di 5 minuti per sessione. Puoi usare anche i secondi, per esempio `⌚️1x30m=90s`. Aggiungi un inizio come prima, con `+12:09`. Se serve indicare l’area della task, scrivi `@Studio` dopo il parametro. La spunta, la scadenza, la priorità e le dipendenze di Obsidian Tasks restano disponibili.
+
+Nella daily apri **Gestisci task → Aggiungi task**, seleziona le attività e conferma. Puoi associare task di note diverse alla stessa area. Per partire da una task scegli **Pianifica task → Associa a una sessione esistente**. Le sessioni compatibili con capacità sufficiente compaiono per prime. Una task può comparire in più sessioni. **Rimuovi** libera la sua quota. Le frecce cambiano l’ordine interno. Per trasferirla nella stessa daily usa la maniglia o **Trasferisci**.
+
+| Sessione da 30 minuti | Quote delle task | Residuo |
+| --- | --- | --- |
+| Tre task senza quota | 10, 10 e 10 minuti | 0 |
+| Prima task con `=6m` | 6, 12 e 12 minuti | 0 |
+| Prima e seconda con `=5m` e `=10m` | 5 e 10 minuti | 15 minuti |
+
+Le quote dei file si sommano. Due task da 5 e 10 minuti nella nota X e una da 15 nella nota Y attribuiscono 15 minuti a ciascuna nota. La giornata e l’area ricevono 30 minuti. Il residuo va alla nota principale, se presente. I secondi indivisibili vanno alle prime task automatiche. Una modifica oltre la capacità viene segnalata e conserva l’ultima assegnazione valida. La daily conserva le quote delle sessioni già iniziate. La chiusura di una task lascia indipendente il timer.
+
+Apri **Alterna le sessioni della giornata** dal pannello o dalla palette. L’anteprima propone blocchi fino a 60 minuti lordi e indica gli eccessi inevitabili. Puoi includere la suddivisione delle sessioni lunghe. Per esempio, quattro mezz’ore su Tacito seguite da due su Platone diventano un’ora su Tacito, un’ora su Platone e un’ora su Tacito. Le date, gli spazi liberi e gli eventi Calendar delimitano le fasce. Le sessioni che intersecano un evento, quelle in corso, concluse o bloccate dal comando **Blocca sessione** conservano l’orario. Le righe ancora senza orario restano da programmare. **Annulla ultimo riordinamento automatico** ripristina la daily durante la stessa apertura di Obsidian, finché la nota coincide con l’anteprima applicata e le sessioni interessate sono future.
+
 # TEMPVS nelle daily note — plugin 0.5.8
 
 ## Utilizzo

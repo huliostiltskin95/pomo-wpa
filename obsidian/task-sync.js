@@ -1,3 +1,4 @@
+import {membersOf,splitCredit,fileCredits} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
@@ -66,6 +67,7 @@ export class TaskSync {
   return current.id?current:this.edit(current,line=>markTask(line,makeId()));
  }
  areas(task){
+  if(task.area)return this.plugin.config.areas.filter(a=>a.name.toLowerCase()===task.area.toLowerCase());
   const note=this.plugin.estimates.find(task.path);
   if(note&&!note.archived)return this.plugin.estimates.availableAreas(note);
   const names=this.ledgerAreas.get(task.path);
@@ -81,9 +83,12 @@ export class TaskSync {
  totals(path,area,day){
   let seconds=0;
   const seen=new Set(),now=Date.now();
-  const add=(note,source,gross)=>{
-   const raw=note?.path?.split('#')[0];
-   if(!path||(raw&&(raw===path||this.daily.resolveCreditPath(raw,source)===path)))seconds+=gross;
+  const add=(row,source,gross)=>{
+   if(!path){seconds+=gross;return;}
+   for(const c of fileCredits(row,Math.round(gross))){
+    const raw=c.path?.split('#')[0];
+    if(raw&&(raw===path||this.daily.resolveCreditPath(raw,source)===path))seconds+=c.seconds;
+   }
   };
   const sessions=this.plugin.state.sessions;
   const byId=new Map(sessions.map(s=>[s.id,s]));
@@ -93,13 +98,13 @@ export class TaskSync {
    seen.add(r.sessionId);
    if(area&&area!==r.area||day&&day!==r.registerDay)continue;
    const s=byId.get(r.sessionId);
-   if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r.linkedNotes?.[0],source,r.minutes*60);
+   if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.minutes*60);
   }
   for(const s of sessions){
    const source=this.daily.bindings[s.noteBlockId]?.path;
    if(!source||seen.has(s.id)||s.dailyRetired||s.manualSuperseded||area&&area!==s.area||day&&day!==s.date)continue;
    const {start,end}=sessionBounds(s);
-   if(s.finished||+end<=now)add(s.linkedNotes?.[0],source,(+end-+start)/1000);
+   if(s.finished||+end<=now)add(s,source,(+end-+start)/1000);
   }
   return seconds;
  }
@@ -114,11 +119,11 @@ export class TaskSync {
     const binding=this.daily.bindings[id];if(!binding||isRegister(binding.source,this.plugin.config.areas))continue;
     records.push(...legacyRecords(binding,this.plugin.config.areas,this.lastState.sessions.filter(s=>s.noteBlockId===id)));
    }
-   for(const r of records){
-    const ref=this.resolve(r.linkedNotes?.[0],this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
+   for(const r of records)for(const m of splitCredit(Math.round(r.minutes*60),membersOf(r)).shares){
+    const ref=this.resolve(m,this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
     const key=ref.path+'#'+ref.id;
     if(!this.byTask.has(key))this.byTask.set(key,[]);
-    this.byTask.get(key).push(r);
+    this.byTask.get(key).push({...r,grossMinutes:r.minutes,minutes:m.share/60});
    }
    this.sessions=new Map(this.lastState.sessions.map(s=>[s.id,s]));
   }
@@ -133,6 +138,7 @@ export class TaskSync {
   for(const task of tasks){
    try{
     if('error' in task)throw Error(task.error);
+    if(task.id)await this.daily.syncMemberEstimate?.(task);
     if(task.done)continue;
     if(task.token===task.signature){await this.reflect(task);continue;}
     if(task.times.length||task.day&&task.signature?.includes(','))await this.apply(task);
@@ -149,6 +155,10 @@ export class TaskSync {
  async apply(original,chosenArea){
   let task=await this.identify(original);
   const {rows}=this.stats(task);
+  if(rows.some(r=>r.members!==undefined)){
+   if(task.times.length&&task.signature!==task.token)throw Error('Questa task condivide una sessione. Modifica gli orari dalla daily.');
+   return;
+  }
   const days=new Set(rows.map(r=>r.registerDay));
   if(days.size>1)throw Error('La task è distribuita su più giornate. Modifica gli orari nelle rispettive daily.');
   const day=task.day||[...days][0]||localDateString();
@@ -188,7 +198,7 @@ export class TaskSync {
  async reflect(task){
   const {rows}=this.stats(task);
   const list=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
-  const full=list.length===task.count&&list.every(r=>r.start&&r.start.length===5&&r.minutes===task.minutes&&r.registerDay===list[0].registerDay);
+  const full=list.length===task.count&&list.every(r=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===task.minutes&&r.registerDay===list[0].registerDay);
   let clocks=[];
   if(full){
    const times=list.map(r=>r.start);
@@ -200,7 +210,7 @@ export class TaskSync {
    else if(compact)clocks=[times[0]];
   }
   if(clocks.join()===task.times.join())return;
-  const text='⌚️'+task.count+'x'+task.minutes+'m'+clocks.map(c=>' +'+c).join('');
+  const text='⌚️'+task.count+'x'+task.minutes+'m'+(task.quota||'')+clocks.map(c=>' +'+c).join('');
   const token=[task.count+'x'+task.minutes+'m',...clocks.map(c=>'+'+c)].join(',');
   await this.edit(task,line=>markTask(line.slice(0,task.start)+text+line.slice(task.end),task.id,list[0]?.registerDay||task.day,token));
  }

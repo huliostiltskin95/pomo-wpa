@@ -47,7 +47,7 @@ export class NoteEstimates {
    const key=Number.isInteger(record?.sourceRow)&&!(record.planned&&record.end)?JSON.stringify([record.registerBlock,record.sourceRow]):s.id;
    const group=groups.get(key)||[];
    group.push(s);groups.set(key,group);
-   if(s.finished||s.linkedNotes?.length||s.noteEstimateId||sessionBounds(s).start<=new Date())occupied.add(key);
+   if(s.finished||s.members?.length||s.linkedNotes?.length||s.noteEstimateId||sessionBounds(s).start<=new Date())occupied.add(key);
   }
   return [...groups].filter(([key])=>!occupied.has(key)).map(([,sessions])=>sessions)
    .sort((a,b)=>sessionBounds(a[0]).start-sessionBounds(b[0]).start);

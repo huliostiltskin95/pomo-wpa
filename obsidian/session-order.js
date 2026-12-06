@@ -1,3 +1,4 @@
+import {decorateRow} from './shared-sessions.js';
 // @ts-check
 import {formatTime,localDateString,sessionBounds} from '../core/tempo-core.js';
 import {matchBudgetHeading} from './area-register.js';
@@ -68,13 +69,13 @@ export function rewriteTimes(binding,history,sessions,changes,now=Date.now()){
    if(r.legacy)return legacyRow(s.area,r.minutes,formatTime(start),day!==binding.date,r.linkedNotes,r.cycleMinutes,r.focusMinutes,r.customBreakMinutes);
    if(!Number.isInteger(r.minutes)){
     if(scope?.name!==r.area||s.cycleMinutes!==r.minutes||start.getMilliseconds())throw Error('La fascia al secondo richiede una sezione di area.');
-    return intervalRow(preciseClock(start),preciseClock(end),true,day!==binding.date,r.linkedNotes)+' <!-- tempvs-allocation:slot-'+s.id+' -->';
+    return decorateRow(intervalRow(preciseClock(start),preciseClock(end),true,day!==binding.date,r.linkedNotes)+' <!-- tempvs-allocation:slot-'+s.id+' -->',r);
    }
    const row=unifiedAllocationRow({id:'slot-'+s.id,area:r.area,minutes:r.minutes,start:formatTime(start),dayOffset:day!==binding.date,
     offsetMs:start.getSeconds()*1000+start.getMilliseconds(),cycleMinutes:s.cycleMinutes,
     focusMinutes:s.cycleMinutes?undefined:s.workMinutes,customBreakMinutes:s.customBreakMinutes,note:r.linkedNotes?.[0]});
    if(r.linkedNotes?.length>1)throw Error('La riga contiene più risorse. Modifica l’orario nella daily.');
-   return row;
+   return decorateRow(row,r);
   }).join('\n');
  }
  return lines.join('\n');

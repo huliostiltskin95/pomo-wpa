@@ -1,3 +1,4 @@
+import {chooseSession} from './shared-ui.js';
 // @ts-check
 import {EditorSuggest,Modal,Notice} from 'obsidian';
 import {localDateString,formatTime} from '../core/tempo-core.js';
@@ -26,19 +27,20 @@ export function installTaskSuggest(plugin){
     const next=new Date(),hour=formatTime(next);
     return [...new Set([/^\+(?:[01]\d|2[0-3]):[0-5]\d$/.test(query)?query:'+'+hour,'+09:00','+15:00','+18:00'])].concat('Scegli orario…');
    }
-   return [...suggestionTokens,'Durata personalizzata…'];
+   return [...suggestionTokens,'⌚️1x30m=5m','Durata personalizzata…'];
   }
   renderSuggestion(value,el){
    const m=/(\d+)x(\d+)m/.exec(value);
    el.createSpan({text:value});
-   if(m)el.createEl('small',{text:' · '+readableDuration(Number(m[1])*Number(m[2])*60)+' lordi'});
+   if(value.includes('='))el.createEl('small',{text:' · sessione 30 min, quota task 5 min'});
+   else if(m)el.createEl('small',{text:' · '+readableDuration(Number(m[1])*Number(m[2])*60)+' lordi'});
   }
   selectSuggestion(value){
    const {editor,start,end}=this.context,original=editor.getRange(start,end);
    const insert=text=>{if(editor.getRange(start,end)!==original)throw Error('La riga è cambiata.');
     editor.replaceRange(text,start,end);editor.setCursor({line:start.line,ch:start.ch+text.length});};
    if(!value.endsWith('…')){insert(value);return;}
-   const modal=new Modal(plugin.app);modal.onOpen=()=>{
+   const modal=new Modal(plugin.app);modal.onClose=()=>modal.contentEl.empty();modal.onOpen=()=>{
     modal.contentEl.createEl('h3',{text:value.slice(0,-1)});
     const form=modal.contentEl.createEl('form',{cls:'tempvs-form'});
     const time=value.startsWith('Scegli')?field(form,'Inizio','time',formatTime(new Date())):null;
@@ -58,7 +60,7 @@ export function renderTaskList(el,plugin,path){
  list.createEl('small',{text:'Tempo svolto nella nota · '+readableDuration(plugin.taskSync.totals(path))});
  for(const task of tasks){
   if(task.error){list.createEl('small',{text:task.error,attr:{role:'alert'}});continue;}
-  const stats=plugin.taskSync.stats(task),estimated=task.count*task.minutes*60,left=estimated-stats.seconds;
+  const stats=plugin.taskSync.stats(task),estimated=task.count*(task.seconds??task.minutes*60),left=estimated-stats.seconds;
   const details=list.createEl('details');
   // Preserve open history across daily refreshes, including e-ink devices.
   const key=path+'#'+(task.id||task.index),open=plugin.taskPanels??=new Set();
@@ -74,7 +76,7 @@ export function renderTaskList(el,plugin,path){
  }
 }
 function timeModal(plugin,row){
- const modal=new Modal(plugin.app);
+ const modal=new Modal(plugin.app);modal.onClose=()=>modal.contentEl.empty();
  modal.onOpen=()=>{
   const time=field(modal.contentEl,'Nuovo inizio','time',row.start.slice(0,5));
   action(modal.contentEl,'Salva',async()=>{
@@ -86,7 +88,7 @@ function timeModal(plugin,row){
 }
 export async function taskModal(plugin,original){
  const sync=plugin.taskSync,task=await sync.identify(original),areas=sync.areas(task),note=taskNote(task);
- const modal=new Modal(plugin.app);
+ const modal=new Modal(plugin.app);modal.onClose=()=>modal.contentEl.empty();
  modal.onOpen=()=>{
   modal.contentEl.createEl('h3',{text:task.title});
   const form=modal.contentEl.createDiv({cls:'tempvs-form'});
@@ -107,6 +109,7 @@ export async function taskModal(plugin,original){
    await plugin.daily.writeAllocations(slots.map(s=>({date:day.value,area:area.value,start:s.start,minutes:task.minutes,cycleMinutes:task.minutes,dayOffset:s.date!==day.value,note})));
    modal.close();
   }));
+  action(form,'Associa a una sessione esistente',async()=>{await check();modal.close();chooseSession(plugin,task,day.value);});
   action(form,'Assegna sessioni libere o budget',async()=>{
    await check();modal.close();
    await plugin.estimates.planNote({id:note.path,path:note.path,title:note.label},areas.filter(a=>a.name===area.value),day.value);

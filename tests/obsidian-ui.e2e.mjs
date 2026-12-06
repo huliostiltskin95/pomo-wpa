@@ -463,6 +463,32 @@ try {
   await page.waitForFunction(()=>screenshotNote.includes('[[Altra]] @30m +21:00'));
   await control.getByRole('button',{name:'Annulla riordino'}).click();
   await page.waitForFunction(()=>screenshotNote.includes('21:30 1x30m [[Altra]]'));
+  // Exercise the same picker and pointer gesture used by the running plugin.
+  await page.evaluate(async()=>{
+    const vault=plugin.app.vault,oldGet=vault.getAbstractFileByPath,oldRead=vault.read,oldProcess=vault.process;
+    const book={path:'Quote.md',basename:'Quote',extension:'md',text:'- [ ] Breve ⌚1x30m=5m @Studio ^breve\n- [ ] Altra ⌚1x30m @Studio ^altra'};
+    vault.getAbstractFileByPath=p=>p===book.path?book:oldGet(p);
+    vault.read=async f=>f===book?book.text:oldRead(f);
+    vault.process=async(f,edit)=>{if(f===book)book.text=edit(book.text);else await oldProcess(f,edit);};
+    plugin.taskSync.index(book.path,book.text);
+    window.screenshotNote='~~~tempus\nStudio\n21:00 1x30m [[X]]\n21:30 1x30m [[Y]]\n~~~';
+    await plugin.daily.syncFile('agenda/15 novembre 2026.md');plugin.refresh(true);
+  });
+  const drops=agenda.locator('[data-task-drop]');
+  await drops.first().locator('.tempvs-session-tasks summary').click();
+  await drops.first().getByRole('button',{name:'Aggiungi task'}).click();
+  await page.getByRole('checkbox',{name:/Breve · Quote/}).check();
+  await page.getByRole('checkbox',{name:/Altra · Quote/}).check();
+  await page.getByRole('button',{name:'Associa le task selezionate'}).click();
+  await page.waitForFunction(()=>plugin.state.history.some(r=>r.members?.length===2));
+  await page.setViewportSize({width:900,height:1200});
+  const drag=drops.first().getByRole('button',{name:'Trascina Breve'});
+  await drag.scrollIntoViewIfNeeded();
+  const origin=await drag.boundingBox(),destination=await drops.nth(1).locator('summary').first().boundingBox();
+  await page.mouse.move(origin.x+5,origin.y+5);await page.mouse.down();
+  await page.mouse.move(destination.x+5,destination.y+5,{steps:8});await page.mouse.up();
+  await page.waitForFunction(()=>plugin.state.history.filter(r=>r.members?.length===1).length===2);
+  assert.match(await page.evaluate(()=>screenshotNote),/Quote.md#\^breve\|⌚ Breve.*=300s/);
   await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
   const guide=page.locator('.tempvs-parser-guide');
   await guide.getByText('Dividere due ore in quattro sessioni',{exact:true}).click();

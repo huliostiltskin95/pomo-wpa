@@ -1,6 +1,11 @@
 import {Modal} from 'obsidian';
 
 const sections=[
+  ['Sessioni condivise',[
+    ['Distinguere sessione e quota','- [ ] Bibliografia ⌚️1x30m=5m @Studio','La sessione dura 30 minuti lordi. La task riceve 5 minuti nella propria nota. Con =90s puoi indicare una quota in secondi.'],
+    ['Ripartire il tempo','Gestisci task → Aggiungi task','Tre task senza quota ricevono 10 minuti ciascuna. Se la prima indica =6m, le altre due ne ricevono 12 ciascuna. Con sole quote esplicite il residuo resta alla nota principale, se presente.'],
+    ['Alternare le attività','Alterna le sessioni della giornata','Controlla l’anteprima e applicala alla daily. Il limite è 60 minuti lordi. Blocca sessione mantiene un orario fisso. Puoi annullare finché la daily coincide e le sessioni sono future.']
+  ]],
   ['Task Markdown',[
     ['Stimare e usare i suggerimenti','- [ ] Lettura ⌚️3x30m','90 minuti lordi. Digita tempus oppure ⌚ nella task. Scegli una durata proposta o personalizzata. Dopo il parametro, + suggerisce un orario.'],
     ['Programmare direttamente','- [ ] Lettura ⌚️3x30m +12:09','La daily riceve 12:09, 12:39 e 13:09. Puoi anche indicare tre inizi distinti. La scadenza di Tasks resta indipendente.'],

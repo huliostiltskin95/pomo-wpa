@@ -1,3 +1,4 @@
+import {withMembers} from './shared-sessions.js';
 import {matchBudgetHeading} from './area-register.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {noteLinks} from './notes-integration.js';
@@ -49,9 +50,15 @@ export function mergeAllocationBlocks(markdown,file,date,areas){
 
 export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,customBreakMinutes,offsetMs,dayOffset,note,id,start},explicitArea=true){
  const wiki=note?'[['+note.path+(note.label&&note.label!==note.path?'|'+note.label:'')+']] ':'';
- return '- '+wiki+'@'+minutes+'m'+(start?' +'+start+(offsetMs?':'+(offsetMs/1000).toFixed(3).padStart(6,'0'):''):'')+(cycleMinutes?' -'+cycleMinutes+'m':'')+
+ const duration=Number.isInteger(minutes)?minutes+'m':Math.round(minutes*60)+'s';
+ const row='- '+wiki+'@'+duration+(start?' +'+start+(offsetMs?':'+(offsetMs/1000).toFixed(3).padStart(6,'0'):''):'')+(cycleMinutes?' -'+(Number.isInteger(cycleMinutes)?cycleMinutes+'m':Math.round(cycleMinutes*60)+'s'):'')+
   (focusMinutes?' ~'+focusMinutes+'m':'')+(customBreakMinutes!==undefined?' !'+customBreakMinutes+'m':'')+(dayOffset?' +1d':'')+
   (explicitArea?' @'+area:'')+(id?' <!-- tempvs-allocation:'+id+' -->':'');
+ if(note?.seconds!=null){
+  const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
+  return withMembers(row.replace(wiki,''),key,[note]);
+ }
+ return row;
 }
 
 export function appendAreaRow(markdown,block,area,row,areas){

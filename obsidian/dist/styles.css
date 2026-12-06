@@ -235,3 +235,7 @@
 .tempvs-order [data-order-session] span { flex: 1; }
 .tempvs-root .tempvs-drag-handle { touch-action: none; user-select: none; cursor: grab; min-width: 44px; min-height: 44px; }
 .tempvs-drag-handle[aria-pressed=true] { outline: 2px solid currentColor; }
+
+.tempvs-session-tasks { flex-basis: 100%; }
+.tempvs-session-tasks > div { display: flex; align-items: center; flex-wrap: wrap; gap: .35em; margin-block: .35em; }
+.tempvs-session-tasks > small { display: block; color: var(--text-muted); }
