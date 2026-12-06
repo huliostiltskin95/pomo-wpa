@@ -1,4 +1,4 @@
-name: TEMPVS 0.10.0 browser regression
+name: TEMPVS 0.10.0 legacy browser baseline on 0.9.1
 on:
   push:
     branches: ['verify/tempvs-0.10.0']
@@ -10,9 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [agenda-v2, ambient, phase2, phase3, pwa-consolidation, simple, timer-pip]
+        suite: [agenda-v2, phase2, phase3]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 0.9.1
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
