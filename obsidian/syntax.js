@@ -1,4 +1,5 @@
 import {matchBudgetHeading} from './area-register.js';
+import {taskTarget} from './task-syntax.js';
 import {timeFirstArea} from './plain-syntax.js';
 // Offsets refer to the original line so rendering never rewrites Markdown.
 const tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?::\d{2})?(?:-\d{2}:\d{2}(?::\d{2})?)?|\b\d+[x×](?=\d)|[x×]\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
@@ -71,7 +72,8 @@ export function renderSyntaxLine(parent,line,areas,openLink){
     parent.append(line.slice(cursor,from));
     const value=line.slice(from,to);
     if(kind==='wiki'){
-      const anchor=parent.createEl('a',{cls:'internal-link',text:label,attr:{href:'#','data-href':target}});
+      const task=taskTarget({path:target,label});
+      const anchor=parent.createEl('a',{cls:'internal-link',text:task?task.path.split('/').pop().replace(/\.md$/i,''):label,attr:{href:'#','data-href':target}});
       anchor.addEventListener('click',event=>{
         event.preventDefault();event.stopPropagation();
         openLink(target,event.metaKey||event.ctrlKey);

@@ -1,0 +1,87 @@
+// @ts-check
+import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
+
+export const taskPrefix=/^\s*(?:[-*+]|\d+[.)])\s+\[([^\]\r\n])\]\s+/u;
+const stamp=/\s*<!--tempvs:(\d{4}-\d\d-\d\d)\|([\d:xm,+-]+|pending)-->/;
+const block=/\s+\^([a-zA-Z0-9-]+)\s*$/;
+const parameter=/⌚\uFE0F?(\d+)x(\d+)m(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
+const clock=/^\+(?:[01]\d|2[0-3]):[0-5]\d$/;
+export const suggestionTokens=[30,60].flatMap(minutes=>[1,2,3,4].map(count=>'⌚️'+count+'x'+minutes+'m'));
+export function suggestRange(line,ch){
+ if(!taskPrefix.test(line))return null;
+ const left=line.slice(0,ch);
+ const time=/⌚\uFE0F?\d+x\d+m(?:\s+\+\d\d:\d\d)*\s+(\+[\d:]*)$/iu.exec(left);
+ if(time)return {from:ch-time[1].length,to:ch+(line.slice(ch).match(/^[\d:]*/)[0].length),time:true};
+ const token=/(?:⌚\uFE0F?[\dxm]*|\btempus)$/iu.exec(left);
+ if(!token)return null;
+ return {from:token.index,to:ch+line.slice(ch).match(/^[\dxm]*/i)[0].length,time:false};
+}
+export function parseTask(line){
+ const prefix=taskPrefix.exec(line);
+ if(!prefix)return null;
+ // Examples inside inline code and comments are ordinary Markdown.
+ const visible=line.replace(/<!--.*?-->|(\x60+).*?\1/g,m=>' '.repeat(m.length));
+ if(!visible.includes('⌚'))return null;
+ const match=parameter.exec(visible);
+ const fail=message=>({error:message});
+ if(!match||visible.indexOf('⌚')!==visible.lastIndexOf('⌚'))return fail('Usa un solo parametro ⌚️NxDm con valori interi positivi.');
+ const count=Number(match[1]),minutes=Number(match[2]),times=match[3].trim().split(/\s+/).filter(Boolean);
+ if(!Number.isSafeInteger(count*minutes)||count<1||minutes<1||minutes>1439)return fail('Usa sessioni da 1 a 1439 minuti e un numero positivo.');
+ if(times.some(t=>!clock.test(t))||times.length>1&&times.length!==count)return fail('Indica un solo +HH:MM oppure un orario per ciascuna sessione.');
+ const start=match.index,end=start+match[0].trimEnd().length;
+ const metadata=stamp.exec(line);
+ const title=(line.slice(prefix[0].length,start)+line.slice(end)).replace(stamp,'').replace(block,'')
+  .replace(/(?:📅|🛫|⏳|✅|➕|❌)\s*\d{4}-\d\d-\d\d|[🔺⏫🔼🔽⏬]|(?:🆔|⛔)\s*[\w,-]+/gu,'').trim()||'Task';
+ return {count,minutes,times:times.map(t=>t.slice(1)),start,end,title,id:block.exec(line)?.[1],
+  done:/[xX-]/.test(prefix[1]),day:metadata?.[1],signature:metadata?.[2],token:[count+'x'+minutes+'m',...times].join(','),line};
+}
+export function fileTasks(markdown){
+ const result=[];let fence=null,frontmatter=false;
+ for(const [index,line] of markdown.split(/\r?\n/).entries()){
+  if(index===0&&line.trim()==='---'){frontmatter=true;continue;}
+  if(frontmatter){if(/^(?:---|\.\.\.)\s*$/.test(line))frontmatter=false;continue;}
+  const marker=/^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
+  if(fence){if(marker&&marker[1][0]===fence[0]&&marker[1].length>=fence.length&&!marker[2].trim())fence=null;continue;}
+  if(marker){fence=marker[1];continue;}
+  const task=parseTask(line);if(task)result.push({...task,index,line});
+ }
+ return result;
+}
+export function markTask(line,id,day,signature){
+ const body=line.replace(stamp,'').replace(block,'').trimEnd();
+ // Leave Tasks metadata (including dates and recurrence) adjacent to the final block ID.
+ const text=day?body.replace(/⌚\uFE0F?/,watch=>'<!--tempvs:'+day+'|'+signature+'--> '+watch):body;
+ return text+' ^'+id;
+}
+export function taskNote(task){
+ return {path:task.path+'#^'+task.id,label:'⌚ '+task.title.replace(/[\[\]|\r\n]/g,' ').trim()};
+}
+export function taskTarget(note){
+ if(!note?.label?.startsWith('⌚ '))return null;
+ const m=/^(.*)#\^([a-zA-Z0-9-]+)$/.exec(note.path);
+ return m?{path:m[1].replace(/(?:\.md)?$/i,'.md'),id:m[2],title:note.label.slice(2)}:null;
+}
+export function startsFor(task,day){
+ if(!task.times.length)return [];
+ if(task.count*task.minutes>2880&&task.times.length===1||task.count>2880)throw Error('Distribuisci le sessioni su più giornate dal pannello della nota.');
+ const base=new Date(day+'T'+task.times[0]);
+ return Array.from({length:task.count},(_,i)=>{
+  const t=task.times.length===1?new Date(+base+i*task.minutes*60000):new Date(day+'T'+task.times[i]);
+  if(isNaN(+t)||task.times.length>1&&formatTime(t)!==task.times[i])throw Error('Orario locale non valido.');
+  const next=new Date(day+'T12:00');next.setDate(next.getDate()+1);
+  if(localDateString(t)>localDateString(next))throw Error('Distribuisci le sessioni su più giornate.');
+  return {start:formatTime(t),date:localDateString(t),instant:+t};
+ });
+}
+export function taskStats(records,sessions,now=Date.now()){
+ const byId=sessions instanceof Map?sessions:new Map(sessions.map(s=>[s.id,s])),seen=new Set(),rows=[];
+ for(const r of records){
+  if(seen.has(r.sessionId))continue;
+  seen.add(r.sessionId);
+  const s=byId.get(r.sessionId),bounds=s&&sessionBounds(s);
+  const done=!r.planned||Boolean(s?.finished||bounds&&+bounds.end<=now);
+  rows.push({...r,done,locked:done||Boolean(bounds&&+bounds.start<=now)});
+ }
+ return {rows,done:rows.filter(r=>r.done).length,seconds:rows.reduce((v,r)=>v+(r.done?r.minutes*60:0),0),
+  scheduled:rows.filter(r=>r.planned&&!r.done).length};
+}

@@ -6,12 +6,16 @@
     "build:obsidian": "node obsidian/build.mjs",
     "build:pwa": "node scripts/build-pwa.mjs",
     "check:release": "node scripts/validate-release.mjs",
-    "build:all": "npm run build:obsidian && npm run build:pwa && npm run check:release"
+    "build:all": "npm run build:obsidian && npm run build:pwa && npm run check:release",
+    "typecheck": "tsc --noEmit -p obsidian/tsconfig.json && tsc --noEmit --allowJs --target ES2022 --module esnext --moduleResolution bundler --skipLibCheck obsidian/task-*.js obsidian/order-ui.js obsidian/session-order.js"
   },
   "devDependencies": {
-    "esbuild": "^0.25.12"
+    "esbuild": "^0.25.12",
+    "typescript": "5.9.3",
+    "obsidian": "1.5.7"
   },
   "dependencies": {
     "ical.js": "2.2.1"
-  }
+  },
+  "version": "0.9.0"
 }

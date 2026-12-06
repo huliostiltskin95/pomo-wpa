@@ -1,3 +1,20 @@
+## Stimare e programmare dalle task
+
+```markdown
+- [ ] Lettura e schema ⌚️3x30m
+  - [ ] Revisione ⌚2x30m +14:00 +17:00 🔼 📅 2026-12-13
+```
+
+La prima task stima 90 minuti lordi. La seconda programma due sessioni nella giornata della programmazione. La data 📅 resta la scadenza di Tasks. Un unico `+14:00` fa partire le sessioni consecutive, anche oltre mezzanotte. Scrivi `tempus` o `⌚` nella task per scegliere una stima, oppure `+` dopo la stima per scegliere un orario. Puoi riscrivere il parametro e le date di scadenza restano al loro posto.
+
+Dal blocco della nota apri la task e scegli **Pianifica task**. Puoi avviare subito il timer, scegliere giorno, area e quantità oppure collegare sessioni libere, anche quando esiste solo un budget. Per una nota senza blocco usa il comando **Pianifica task sotto il cursore**. Se l’area della nota è ambigua, confermala in questa finestra. Per distribuire il lavoro su più giorni scegli la data a ogni assegnazione.
+
+**Tempo in daily** mantiene il conteggio delle assegnazioni della nota. **Tempo svolto** comprende registrazioni e sessioni concluse. La task mostra stima, sessioni programmate e svolte, residuo o eccedenza e storico. La spunta Markdown resta manuale. Un riferimento a blocco e un commento gestito da TEMPVS legano gli orari alla giornata. La daily conserva il nome della task anche dopo la sua eliminazione.
+
+In **Riordina sessioni** trascina la maniglia, oppure usa ↑ e ↓. Su touch tienila premuta. Le caselle permettono una selezione multipla, **Seleziona task** comprende le sue sessioni future. **Annulla riordino** ripristina la disposizione precedente finché la daily corrisponde e le sessioni sono ancora future. Se le durate non entrano negli spazi disponibili, il pannello segnala il conflitto. Le fasce di Calendar restano fisse. Per spostare una sessione in uno spazio libero preciso, usa **Modifica orario** nello storico della task.
+
+Gli orari della task si aggiornano quando tutte le sessioni sono rappresentabili sulla stessa giornata. Per una programmazione parziale o distribuita consulta le daily e lo storico della task. La stima conserva il numero di sessioni scelto.
+
 ## Durata delle sessioni nella daily
 
 ```tempus

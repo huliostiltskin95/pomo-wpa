@@ -1,3 +1,7 @@
+import {TaskSync} from './task-sync.js';
+import {installTaskSuggest,taskCaption,taskModal} from './task-ui.js';
+import {taskTarget} from './task-syntax.js';
+import {orderControls} from './order-ui.js';
 import {ParserGuide} from './parser-guide.js';
 import {SplitSessionModal} from './split-modal.js';
 import {CalendarImport,calendarRows,calendarAddress} from './google-calendar.js';
@@ -316,16 +320,18 @@ class TempvsView extends ItemView {
         more.createEl('summary',{text:'Risorse ('+(notes.length-1)+')'});
       }
       const row=(more||resources).createDiv({cls:'tempvs-session-note'});
-      const label=note.label||note.path;
+      const task=taskTarget(note);
+      const label=task?task.path.split('/').pop().replace(/\.md$/i,''):note.label||note.path;
       const link=row.createEl('a',{cls:'internal-link tempvs-session-resource',text:label,attr:{href:note.path,title:note.path}});
       link.addEventListener('click',event=>{event.preventDefault();void this.plugin.app.workspace.openLinkText(note.path,source,event.metaKey||event.ctrlKey).catch(e=>new Notice(e.message));});
+      if(task)row.createEl('small',{cls:'tempvs-task-caption',text:'↳ '+taskCaption(this.plugin,note)});
       if(index>0)iconButton(row,'arrow-up','Rendi principale '+label,()=>this.plugin.setSessionNote(ids,'',{primaryPath:note.path}));
       iconButton(row,'x','Scollega '+label,()=>this.plugin.setSessionNote(ids,'',{removePath:note.path}));
     }
     if(ids.length===1&&session.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000){
       button(resources,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
     }
-    button(resources,notes.length?'Cambia nota':'＋ Collega nota',()=>new SessionNotePicker(this.plugin.app, value=>this.plugin.setSessionNote(ids,value)).open());
+    button(resources,notes.length?'Cambia nota':'＋ Collega nota',()=>new SessionNotePicker(this.plugin.app, value=>this.plugin.setSessionNote(ids,value),this.plugin.taskSync).open());
   }
   update(full=false) {
     const root=this.containerEl.children[1];
@@ -407,6 +413,7 @@ class TempvsView extends ItemView {
       if(s.dailyRetired||s.manualSuperseded)return false;
       return s.date===this.day || (this.day===today()&&sessionBounds(s).start<=now&&sessionBounds(s).end>now);
     }).sort((a,b)=>sessionBounds(a).start-sessionBounds(b).start);
+    orderControls(list,this,sessions);
     const expanded=this.expandedGroups??=new Set();
     const timeline=registered.map(record=>({
       record,
@@ -481,6 +488,9 @@ class TempvsView extends ItemView {
     if(byArea.size){
       list.createEl('p',{text:'Sessioni per area · '+[...byArea].map(([area,seconds])=>area+' '+readableDuration(seconds)).join(' · ')});
     }
+    if(sessions.some(s=>taskTarget(s.linkedNotes?.[0]))||registered.some(r=>taskTarget(r.linkedNotes?.[0]))){
+      for(const area of byArea.keys())list.createEl('small',{text:area+' · svolto '+readableDuration(plugin.taskSync.totals(null,area,this.day))});
+    }
     if(chronological>0){
       list.createEl('p',{text:'Tempo cronologico · '+readableDuration(chronological)});
     }
@@ -493,7 +503,7 @@ class TempvsView extends ItemView {
       if(!allocation.budgetSession)iconButton(heading,"trash-2","Elimina tempo assegnato",()=>plugin.removeAllocation(allocation));
       const links=item.createDiv({cls:"tempvs-allocation-links"});
       if(allocation.budgetSession)button(links,'Collega nota',()=>new SessionNotePicker(plugin.app,link=>
-        plugin.daily.takeBudgetSession(allocation.file,allocation.date,allocation.area,allocation.seconds,{link})).open());
+        plugin.daily.takeBudgetSession(allocation.file,allocation.date,allocation.area,allocation.seconds,{link}),plugin.taskSync).open());
       if(allocation.note){
         const note=button(links,allocation.note.label,()=>plugin.app.workspace.openLinkText(allocation.note.path,allocation.file?.path||"",false));
         note.addClass("tempvs-allocation-link");
@@ -708,6 +718,13 @@ export default class TempvsPlugin extends Plugin {
     this.writeChain = Promise.resolve();
     this.estimates=new NoteEstimates(this);
     this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
+    this.taskSync=new TaskSync(this);
+    installTaskSuggest(this);
+    this.addCommand({id:'plan-markdown-task',name:'Pianifica task sotto il cursore',editorCallback:(editor,view)=>{
+      const task=this.taskSync.index(view.file.path,editor.getValue()).find(t=>t.index===editor.getCursor().line);
+      if(!task||task.error||task.done){new Notice(task?.error||'Scegli una task aperta con ⌚️NxDm.');return;}
+      taskModal(this,task).catch(e=>new Notice(e.message));
+    }});
     this.daily=new DailyBlocks(this);this.daily.start();
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};
@@ -1145,6 +1162,7 @@ export default class TempvsPlugin extends Plugin {
     if(this.calendarInterval)window.clearInterval(this.calendarInterval);
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
     window.clearTimeout(this.boundaryHandle);
+    this.taskSync?.destroy();
     this.daily?.destroy();
     await this.daily?.chain.catch(()=>{});
     this.chime?.destroy();

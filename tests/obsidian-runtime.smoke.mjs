@@ -374,3 +374,68 @@ test('a unique bibliographic title or alias credits the existing reading note',a
  assert.equal(p.estimates.totals().get(book.path),7200);
  await p.onunload();
 });
+
+test('task ↔ daily: anchored dates, persistent task links, totals, rename, restart and history',async()=>{
+ const {PluginClass,context}=mockPlugin(false);
+ // Simulate crossing midnight between two Obsidian launches.
+ let clock='2090-10-10T08:00:00';
+ context.Date=class extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return +new Date(clock);}};
+ const p=new PluginClass();await p.onload();
+ const vault=p.app.vault,source='~~~TEMPVS\n- [ ] @Studio 2h\n~~~\n';
+ const file=await vault.create('Libro.md',source+'- [ ] Prima ⌚️3x30m +12:09 🔼 ^lettura');
+ await p.daily.syncFile(file.path);await p.taskSync.reconcile(file.path);
+ const daily=vault.getAbstractFileByPath('2090-10-10.md');
+ assert.ok(daily,p.taskSync.errors.get(file.path));
+ const times=()=>Array.from(p.state.sessions,s=>s.start).sort();
+ assert.deepEqual(times(),['12:09','12:39','13:09']);assert.equal(p.taskSync.stats({path:file.path,id:'lettura'}).done,0);
+ assert.equal(p.estimates.totals().get(file.path),5400);
+ assert.equal(p.taskSync.totals(file.path),0);assert.equal(p.taskSync.totals(null,'Studio','2090-10-10'),0);
+ assert.match(daily.text,/Libro.md#\^lettura\|⌚ Prima/);
+ file.text=file.text.replace('- [ ] Prima','\n\n- [ ] Titolo cambiato');
+ await p.taskSync.reconcile(file.path);assert.equal(p.state.sessions.length,3);
+ const second=p.state.sessions.find(s=>s.start==='12:39');
+ await p.daily.moveTimes(new Map([[second.id,+new Date('2090-10-10T15:00:00')]]));
+ await p.taskSync.reconcile(file.path);
+ assert.match(file.text,/3x30m \+12:09 \+13:09 \+15:00/);
+ await p.daily.undoOrder();await p.taskSync.reconcile(file.path);
+ assert.deepEqual(times(),['12:09','12:39','13:09']);
+ file.text=file.text.replace(/⌚️3x30m(?: \+[\d:]+)+/,'⌚️3x30m +10:00');
+ await p.taskSync.reconcile(file.path);assert.deepEqual(times(),['10:00','10:30','11:00']);
+ const other=await vault.create('Cartella/Nuovo.md',file.text);file.text='';
+ await p.daily.moveReferences('Libro.md',other.path);
+ assert.ok(daily.text.includes('Cartella/Nuovo.md#^lettura'));
+ await p.onunload();clock='2090-10-11T08:00:00';
+ const next=new PluginClass();await next.onload();await next.daily.initialize();await next.taskSync.reconcile(other.path);
+ assert.equal(vault.getAbstractFileByPath('2090-10-11.md'),undefined);
+ assert.equal(next.state.sessions.length,3);assert.equal(next.taskSync.stats({path:other.path,id:'lettura'}).seconds,5400);
+ assert.equal(next.taskSync.totals(other.path),5400);assert.equal(next.taskSync.totals(null,'Studio','2090-10-10'),5400);
+ other.text=other.text.replace('- [ ] Titolo','- [x] Titolo');
+ await next.taskSync.reconcile(other.path);assert.match(other.text,/- \[x\] Titolo/);
+ other.text=source;await next.taskSync.reconcile(other.path);assert.equal(next.state.sessions.length,3);
+ assert.ok(daily.text.includes('⌚ '));await next.onunload();
+});
+
+test('multi-day and partial assignments keep estimate and daily ownership',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const file=await p.app.vault.create('Note.md','- [ ] Task ⌚2x30m ^id');
+ const note={path:'Note.md#^id',label:'⌚ Task'};
+ await p.daily.writeAllocation({date:'2090-10-10',area:'Studio',minutes:30,start:'08:00',note});
+ await p.daily.writeAllocation({date:'2090-10-11',area:'Studio',minutes:30,start:'10:00',note});
+ await p.taskSync.reconcile(file.path);
+ assert.match(file.text,/⌚2x30m \^id/);assert.equal(p.taskSync.stats({path:file.path,id:'id'}).scheduled,2);
+ await p.onunload();
+});
+
+test('legacy timed ranges retain duration and can be reordered without converting their register',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const v=p.app.vault;
+ const f=await v.create('2090-10-10.md','~~~TEMPVS\nStudio +09:00-10:00 -30m [[Libro.md#^t|⌚ Lettura]]\nLavoro +10:00-10:30 -30m\n~~~');
+ await p.daily.syncFile(f.path);
+ const [a,b,c]=p.state.sessions;
+ await p.daily.moveTimes(new Map([[a.id,+new Date('2090-10-10T10:00')],[c.id,+new Date('2090-10-10T09:00')]]));
+ assert.equal(p.taskSync.stats({path:'Libro.md',id:'t'}).scheduled,2);
+ assert.equal(p.state.history.filter(r=>r.registerBlock).length,0);
+ assert.equal(p.state.sessions.find(s=>s.area==='Lavoro').start,'09:00');
+ await p.daily.undoOrder();assert.match(f.text,/Lavoro \+10:00-10:30 -30m/);
+ await p.onunload();
+});

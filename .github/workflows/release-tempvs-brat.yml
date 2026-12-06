@@ -29,7 +29,9 @@ jobs:
         run: npm run build:obsidian
       - name: Test plugin and shared core
         run: |
-          node --test tests/obsidian-runtime.smoke.mjs tests/tempvs-syntax.test.mjs tests/daily-register.test.mjs tests/google-calendar.test.mjs
+          npm run typecheck
+          npm test
+          node --test tests/obsidian-runtime.smoke.mjs
       - name: Verify Obsidian UI and daily-note block
         run: |
           npm install --no-save --no-package-lock playwright
@@ -81,4 +83,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes "La daily accetta una durata di sessione per area (Studio 4h -30m) e divide le fasce con xN (08:00-08:55 x2). Le sessioni libere si possono assegnare dal pannello o da una nota di lettura. Durate, orari e pause conservano i secondi."
+            --notes-file CHANGELOG.md

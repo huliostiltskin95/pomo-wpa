@@ -431,6 +431,27 @@ try {
   await page.getByRole('button',{name:/Collega wikilink/}).click();
   await agenda.getByText('Studio · 6 sessioni libere da 30 min',{exact:true}).waitFor();
   assert.match(await page.evaluate(()=>screenshotNote),/1x30m \[\[Platone\]\]/);
+  await page.evaluate(async()=>{
+    window.screenshotNote='~~~tempus\nStudio\n21:00 1x30m [[Libro.md#^t|⌚ Lettura]]\n21:30 1x30m [[Altra]]\n22:00 1x30m [[Libro.md#^t|⌚ Lettura]]\nGoogle Calendar · 21:00–22:00 · Treno\n~~~';
+    await plugin.daily.syncFile('agenda/15 novembre 2026.md');plugin.refresh(true);
+  });
+  const control=agenda.locator('.tempvs-order');
+  await control.locator('summary').click();
+  const handles=control.locator('.tempvs-drag-handle');
+  await handles.nth(1).scrollIntoViewIfNeeded();
+  const handle=await handles.nth(0).boundingBox(),dest=await handles.nth(1).boundingBox();
+  await page.mouse.move(handle.x+10,handle.y+10);await page.mouse.down();
+  await page.mouse.move(dest.x+10,dest.y+10,{steps:6});await page.mouse.up();
+  await page.waitForFunction(()=>screenshotNote.includes('[[Libro.md#^t|⌚ Lettura]] @30m +21:30'));
+  assert.ok((await page.evaluate(()=>screenshotNote)).includes('Google Calendar · 21:00–22:00 · Treno'));
+  await control.getByRole('button',{name:'Annulla riordino'}).click();
+  await page.waitForFunction(()=>screenshotNote.includes('21:00 1x30m [[Libro.md#^t|⌚ Lettura]]'));
+  await control.getByRole('button',{name:'Seleziona task'}).first().click();
+  assert.equal(await control.locator('input:checked').count(),2);
+  await control.getByRole('button',{name:'Sposta 21:00 dopo'}).click();
+  await page.waitForFunction(()=>screenshotNote.includes('[[Altra]] @30m +21:00'));
+  await control.getByRole('button',{name:'Annulla riordino'}).click();
+  await page.waitForFunction(()=>screenshotNote.includes('21:30 1x30m [[Altra]]'));
   await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
   const guide=page.locator('.tempvs-parser-guide');
   await guide.getByText('Dividere due ore in quattro sessioni',{exact:true}).click();

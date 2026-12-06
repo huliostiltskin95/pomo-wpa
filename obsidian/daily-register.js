@@ -50,6 +50,14 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
  const areas=state.defaults.simple.areas;
  const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults):{slots:parseRegister(source,areas),budgets:[]};
  let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
+ const lines=source.split(/\r?\n/);
+ const marked=new Map(),reserved=new Set();
+ for(const slot of slots){
+  const key=/<!-- tempvs-allocation:slot-([\w-]+) -->\s*$/.exec(lines[slot.sourceRow]||'')?.[1];
+  if(!key)continue;
+  if(reserved.has(key)||state.history.some(r=>r.sessionId===key&&r.registerBlock!==blockId))throw Error('Identificatore di sessione duplicato nella daily.');
+  marked.set(slot,key);reserved.add(key);
+ }
  const previous=state.history.filter(h=>h.registerBlock===blockId);
  for(const [index,slot] of slots.entries()){
   const day=new Date(date+'T12:00:00');day.setDate(day.getDate()+(slot.dayOffset||0));
@@ -57,16 +65,16 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   const dayText=localDateString(start||day),startTime=start&&preciseClock(start);
   const exact=s=>s.date===dayText&&+sessionBounds(s).start===+start&&s.areaId===slot.areaId&&
    (sessionBounds(s).end-sessionBounds(s).start)===Math.round(slot.minutes*60000);
-  const match=slot.start&&state.sessions.find(s=>!s.manualSuperseded&&!s.dailyRetired&&!claimed.has(s.id)&&
+  const match=slot.start&&state.sessions.find(s=>!s.manualSuperseded&&!s.dailyRetired&&!claimed.has(s.id)&&!reserved.has(s.id)&&
    (!s.noteBlockId||s.noteBlockId===blockId)&&exact(s));
   const sameNote=h=>h.area===slot.area&&(h.linkedNotes?.[0]?.path||'')===(slot.linkedNotes?.[0]?.path||'');
   // During insertion, a neighboring row can have the same area and note.
-  const available=h=>h.planned&&!claimed.has(h.sessionId)&&sameNote(h)&&
+  const available=h=>h.planned&&!reserved.has(h.sessionId)&&!claimed.has(h.sessionId)&&sameNote(h)&&
    (previous.length===slots.length||h.start===startTime&&h.date===dayText);
   const old=slot.planned?
    previous.find(h=>h.slotIndex===index&&available(h))||previous.find(available):
    previous.find(h=>h.slotIndex===index&&!h.planned);
-  const sessionId=match?.id||(old&&!claimed.has(old.sessionId)?old.sessionId:id());
+  const sessionId=marked.get(slot)||match?.id||(old&&!reserved.has(old.sessionId)&&!claimed.has(old.sessionId)?old.sessionId:id());
   claimed.add(sessionId);
   const record={sessionId,registerBlock:blockId,noteBlockId:blockId,slotIndex:index,date:dayText,registerDay:date,sourceRow:slot.sourceRow,
    title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};

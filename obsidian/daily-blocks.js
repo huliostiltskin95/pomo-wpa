@@ -1,3 +1,5 @@
+import {renderTaskList,taskCaption} from './task-ui.js';
+import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
@@ -55,24 +57,26 @@ export class DailyBlocks {
    else for(const {view} of this.plugin.app.workspace.getLeavesOfType?.('tempvs-timer')||[]){
     if(file&&view)view.dailyContext=null;
    }
-   if(file?.extension==='md'&&!date)this.schedule(file.path);
+   if(file?.extension==='md'&&!date){this.schedule(file.path);this.plugin.taskSync?.schedule(file.path);}
   }));
   if(vault?.on){
-   this.plugin.registerEvent(vault.on('modify',file=>{if(file.extension==='md')this.schedule(file.path);}));
+   this.plugin.registerEvent(vault.on('modify',file=>{if(file.extension==='md'){this.schedule(file.path);this.plugin.taskSync?.schedule(file.path);}}));
    this.plugin.registerEvent(vault.on('delete',file=>{
+    this.plugin.taskSync?.files.delete(file.path);
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
     if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     const id=this.bindingId(file.path);
-    if(id)this.queue(async()=>{applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
+    if(id)this.queue(async()=>{this.plugin.taskSync?.changed(this.bindings[id]?.source,'');applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
     this.plugin.refresh?.(true);
    }));
    this.plugin.registerEvent(vault.on('delete',file=>{this.plugin.estimates?.archive(file.path).catch(e=>new Notice(e.message));}));
    this.plugin.registerEvent(vault.on('rename',(file,oldPath)=>{
     const newPath=file.path;
+    for(const path of this.plugin.taskSync?.files.keys()||[])if(path===oldPath||path.startsWith(oldPath+'/')){this.plugin.taskSync.files.delete(path);this.plugin.taskSync.schedule(newPath+path.slice(oldPath.length));}
     this.queue(()=>this.moveReferences(oldPath,newPath)).catch(e=>new Notice('TEMPVS: '+e.message));
    }));
   }
-  if(vault?.on)this.plugin.registerEvent(vault.on('create',file=>{if(file.extension==='md'){this.schedule(file.path);this.queue(()=>this.syncLedgers()).catch(error=>new Notice(error.message));}}));
+  if(vault?.on)this.plugin.registerEvent(vault.on('create',file=>{if(file.extension==='md'){this.schedule(file.path);this.plugin.taskSync?.schedule(file.path);this.queue(()=>this.syncLedgers()).catch(error=>new Notice(error.message));}}));
   const cache=this.plugin.app.metadataCache;
   if(cache?.on){
    for(const event of ['changed','deleted','resolved']){
@@ -126,18 +130,22 @@ export class DailyBlocks {
    this.plugin.refresh?.(true);
  }
  writeAllocation(allocation,respectBudget=false){return this.writeAllocations([allocation],respectBudget);}
- async writeAllocations(rows,respectBudget=false){
+ async writeAllocations(rows,respectBudget=false,transform){
   await this.ready;
   const allocation=rows[0];
   if(!allocation||rows.some(r=>r.date!==allocation.date))throw Error('Usa una giornata per operazione.');
   const areas=this.plugin.state.defaults.simple.areas;
-  const append=text=>rows.reduce((out,row)=>{
+  const append=transform||(text=>rows.reduce((out,row)=>{
+   const block=findDailyBlocks(out)[0];
+   if(row.start&&row.note?.label?.startsWith('⌚ ')&&block?.source.trim()&&!isRegister(block.source,areas)){
+    return replaceDailyBlock(out,block,block.source+'\n'+legacyRow(row.area,row.minutes,row.start,row.dayOffset,[row.note],row.cycleMinutes,row.focusMinutes,row.customBreakMinutes));
+   }
    if(!respectBudget)return appendUnifiedAllocation(out,row,areas);
    const blocks=findDailyBlocks(out,true);
    if(blocks.length>1||blocks[0]?.unclosed||blocks[0]&&isLedger(blocks[0].source))throw Error('Controlla i blocchi TEMPVS della daily.');
    const link=row.note?' [['+row.note.path+'|'+(row.note.label||row.note.path).replace(/[\[\]|\r\n]/g,' ').trim()+']]':'';
    return appendAreaRow(out,blocks[0],row.area,row.minutes+'m'+link,areas);
-  },text);
+  },text));
   const file=await this.queue(async()=>{
    const {vault}=this.plugin.app;
    let markdown;
@@ -436,6 +444,7 @@ export class DailyBlocks {
    if(this.destroyed)return;
    let markdown;
    try{markdown=await this.readMarkdown(file);}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);continue;}
+   this.plugin.taskSync?.index(file.path,markdown);
    if(!/tempvs|tempus/i.test(markdown))continue;
    if(findDailyBlocks(markdown).some(block=>isLedger(block.source)))this.ledgerVersions.set(file.path,null);
    try{if(/tempvs-assegnazioni/i.test(markdown))await this.migrateAllocationBlock(file);}
@@ -443,6 +452,7 @@ export class DailyBlocks {
    try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.partialDays.has(file.path)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
   }
   this.indexing=false;
+  for(const [path,tasks] of this.plugin.taskSync?.files||[])if(tasks.some(t=>t.day))this.plugin.taskSync.schedule(path);
   await this.plugin.persist?.();
   await this.syncLedgers();
   this.plugin.refresh?.(true);
@@ -562,6 +572,7 @@ export class DailyBlocks {
     try{await this.plugin.change(()=>{
      const removeIds=this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id);
      applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds});
+     this.plugin.taskSync?.changed(this.bindings[id]?.source,'');
      delete this.bindings[id];
     });}finally{this.applying=false;}
    }
@@ -665,6 +676,7 @@ export class DailyBlocks {
     throw error;
    }
   }finally{this.applying=false;this.refresh(prepared.file.path);}
+  this.plugin.taskSync?.changed(previousBinding?.source,canonical);
   this.partialDays.delete(prepared.file.path);
   await this.syncLedgers();
   return canonical;
@@ -690,6 +702,43 @@ export class DailyBlocks {
   const source=lines.join('\n');
   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
   await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
+ });}
+ moveTimes(changes){return this.queue(async()=>{
+  const first=this.plugin.state.sessions.find(s=>s.id===changes.keys().next().value);
+  const id=first?.noteBlockId,b=this.bindings[id];
+  if(!b)throw Error('La sessione non è più nella daily.');
+  const ctx=await this.context(b.path);
+  if(ctx?.block.source!==b.source)throw Error('La daily è cambiata.');
+  const sessions=this.plugin.state.sessions.filter(s=>s.noteBlockId===id&&!s.dailyRetired&&!s.manualSuperseded);
+  const legacy=!isRegister(b.source,this.plugin.config.areas);
+  const records=legacy?legacyRecords(b,this.plugin.config.areas,sessions):this.plugin.state.history.filter(r=>r.registerBlock===id);
+  const source=rewriteTimes(b,records,sessions,changes);
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(id)});
+  if(plan.sessions.length!==sessions.length||!legacy&&plan.records?.length!==records.length)throw Error('Il riordino cambierebbe il numero delle sessioni.');
+  const byId=new Map(plan.sessions.map(s=>[s.id,s]));
+  for(const s of sessions){
+   const bounds=sessionBounds(s),expected=changes.get(s.id)??+bounds.start;
+   const next=legacy?plan.sessions.find(n=>+sessionBounds(n).start===expected&&n.area===s.area):byId.get(s.id);
+   if(!next)throw Error('La sessione ha perso il suo riferimento.');
+   const after=sessionBounds(next);
+   if(+after.start!==(changes.get(s.id)??+bounds.start)||after.end-after.start!==bounds.end-bounds.start||
+      s.area!==next.area||s.workMinutes!==next.workMinutes||s.breakEnabled!==next.breakEnabled||
+      s.customBreakMinutes!==next.customBreakMinutes||s.cycleMinutes!==next.cycleMinutes||
+      JSON.stringify(s.linkedNotes)!==JSON.stringify(next.linkedNotes))throw Error('Il riordino modificherebbe una durata, una pausa o un collegamento.');
+  }
+  const before=b.source;
+  await this.commit({...ctx,...plan,originalSource:before,preserveSource:true});
+  this.lastOrder={id,day:b.date,before,after:source,until:Math.min(...[...changes].flatMap(([key,time])=>[time,+sessionBounds(sessions.find(s=>s.id===key)).start]))};
+  this.plugin.refresh?.(true);
+ });}
+ undoOrder(){return this.queue(async()=>{
+  const undo=this.lastOrder,b=undo&&this.bindings[undo.id];
+  if(!b||b.source!==undo.after||Date.now()>=undo.until)throw Error('La daily è cambiata o la sessione è iniziata.');
+  const ctx=await this.context(b.path);
+  if(ctx?.block.source!==b.source)throw Error('La daily è cambiata.');
+  const plan=prepareDailyPlan({source:undo.before,date:b.date,blockId:undo.id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(undo.id)});
+  await this.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
+  this.lastOrder=null;this.plugin.refresh?.(true);
  });}
  async editTimedRows(updates){
   const first=this.plugin.state.sessions.find(s=>s.id===updates.keys().next().value);
@@ -825,6 +874,7 @@ class DailyBlock extends MarkdownRenderChild {
      const box=this.controller.plugin.estimates.render(el,note);
      if(menuOpen)box.querySelector('.tempvs-estimate-menu').open=true;
     }
+    renderTaskList(el,this.controller.plugin,this.ctx.sourcePath);
     return;
    }
    const el=this.containerEl;el.empty();el.addClass('tempvs-daily');
@@ -846,8 +896,10 @@ class DailyBlock extends MarkdownRenderChild {
      code.createSpan({text:'Google Calendar · '+calendar[1]+' · '+calendar[2]});
      continue;
     }
-    renderSyntaxLine(code,line,this.controller.plugin.config.areas,(target,newLeaf)=>
+    renderSyntaxLine(code,line.replace(/\s+<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/,''),this.controller.plugin.config.areas,(target,newLeaf)=>
      this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message)));
+    const caption=taskCaption(this.controller.plugin,records.find(r=>r.sourceRow===index)?.linkedNotes?.[0]);
+    if(caption)code.createEl("small",{text:" ↳ "+caption});
     const heading=matchBudgetHeading(line,areas);
     if(heading?.plain){
      const budget=binding?.budgets?.find(b=>b.area===heading.name);
@@ -866,6 +918,7 @@ class DailyBlock extends MarkdownRenderChild {
     if(error)el.createEl("small",{text:error});
     const names=lines.map(line=>line.match(/^\s*T:.*?\s+@(.+?)\s*$/i)?.[1]?.toLowerCase()).filter(Boolean);
     const areas=this.controller.plugin.config.areas.filter(area=>names.includes(area.name.toLowerCase()));
+    renderTaskList(el,this.controller.plugin,this.ctx.sourcePath);
     if(areas.length)this.controller.plugin.estimates.renderPlanAction(el,{path:context.file.path,title:context.file.basename},areas);
     return;
    }

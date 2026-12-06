@@ -1,6 +1,13 @@
 import {Modal} from 'obsidian';
 
 const sections=[
+  ['Task Markdown',[
+    ['Stimare e usare i suggerimenti','- [ ] Lettura ⌚️3x30m','90 minuti lordi. Digita tempus oppure ⌚ nella task. Scegli una durata proposta o personalizzata. Dopo il parametro, + suggerisce un orario.'],
+    ['Programmare direttamente','- [ ] Lettura ⌚️3x30m +12:09','La daily riceve 12:09, 12:39 e 13:09. Puoi anche indicare tre inizi distinti. La scadenza di Tasks resta indipendente.'],
+    ['Assegnare sessioni e leggere i conteggi','Pianifica task → Assegna sessioni libere o budget','Scegli area e giorno. Lo storico separa stima, programmazione e tempo svolto. Ogni sessione vale una volta anche nel totale della nota e dell’area.'],
+    ['Spostare le sessioni','Riordina sessioni → ⠿ oppure ↑ ↓','Seleziona una o più sessioni. Su touch tieni premuta la maniglia. La daily conserva gli intervalli liberi. Annulla riordino ripristina gli orari.'],
+    ['Distribuire il lavoro','Pianifica task → Giorno','Programma una parte delle sessioni e scegli un’altra data per le successive. La daily conserva gli orari esatti anche quando la task mostra soltanto la stima.']
+  ]],
   ['Programmare il tempo',[
     ['Prenotare due ore senza nota','10:00 2h','Dalle 10 alle 12. Puoi aggiungere il wikilink in fondo alla riga anche in seguito.'],
     ['Assegnare tempo senza fissare un orario','30m [[Tucidide]]','Quando decidi l’orario, aggiungilo dove preferisci: 30m [[Tucidide]] 14:00 equivale a 14:00 30m [[Tucidide]].'],

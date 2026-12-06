@@ -1,0 +1,123 @@
+// @ts-check
+import {EditorSuggest,Modal,Notice} from 'obsidian';
+import {localDateString,formatTime} from '../core/tempo-core.js';
+import {readableDuration} from './area-register.js';
+import {suggestRange,suggestionTokens,taskNote,taskTarget,startsFor} from './task-syntax.js';
+import {validDay} from './daily-plan.js';
+
+const action=(el,label,fn)=>{
+ const b=el.createEl('button',{text:label,attr:{type:'button'}});
+ b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){new Notice(e.message);}finally{b.disabled=false;}};
+ return b;
+};
+const field=(el,label,type,value,attrs={})=>el.createEl('label',{text:label+' '}).createEl('input',{attr:{type,value,required:'',...attrs}});
+export function installTaskSuggest(plugin){
+ if(!plugin.registerEditorSuggest)return;
+ class Suggest extends EditorSuggest{
+  onTrigger(cursor,editor,file){
+   const line=editor.getLine(cursor.line),range=suggestRange(line,cursor.ch);
+   if(!range)return null;
+   const sections=plugin.app.metadataCache.getFileCache(file)?.sections;
+   if(sections?.some(s=>['code','yaml','frontmatter'].includes(s.type)&&s.position.start.line<=cursor.line&&s.position.end.line>=cursor.line))return null;
+   return {start:{line:cursor.line,ch:range.from},end:{line:cursor.line,ch:range.to},query:line.slice(range.from,cursor.ch)};
+  }
+  getSuggestions({query}){
+   if(query.startsWith('+')){
+    const next=new Date(),hour=formatTime(next);
+    return [...new Set([/^\+(?:[01]\d|2[0-3]):[0-5]\d$/.test(query)?query:'+'+hour,'+09:00','+15:00','+18:00'])].concat('Scegli orario…');
+   }
+   return [...suggestionTokens,'Durata personalizzata…'];
+  }
+  renderSuggestion(value,el){
+   const m=/(\d+)x(\d+)m/.exec(value);
+   el.createSpan({text:value});
+   if(m)el.createEl('small',{text:' · '+readableDuration(Number(m[1])*Number(m[2])*60)+' lordi'});
+  }
+  selectSuggestion(value){
+   const {editor,start,end}=this.context,original=editor.getRange(start,end);
+   const insert=text=>{if(editor.getRange(start,end)!==original)throw Error('La riga è cambiata.');
+    editor.replaceRange(text,start,end);editor.setCursor({line:start.line,ch:start.ch+text.length});};
+   if(!value.endsWith('…')){insert(value);return;}
+   const modal=new Modal(plugin.app);modal.onOpen=()=>{
+    modal.contentEl.createEl('h3',{text:value.slice(0,-1)});
+    const form=modal.contentEl.createEl('form',{cls:'tempvs-form'});
+    const time=value.startsWith('Scegli')?field(form,'Inizio','time',formatTime(new Date())):null;
+    const count=!time&&field(form,'Sessioni','number','1',{min:'1',step:'1'});
+    const minutes=!time&&field(form,'Minuti lordi','number','30',{min:'1',max:'1439',step:'1'});
+    form.createEl('button',{text:'Inserisci',attr:{type:'submit'}});
+    form.onsubmit=e=>{e.preventDefault();try{insert(time?'+'+time.value:'⌚️'+count.value+'x'+minutes.value+'m');modal.close();}catch(err){new Notice(err.message);}};
+   };modal.open();
+  }
+ }
+ plugin.registerEditorSuggest(new Suggest(plugin.app));
+}
+export function renderTaskList(el,plugin,path){
+ const tasks=plugin.taskSync?.files.get(path);
+ if(!tasks?.length)return;
+ const list=el.createDiv({cls:'tempvs-task-list'});list.createEl('strong',{text:'Task'});
+ list.createEl('small',{text:'Tempo svolto nella nota · '+readableDuration(plugin.taskSync.totals(path))});
+ for(const task of tasks){
+  if(task.error){list.createEl('small',{text:task.error,attr:{role:'alert'}});continue;}
+  const stats=plugin.taskSync.stats(task),estimated=task.count*task.minutes*60,left=estimated-stats.seconds;
+  const details=list.createEl('details');
+  // Preserve open history across daily refreshes, including e-ink devices.
+  const key=path+'#'+(task.id||task.index),open=plugin.taskPanels??=new Set();
+  details.open=open.has(key);details.ontoggle=()=>{if(details.isConnected){if(details.open)open.add(key);else open.delete(key);}};
+  details.createEl('summary',{text:(task.done?'☑ ':'☐ ')+task.title+' · '+stats.done+'/'+task.count+' svolte'});
+  details.createEl('small',{text:'Stima '+readableDuration(estimated)+' · '+stats.scheduled+' programmate · '+readableDuration(stats.seconds)+' svolti · '+(left<0?'oltre la stima ':'residuo ')+readableDuration(Math.abs(left))});
+  if(!task.done)action(details,'Pianifica task',()=>taskModal(plugin,task));
+  for(const row of stats.rows){
+   const line=details.createDiv();
+   line.createSpan({text:row.date+' · '+(row.start||'Senza orario')+' · '+readableDuration(row.minutes*60)+' · '+(row.done?'svolta':'programmata')});
+   if(!row.locked&&row.start)action(line,'Modifica orario',()=>timeModal(plugin,row));
+  }
+ }
+}
+function timeModal(plugin,row){
+ const modal=new Modal(plugin.app);
+ modal.onOpen=()=>{
+  const time=field(modal.contentEl,'Nuovo inizio','time',row.start.slice(0,5));
+  action(modal.contentEl,'Salva',async()=>{
+   if(!time.reportValidity())return;
+   const target=+new Date(row.date+'T'+time.value);
+   await plugin.daily.moveTimes(new Map([[row.sessionId,target]]));modal.close();
+  });
+ };modal.open();
+}
+export async function taskModal(plugin,original){
+ const sync=plugin.taskSync,task=await sync.identify(original),areas=sync.areas(task),note=taskNote(task);
+ const modal=new Modal(plugin.app);
+ modal.onOpen=()=>{
+  modal.contentEl.createEl('h3',{text:task.title});
+  const form=modal.contentEl.createDiv({cls:'tempvs-form'});
+  const area=form.createEl('label',{text:'Area '}).createEl('select');
+  for(const a of areas)area.createEl('option',{text:a.name,attr:{value:a.name}});
+  const day=field(form,'Giorno','date',localDateString());
+  const time=field(form,'Inizio','time',task.times[0]||formatTime(new Date()));
+  const count=field(form,'Sessioni','number','1',{min:'1',step:'1'});
+  const check=async()=>{
+   if((await sync.refreshTask(task)).task.done)throw Error('La task è completata.');
+   if(!validDay(day.value))throw Error('Scegli una giornata.');
+  };
+  if(task.times.length&&task.signature!==task.token)
+   action(form,'Applica gli orari scritti nella task',()=>sync.enqueue(async()=>{await sync.apply(task,area.value);modal.close();}));
+  action(form,'Programma nella daily',()=>sync.enqueue(async()=>{
+   await check();if(!count.reportValidity()||!time.reportValidity())return;
+   const slots=startsFor({...task,count:count.valueAsNumber,times:[time.value]},day.value);
+   await plugin.daily.writeAllocations(slots.map(s=>({date:day.value,area:area.value,start:s.start,minutes:task.minutes,cycleMinutes:task.minutes,dayOffset:s.date!==day.value,note})));
+   modal.close();
+  }));
+  action(form,'Assegna sessioni libere o budget',async()=>{
+   await check();modal.close();
+   await plugin.estimates.planNote({id:note.path,path:note.path,title:note.label},areas.filter(a=>a.name===area.value),day.value);
+  });
+  action(form,'Avvia timer adesso',async()=>{
+   await check();await plugin.start(area.value,task.minutes,25,undefined,note,task.minutes);modal.close();
+  });
+ };modal.open();
+}
+export function taskCaption(plugin,note){
+ const target=plugin.taskSync?.resolve(note)||taskTarget(note);if(!target)return null;
+ const task=plugin.taskSync?.files.get(target.path)?.find(t=>t.id===target.id);
+ return (task?.title||target.title)+(task?' ('+plugin.taskSync.stats(task).done+'/'+task.count+')':'');
+}

@@ -1,0 +1,215 @@
+// @ts-check
+import {Notice} from 'obsidian';
+import {localDateString,sessionBounds} from '../core/tempo-core.js';
+import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats} from './task-syntax.js';
+import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
+import {appendUnifiedAllocation} from './daily-allocations.js';
+import {legacyRecords,legacyRow} from './session-order.js';
+import {isRegister} from './daily-register.js';
+import {noteLinks} from './notes-integration.js';
+
+const makeId=()=>'tv-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
+export class TaskSync {
+ constructor(plugin){
+  this.plugin=plugin;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
+ }
+ get daily(){return this.plugin.daily;}
+ index(path,text){
+  const tasks=text.includes('⌚')?fileTasks(text).map(t=>({...t,path})):[];
+  if(tasks.length){
+   const names=new Set(findDailyBlocks(text).flatMap(b=>b.source.split(/\r?\n/)).map(l=>/^\s*T:.*?\s+@(.+?)\s*$/i.exec(l)?.[1]).filter(Boolean));
+   this.ledgerAreas.set(path,names);
+  }else this.ledgerAreas.delete(path);
+  if(tasks.length)this.files.set(path,tasks);else this.files.delete(path);
+  return tasks;
+ }
+ enqueue(fn){
+  const result=this.chain.then(()=>{if(!this.closed)return fn();});
+  this.chain=result.catch(()=>{});return result;
+ }
+ notify(path,message){
+  if(this.errors.get(path)!==message)new Notice('TEMPVS · '+path+': '+message);
+  this.errors.set(path,message);
+ }
+ schedule(path){
+  if(this.closed)return;
+  clearTimeout(this.timers.get(path));
+  this.timers.set(path,setTimeout(()=>{
+   this.timers.delete(path);
+   this.enqueue(()=>this.reconcile(path)).catch(e=>this.notify(path,e.message));
+  },650));
+ }
+ destroy(){this.closed=true;for(const timer of this.timers.values())clearTimeout(timer);}
+ async refreshTask(task){
+  const file=this.plugin.app.vault.getAbstractFileByPath(task.path);
+  if(!file)throw Error('La nota è stata spostata.');
+  const text=await this.daily.readMarkdown(file),tasks=this.index(file.path,text);
+  const hits=tasks.filter(t=>task.id?('id' in t&&t.id===task.id):t.index===task.index&&t.line===task.line);
+  if(hits.length!==1||'error' in hits[0])throw Error('La task è cambiata o ha un identificatore duplicato.');
+  return {file,text,task:hits[0]};
+ }
+ async edit(task,fn){
+  const current=await this.refreshTask(task);
+  if(current.task.line!==task.line)throw Error('La task è cambiata. Riapri la nota.');
+  const line=fn(current.task.line);
+  if(line===current.task.line)return current.task;
+  const lines=current.text.split(/\r?\n/);lines[current.task.index]=line;
+  const text=lines.join(current.text.includes('\r\n')?'\r\n':'\n');
+  await this.daily.replaceAllocationText(current.file,current.text,text);
+  const updated=this.index(task.path,text).find(t=>t.index===current.task.index);
+  if(!updated||'error' in updated)throw Error('Parametro non valido dopo la modifica.');
+  return updated;
+ }
+ async identify(task){
+  const current=(await this.refreshTask(task)).task;
+  if(current.done)throw Error('La task è già completata.');
+  return current.id?current:this.edit(current,line=>markTask(line,makeId()));
+ }
+ areas(task){
+  const note=this.plugin.estimates.find(task.path);
+  if(note&&!note.archived)return this.plugin.estimates.availableAreas(note);
+  const names=this.ledgerAreas.get(task.path);
+  return names?.size?this.plugin.config.areas.filter(a=>names.has(a.name)):this.plugin.config.areas;
+ }
+ resolve(note,source){
+  const target=taskTarget(note);if(!target)return null;
+  if(!this.plugin.app.vault.getAbstractFileByPath(target.path)){
+   target.path=this.plugin.app.metadataCache?.getFirstLinkpathDest?.(target.path,source||'')?.path||target.path;
+  }
+  return target;
+ }
+ totals(path,area,day){
+  let seconds=0;
+  const seen=new Set(),now=Date.now();
+  const add=(note,source,gross)=>{
+   const raw=note?.path?.split('#')[0];
+   if(!path||(raw&&(raw===path||this.daily.resolveCreditPath(raw,source)===path)))seconds+=gross;
+  };
+  const sessions=this.plugin.state.sessions;
+  const byId=new Map(sessions.map(s=>[s.id,s]));
+  for(const r of this.plugin.state.history){
+   const source=this.daily.bindings[r.registerBlock]?.path;
+   if(!source)continue;
+   seen.add(r.sessionId);
+   if(area&&area!==r.area||day&&day!==r.registerDay)continue;
+   const s=byId.get(r.sessionId);
+   if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r.linkedNotes?.[0],source,r.minutes*60);
+  }
+  for(const s of sessions){
+   const source=this.daily.bindings[s.noteBlockId]?.path;
+   if(!source||seen.has(s.id)||s.dailyRetired||s.manualSuperseded||area&&area!==s.area||day&&day!==s.date)continue;
+   const {start,end}=sessionBounds(s);
+   if(s.finished||+end<=now)add(s.linkedNotes?.[0],source,(+end-+start)/1000);
+  }
+  return seconds;
+ }
+ stats(task){
+  // The state object is replaced on every committed daily edit.
+  if(this.lastState!==this.plugin.state){
+   this.lastState=this.plugin.state;this.byTask=new Map();
+   const records=[...this.lastState.history];
+   const native=new Set(records.map(r=>r.sessionId));
+   const legacyBlocks=new Set(this.lastState.sessions.filter(s=>!native.has(s.id)&&!s.dailyRetired&&!s.manualSuperseded&&taskTarget(s.linkedNotes?.[0])).map(s=>s.noteBlockId));
+   for(const id of legacyBlocks){
+    const binding=this.daily.bindings[id];if(!binding||isRegister(binding.source,this.plugin.config.areas))continue;
+    records.push(...legacyRecords(binding,this.plugin.config.areas,this.lastState.sessions.filter(s=>s.noteBlockId===id)));
+   }
+   for(const r of records){
+    const ref=this.resolve(r.linkedNotes?.[0],this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
+    const key=ref.path+'#'+ref.id;
+    if(!this.byTask.has(key))this.byTask.set(key,[]);
+    this.byTask.get(key).push(r);
+   }
+   this.sessions=new Map(this.lastState.sessions.map(s=>[s.id,s]));
+  }
+  return taskStats(this.byTask.get(task.path+'#'+task.id)||[],this.sessions);
+ }
+ async reconcile(path){
+  await this.daily.ready;
+  const file=this.plugin.app.vault.getAbstractFileByPath(path);
+  if(!file||file.extension!=='md')return;
+  const tasks=this.index(path,await this.daily.readMarkdown(file));
+  let issue='';
+  for(const task of tasks){
+   try{
+    if('error' in task)throw Error(task.error);
+    if(task.done)continue;
+    if(task.token===task.signature){await this.reflect(task);continue;}
+    if(task.times.length||task.day&&task.signature?.includes(','))await this.apply(task);
+    else if(task.day){
+     // An estimate edit alone must never remove independent panel assignments.
+     await this.edit(task,line=>markTask(line,task.id,task.day,task.token));
+    }
+    else if(task.id&&this.stats(task).rows.length)await this.reflect(task);
+   }catch(e){issue=e.message;}
+  }
+  if(issue)this.notify(path,issue);else this.errors.delete(path);
+  this.daily.refresh(path);
+ }
+ async apply(original,chosenArea){
+  let task=await this.identify(original);
+  const {rows}=this.stats(task);
+  const days=new Set(rows.map(r=>r.registerDay));
+  if(days.size>1)throw Error('La task è distribuita su più giornate. Modifica gli orari nelle rispettive daily.');
+  const day=task.day||[...days][0]||localDateString();
+  const firstSchedule=!task.day||task.signature==='pending';
+  if(!task.day)task=await this.edit(task,line=>markTask(line,task.id,day,'pending'));
+  const areas=this.areas(task);
+  const area=chosenArea||([...new Set(rows.map(r=>r.area))].length===1?rows[0].area:areas.length===1?areas[0].name:null);
+  if(!area)throw Error('Scegli l’area in Pianifica task per confermare gli orari.');
+  const slots=startsFor(task,day);
+  const protectedRows=rows.filter(r=>r.locked);
+  const mutable=rows.filter(r=>!r.locked);
+  const keep=new Set(protectedRows.map(r=>r.sourceRow));
+  const remove=new Set(mutable.map(r=>r.sourceRow));
+  if([...remove].some(row=>!Number.isInteger(row)||keep.has(row)))throw Error('La riga contiene anche sessioni svolte. Modifica le sessioni future dalla daily.');
+  if(!firstSchedule&&slots.slice(protectedRows.length).some(s=>s.instant<=Date.now()))throw Error('Modifica soltanto gli orari futuri. Le sessioni svolte sono nello storico.');
+  const requests=slots.slice(protectedRows.length).map((s,i)=>({id:'slot-'+(mutable[i]?.sessionId||makeId()),date:day,area,minutes:task.minutes,cycleMinutes:task.minutes,
+   start:s.start,dayOffset:s.date!==day,note:taskNote(task)}));
+  const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
+  const transform=text=>{
+   const block=findDailyBlocks(text)[0];
+   if((binding?.source??'')!==(block?.source??''))throw Error('La daily è cambiata. Attendi la sincronizzazione.');
+   if(remove.size){
+    const lines=block.source.split(/\r?\n/);
+    text=replaceDailyBlock(text,block,lines.filter((_,i)=>!remove.has(i)).join('\n'));
+   }
+   if(binding?.source.trim()&&!isRegister(binding.source,this.plugin.config.areas)&&requests.length){
+    const current=findDailyBlocks(text)[0];
+    const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
+    return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
+   }
+   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas),text);
+  };
+  if(requests.length||remove.size)await this.daily.writeAllocations([{date:day,area}],false,transform);
+  task=await this.edit(task,line=>markTask(line,task.id,day,task.token));
+  return task;
+ }
+ async reflect(task){
+  const {rows}=this.stats(task);
+  const list=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
+  const full=list.length===task.count&&list.every(r=>r.start&&r.start.length===5&&r.minutes===task.minutes&&r.registerDay===list[0].registerDay);
+  let clocks=[];
+  if(full){
+   const times=list.map(r=>r.start);
+   // A compact consecutive schedule can represent a crossing of midnight.
+   const consecutive=startsFor({...task,times:[times[0]]},list[0].registerDay);
+   const compact=consecutive.every((s,i)=>s.date===list[i].date&&s.start===times[i]);
+   if(compact&&task.times.length===1)clocks=[times[0]];
+   else if(list.every(r=>r.date===r.registerDay))clocks=times;
+   else if(compact)clocks=[times[0]];
+  }
+  if(clocks.join()===task.times.join())return;
+  const text='⌚️'+task.count+'x'+task.minutes+'m'+clocks.map(c=>' +'+c).join('');
+  const token=[task.count+'x'+task.minutes+'m',...clocks.map(c=>'+'+c)].join(',');
+  await this.edit(task,line=>markTask(line.slice(0,task.start)+text+line.slice(task.end),task.id,list[0]?.registerDay||task.day,token));
+ }
+ changed(before='',after=''){
+  if(this.daily.indexing||before===after)return;
+  const paths=new Set();
+  for(const text of [before,after])for(const note of noteLinks(text)){
+   const task=this.resolve(note);if(task)paths.add(task.path);
+  }
+  for(const path of paths)this.schedule(path);
+ }
+}

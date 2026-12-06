@@ -227,3 +227,11 @@
 .tempvs-parser-guide pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .tempvs-parser-guide details { margin-block: .6em; }
 .tempvs-parser-guide summary { cursor: pointer; }
+
+.tempvs-task-list { margin-block: .6em; }
+.tempvs-task-list small, .tempvs-task-caption { display: block; color: var(--text-muted); }
+.tempvs-task-caption { padding-inline-start: .8em; }
+.tempvs-order [data-order-session] { display: flex; flex-wrap: wrap; align-items: center; gap: .35em; }
+.tempvs-order [data-order-session] span { flex: 1; }
+.tempvs-drag-handle { touch-action: none; user-select: none; cursor: grab; min-width: 44px; min-height: 44px; }
+.tempvs-drag-handle[aria-pressed=true] { outline: 2px solid currentColor; }
