@@ -30,14 +30,16 @@ export function parseTask(line){
  const seconds=match[3]===undefined?null:Number(match[3])*(match[4].toLowerCase()==='m'?60:1);
  if(seconds!==null&&(!Number.isSafeInteger(seconds)||seconds<=0))return fail('Indica una quota positiva in minuti o secondi.');
  const quota=match[3]===undefined?'':'='+match[3]+match[4];
- const area=/\s@([^\s@]+)(?=\s|$)/u.exec(visible)?.[1];
+ const afterParameter=visible.slice(match.index+match[0].trimEnd().length);
+ const areaMatch=/^[ \t]+@([^\s@]+)(?=\s|$)/u.exec(afterParameter);
+ const area=areaMatch?.[1];
  const taskId=/🆔\s*([\w-]+)/u.exec(visible)?.[1];
  const depends=(/⛔\s*([\w,-]+)/u.exec(visible)?.[1]||'').split(',').filter(Boolean);
  const priority=['⏬','🔽','','🔼','⏫','🔺'].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||'');
  if(times.some(t=>!clock.test(t))||times.length>1&&times.length!==count)return fail('Indica un solo +HH:MM oppure un orario per ciascuna sessione.');
  const start=match.index,end=start+match[0].trimEnd().length;
  const metadata=stamp.exec(line);
- const title=(line.slice(prefix[0].length,start)+line.slice(end)).replace(stamp,'').replace(block,'')
+ const title=(line.slice(prefix[0].length,start)+line.slice(end+(areaMatch?.[0].length||0))).replace(stamp,'').replace(block,'')
   .replace(/(?:📅|🛫|⏳|✅|➕|❌)\s*\d{4}-\d\d-\d\d|[🔺⏫🔼🔽⏬]|(?:🆔|⛔)\s*[\w,-]+/gu,'').trim()||'Task';
  return {count,minutes,seconds,quota,area,taskId,depends,priority,times:times.map(t=>t.slice(1)),start,end,title,id:block.exec(line)?.[1],
   done:/[xX-]/.test(prefix[1]),day:metadata?.[1],signature:metadata?.[2],token:[count+'x'+minutes+'m',...times].join(','),line};

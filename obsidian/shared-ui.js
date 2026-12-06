@@ -109,47 +109,58 @@ export function sessionTasks(parent,p,row,id,session,view){
  const details=parent.createEl('details',{cls:'tempvs-session-tasks'}),key=row.sessionId;
  const opened=view.memberPanels??=new Set();
  details.open=opened.has(key);
- details.ontoggle=()=>{if(details.isConnected){if(details.open)opened.add(key);else opened.delete(key);}};
  details.createEl('summary',{text:(members.length?members.length+' task':'Gestisci task')+(row.locked?' · bloccata':'')});
+ if(canEdit){parent.dataset.taskDrop=key;parent.dataset.dayBlock=id;}
  const change=fn=>memberEdit(p.daily,id,b.source,update=>update(key,fn));
- for(const [index,m] of shares.entries()){
-  const line=details.createDiv(),task=liveTask(p,m);
-  const title=task?.title||m.label.replace(/^⌚ /,'');
-  line.createSpan({text:(task?(task.done?'☑ ':'☐ '):'')+title+' · '+readableDuration(m.share)+' ('+(m.portion?'quota suddivisa':m.seconds==null?'calcolata':'esplicita')+') '});
-  const path=m.path.split('#')[0];
-  const link=line.createEl('a',{cls:'internal-link',text:path,attr:{href:m.path}});
-  link.onclick=e=>{e.preventDefault();p.app.workspace.openLinkText(m.path,b.path,false);};
-  if(!canEdit)continue;
-  for(const [delta,label] of [[-1,'↑'],[1,'↓']]){
-   if(!members[index+delta])continue;
-   action(line,label,()=>change(d=>{const [member]=d.members.splice(index,1);d.members.splice(index+delta,0,member);}));
-  }
-  action(line,'Rimuovi',()=>change(d=>{d.members.splice(index,1);}));
-  if(task&&!task.done){
-   action(line,'Trasferisci',()=>chooseSession(p,task,b.date,key));
-   const handle=line.createEl('button',{text:'⠿',cls:'tempvs-drag-handle',attr:{type:'button','aria-label':'Trascina '+title}});
-   handle.onpointerdown=e=>{
-    if(e.button!==0||view.orderGesture)return;
-    e.preventDefault();const pointer=e.pointerId,doc=handle.ownerDocument;
-    handle.setPointerCapture(pointer);view.orderGesture=true;
-    const finish=event=>{
-     if(event.pointerId!==pointer)return;
-     handle.onpointerup=null;handle.onpointercancel=null;view.orderGesture=false;
-     const target=event.type==='pointerup'&&doc.elementFromPoint(event.clientX,event.clientY)?.closest('[data-task-drop]');
-     if(target&&target.dataset.taskDrop!==key&&target.dataset.dayBlock===id)
-      addTasks(p,id,target.dataset.taskDrop,[task],b.source,key).catch(err=>new Notice(err.message));
-     if(view.orderRefreshPending){view.orderRefreshPending=false;view.update(true);}
+ let content;
+ function renderMembers(){
+  if(!details.open){content?.remove();content=null;return;}
+  if(content)return;
+  content=details.createDiv({cls:'tempvs-member-list'});
+  for(const [index,m] of shares.entries()){
+   const line=content.createDiv(),task=liveTask(p,m);
+   const title=task?.title||m.label.replace(/^⌚ /,'');
+   line.createSpan({text:(task?(task.done?'☑ ':'☐ '):'')+title+' · '+readableDuration(m.share)+' ('+(m.portion?'quota suddivisa':m.seconds==null?'calcolata':'esplicita')+') '});
+   const path=m.path.split('#')[0];
+   const link=line.createEl('a',{cls:'internal-link',text:path,attr:{href:m.path}});
+   link.onclick=e=>{e.preventDefault();p.app.workspace.openLinkText(m.path,b.path,false);};
+   if(!canEdit)continue;
+   for(const [delta,label] of [[-1,'↑'],[1,'↓']]){
+    if(!members[index+delta])continue;
+    action(line,label,()=>change(d=>{const [member]=d.members.splice(index,1);d.members.splice(index+delta,0,member);}));
+   }
+   action(line,'Rimuovi',()=>change(d=>{d.members.splice(index,1);}));
+   if(task&&!task.done){
+    action(line,'Trasferisci',()=>chooseSession(p,task,b.date,key));
+    const handle=line.createEl('button',{text:'⠿',cls:'tempvs-drag-handle',attr:{type:'button','aria-label':'Trascina '+title}});
+    handle.onpointerdown=e=>{
+     if(e.button!==0||view.orderGesture)return;
+     e.preventDefault();const pointer=e.pointerId,doc=handle.ownerDocument;
+     handle.setPointerCapture(pointer);view.orderGesture=true;
+     const finish=event=>{
+      if(event.pointerId!==pointer)return;
+      handle.onpointerup=null;handle.onpointercancel=null;view.orderGesture=false;
+      const target=event.type==='pointerup'&&doc.elementFromPoint(event.clientX,event.clientY)?.closest('[data-task-drop]');
+      if(target&&target.dataset.taskDrop!==key&&target.dataset.dayBlock===id)
+       addTasks(p,id,target.dataset.taskDrop,[task],b.source,key).catch(err=>new Notice(err.message));
+      if(view.orderRefreshPending){view.orderRefreshPending=false;view.update(true);}
+     };
+     handle.onpointerup=finish;handle.onpointercancel=finish;
     };
-    handle.onpointerup=finish;handle.onpointercancel=finish;
-   };
+   }
+  }
+  if(residual)content.createEl('small',{text:readableDuration(residual)+' senza task'});
+  if(canEdit){
+   action(content,'Aggiungi task',()=>chooseTasks(p,id,row,b.source));
+   action(content,row.locked?'Sblocca sessione':'Blocca sessione',()=>change(d=>{d.locked=!d.locked;}));
   }
  }
- if(residual)details.createEl('small',{text:readableDuration(residual)+' senza task'});
- if(canEdit){
-  parent.dataset.taskDrop=key;parent.dataset.dayBlock=id;
-  action(details,'Aggiungi task',()=>chooseTasks(p,id,row,b.source));
-  action(details,row.locked?'Sblocca sessione':'Blocca sessione',()=>change(d=>{d.locked=!d.locked;}));
- }
+ details.ontoggle=()=>{
+  if(!details.isConnected)return;
+  if(details.open)opened.add(key);else opened.delete(key);
+  renderMembers();
+ };
+ renderMembers();
 }
 export function alternateModal(p,day){
  const modal=new Modal(p.app);modal.onClose=()=>modal.contentEl.empty();let split=true;

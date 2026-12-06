@@ -36,7 +36,8 @@ test('one task, equal shares, mixed estimates, remainder and overflow',()=>{
  }
 });
 test('daily restart, file and area accounting, main-note residual, lone task syntax',()=>{
- assert.equal(parseTask('- [ ] T ⌚️2x30m=5m +12:30 @Studio').seconds,300);
+ const parsed=parseTask('- [ ] T ⌚️2x30m=5m +12:30 @Studio');
+ assert.equal(parsed.seconds,300);assert.equal(parsed.title,'T');assert.equal(parsed.area,'Studio');
  assert.equal(parseTask('- [ ] T ⌚️2x30m=5s').seconds,5);
  assert.equal(parseTask('- [ ] T ⌚️2x30m=0m').error!==undefined,true);
  assert.equal(parseTask('- [ ] T ⌚️2x30m').seconds,null);

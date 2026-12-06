@@ -228,14 +228,16 @@ function parseTask(line) {
   const seconds = match[3] === void 0 ? null : Number(match[3]) * (match[4].toLowerCase() === "m" ? 60 : 1);
   if (seconds !== null && (!Number.isSafeInteger(seconds) || seconds <= 0)) return fail("Indica una quota positiva in minuti o secondi.");
   const quota = match[3] === void 0 ? "" : "=" + match[3] + match[4];
-  const area = /\s@([^\s@]+)(?=\s|$)/u.exec(visible)?.[1];
+  const afterParameter = visible.slice(match.index + match[0].trimEnd().length);
+  const areaMatch = /^[ \t]+@([^\s@]+)(?=\s|$)/u.exec(afterParameter);
+  const area = areaMatch?.[1];
   const taskId = /🆔\s*([\w-]+)/u.exec(visible)?.[1];
   const depends = (/⛔\s*([\w,-]+)/u.exec(visible)?.[1] || "").split(",").filter(Boolean);
   const priority = ["\u23EC", "\u{1F53D}", "", "\u{1F53C}", "\u23EB", "\u{1F53A}"].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0] || "");
   if (times.some((t) => !clock.test(t)) || times.length > 1 && times.length !== count) return fail("Indica un solo +HH:MM oppure un orario per ciascuna sessione.");
   const start = match.index, end = start + match[0].trimEnd().length;
   const metadata = stamp.exec(line);
-  const title = (line.slice(prefix[0].length, start) + line.slice(end)).replace(stamp, "").replace(block, "").replace(/(?:📅|🛫|⏳|✅|➕|❌)\s*\d{4}-\d\d-\d\d|[🔺⏫🔼🔽⏬]|(?:🆔|⛔)\s*[\w,-]+/gu, "").trim() || "Task";
+  const title = (line.slice(prefix[0].length, start) + line.slice(end + (areaMatch?.[0].length || 0))).replace(stamp, "").replace(block, "").replace(/(?:📅|🛫|⏳|✅|➕|❌)\s*\d{4}-\d\d-\d\d|[🔺⏫🔼🔽⏬]|(?:🆔|⛔)\s*[\w,-]+/gu, "").trim() || "Task";
   return {
     count,
     minutes: minutes2,
@@ -2547,71 +2549,84 @@ function sessionTasks(parent, p, row2, id, session, view) {
   const details = parent.createEl("details", { cls: "tempvs-session-tasks" }), key2 = row2.sessionId;
   const opened = view.memberPanels ?? (view.memberPanels = /* @__PURE__ */ new Set());
   details.open = opened.has(key2);
-  details.ontoggle = () => {
-    if (details.isConnected) {
-      if (details.open) opened.add(key2);
-      else opened.delete(key2);
-    }
-  };
   details.createEl("summary", { text: (members.length ? members.length + " task" : "Gestisci task") + (row2.locked ? " \xB7 bloccata" : "") });
-  const change = (fn) => memberEdit(p.daily, id, b.source, (update) => update(key2, fn));
-  for (const [index, m] of shares.entries()) {
-    const line = details.createDiv(), task = liveTask(p, m);
-    const title = task?.title || m.label.replace(/^⌚ /, "");
-    line.createSpan({ text: (task ? task.done ? "\u2611 " : "\u2610 " : "") + title + " \xB7 " + readableDuration(m.share) + " (" + (m.portion ? "quota suddivisa" : m.seconds == null ? "calcolata" : "esplicita") + ") " });
-    const path = m.path.split("#")[0];
-    const link = line.createEl("a", { cls: "internal-link", text: path, attr: { href: m.path } });
-    link.onclick = (e) => {
-      e.preventDefault();
-      p.app.workspace.openLinkText(m.path, b.path, false);
-    };
-    if (!canEdit) continue;
-    for (const [delta, label] of [[-1, "\u2191"], [1, "\u2193"]]) {
-      if (!members[index + delta]) continue;
-      action(line, label, () => change((d) => {
-        const [member] = d.members.splice(index, 1);
-        d.members.splice(index + delta, 0, member);
-      }));
-    }
-    action(line, "Rimuovi", () => change((d) => {
-      d.members.splice(index, 1);
-    }));
-    if (task && !task.done) {
-      action(line, "Trasferisci", () => chooseSession(p, task, b.date, key2));
-      const handle = line.createEl("button", { text: "\u283F", cls: "tempvs-drag-handle", attr: { type: "button", "aria-label": "Trascina " + title } });
-      handle.onpointerdown = (e) => {
-        if (e.button !== 0 || view.orderGesture) return;
-        e.preventDefault();
-        const pointer = e.pointerId, doc = handle.ownerDocument;
-        handle.setPointerCapture(pointer);
-        view.orderGesture = true;
-        const finish = (event) => {
-          if (event.pointerId !== pointer) return;
-          handle.onpointerup = null;
-          handle.onpointercancel = null;
-          view.orderGesture = false;
-          const target = event.type === "pointerup" && doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-task-drop]");
-          if (target && target.dataset.taskDrop !== key2 && target.dataset.dayBlock === id)
-            addTasks(p, id, target.dataset.taskDrop, [task], b.source, key2).catch((err) => new import_obsidian.Notice(err.message));
-          if (view.orderRefreshPending) {
-            view.orderRefreshPending = false;
-            view.update(true);
-          }
-        };
-        handle.onpointerup = finish;
-        handle.onpointercancel = finish;
-      };
-    }
-  }
-  if (residual) details.createEl("small", { text: readableDuration(residual) + " senza task" });
   if (canEdit) {
     parent.dataset.taskDrop = key2;
     parent.dataset.dayBlock = id;
-    action(details, "Aggiungi task", () => chooseTasks(p, id, row2, b.source));
-    action(details, row2.locked ? "Sblocca sessione" : "Blocca sessione", () => change((d) => {
-      d.locked = !d.locked;
-    }));
   }
+  const change = (fn) => memberEdit(p.daily, id, b.source, (update) => update(key2, fn));
+  let content;
+  function renderMembers() {
+    if (!details.open) {
+      content?.remove();
+      content = null;
+      return;
+    }
+    if (content) return;
+    content = details.createDiv({ cls: "tempvs-member-list" });
+    for (const [index, m] of shares.entries()) {
+      const line = content.createDiv(), task = liveTask(p, m);
+      const title = task?.title || m.label.replace(/^⌚ /, "");
+      line.createSpan({ text: (task ? task.done ? "\u2611 " : "\u2610 " : "") + title + " \xB7 " + readableDuration(m.share) + " (" + (m.portion ? "quota suddivisa" : m.seconds == null ? "calcolata" : "esplicita") + ") " });
+      const path = m.path.split("#")[0];
+      const link = line.createEl("a", { cls: "internal-link", text: path, attr: { href: m.path } });
+      link.onclick = (e) => {
+        e.preventDefault();
+        p.app.workspace.openLinkText(m.path, b.path, false);
+      };
+      if (!canEdit) continue;
+      for (const [delta, label] of [[-1, "\u2191"], [1, "\u2193"]]) {
+        if (!members[index + delta]) continue;
+        action(line, label, () => change((d) => {
+          const [member] = d.members.splice(index, 1);
+          d.members.splice(index + delta, 0, member);
+        }));
+      }
+      action(line, "Rimuovi", () => change((d) => {
+        d.members.splice(index, 1);
+      }));
+      if (task && !task.done) {
+        action(line, "Trasferisci", () => chooseSession(p, task, b.date, key2));
+        const handle = line.createEl("button", { text: "\u283F", cls: "tempvs-drag-handle", attr: { type: "button", "aria-label": "Trascina " + title } });
+        handle.onpointerdown = (e) => {
+          if (e.button !== 0 || view.orderGesture) return;
+          e.preventDefault();
+          const pointer = e.pointerId, doc = handle.ownerDocument;
+          handle.setPointerCapture(pointer);
+          view.orderGesture = true;
+          const finish = (event) => {
+            if (event.pointerId !== pointer) return;
+            handle.onpointerup = null;
+            handle.onpointercancel = null;
+            view.orderGesture = false;
+            const target = event.type === "pointerup" && doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-task-drop]");
+            if (target && target.dataset.taskDrop !== key2 && target.dataset.dayBlock === id)
+              addTasks(p, id, target.dataset.taskDrop, [task], b.source, key2).catch((err) => new import_obsidian.Notice(err.message));
+            if (view.orderRefreshPending) {
+              view.orderRefreshPending = false;
+              view.update(true);
+            }
+          };
+          handle.onpointerup = finish;
+          handle.onpointercancel = finish;
+        };
+      }
+    }
+    if (residual) content.createEl("small", { text: readableDuration(residual) + " senza task" });
+    if (canEdit) {
+      action(content, "Aggiungi task", () => chooseTasks(p, id, row2, b.source));
+      action(content, row2.locked ? "Sblocca sessione" : "Blocca sessione", () => change((d) => {
+        d.locked = !d.locked;
+      }));
+    }
+  }
+  details.ontoggle = () => {
+    if (!details.isConnected) return;
+    if (details.open) opened.add(key2);
+    else opened.delete(key2);
+    renderMembers();
+  };
+  renderMembers();
 }
 function alternateModal(p, day) {
   const modal = new import_obsidian.Modal(p.app);
