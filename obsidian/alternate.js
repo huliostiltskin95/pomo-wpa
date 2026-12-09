@@ -129,7 +129,7 @@ export function propose(plugin,day,split=true,now=Date.now()){
   const {start,end}=sessionBounds(s),ms=+end-+start;
   const fixed=!row||!editable(row,s,now)||row.locked||calendar.some(([a,z])=>+start<z&&+end>a);
   const base=row||s,tasks=membersOf(base).map(m=>liveTask(plugin,m)).filter(Boolean);
-  const flexible=split&&!fixed&&ms>3600000&&Number.isInteger(ms/60000)&&!s.customBreakMinutes;
+  const flexible=split&&!row?.canonical&&!fixed&&ms>3600000&&Number.isInteger(ms/60000)&&!s.customBreakMinutes;
   const step=Math.min(60,s.cycleMinutes&&s.cycleMinutes<=60?s.cycleMinutes:Math.max(1,Math.round((plugin.state.defaults.workMinutes||25)*6/5)))*60000;
   const lengths=flexible?Array.from({length:Math.ceil(ms/step)},(_,i)=>Math.min(step,ms-i*step)):[ms];
   const parts=lengths.length>1&&membersOf(base).length?distributeParts(base,lengths.map(x=>x/1000)):null;

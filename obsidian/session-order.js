@@ -6,6 +6,7 @@ import {unifiedAllocationRow} from './daily-allocations.js';
 import {parseDailySource} from './daily-plan.js';
 import {intervalRow} from './split-session.js';
 import {preciseClock} from './plain-syntax.js';
+import {canonicalSessionLine} from './canonical-session.js';
 
 export function reorderTimes(sessions,selected,target,now=Date.now()){
  const ordered=sessions.map(s=>({s,...sessionBounds(s)})).sort((a,b)=>a.start-b.start);
@@ -20,7 +21,7 @@ export function reorderTimes(sessions,selected,target,now=Date.now()){
  for(const [i,item] of next.entries()){
   const original=ordered[i],end=start+(item.end-item.start);
   if(+item.start!==start){
-   if(start<=now||item.s.finished||item.s.actualSeconds>0||+item.start<=now||item.s.registerMinutes)throw Error('Una sessione già svolta o in corso occupa la fascia.');
+   if(start<=now||item.s.finished||item.s.actualSeconds>0||+item.start<=now||item.s.registerMinutes||item.s.locked)throw Error('Una sessione già svolta o in corso occupa la fascia.');
    changes.set(item.s.id,start);
   }
   const following=ordered[i+1];
@@ -52,7 +53,7 @@ export function rewriteTimes(binding,history,sessions,changes,now=Date.now()){
  const byId=new Map(sessions.map(s=>[s.id,s])),rows=new Set();
  for(const [id,instant] of changes){
   const s=byId.get(id),r=records.get(id);
-  if(!s||!r?.planned||!Number.isInteger(r.sourceRow)||s.finished||s.actualSeconds>0||+sessionBounds(s).start<=now||instant<=now)throw Error('Puoi spostare soltanto sessioni future della stessa daily.');
+  if(!s||!r?.planned||r.locked||!Number.isInteger(r.sourceRow)||s.finished||s.actualSeconds>0||+sessionBounds(s).start<=now||instant<=now)throw Error('Puoi spostare soltanto sessioni future della stessa daily.');
   rows.add(r.sourceRow);
  }
  const lines=binding.source.split(/\r?\n/);
@@ -62,6 +63,10 @@ export function rewriteTimes(binding,history,sessions,changes,now=Date.now()){
   const scope=lines.slice(0,index).reverse().map(l=>matchBudgetHeading(l,sessions.map(s=>({name:s.area})))).find(Boolean);
   lines[index]=group.map(r=>{
    const s=byId.get(r.sessionId);
+   if(r.canonical&&r.planned){
+    const from=s?new Date(changes.get(s.id)??+sessionBounds(s).start):null;
+    return canonicalSessionLine(r,s,binding.date,from);
+   }
    if(!s||!r.planned)throw Error('La riga contiene anche assegnazioni senza orario.');
    const bounds=sessionBounds(s),start=new Date(changes.get(s.id)??+bounds.start),end=new Date(+start+(+bounds.end-+bounds.start));
    const day=localDateString(start),tomorrow=new Date(binding.date+'T12:00');tomorrow.setDate(tomorrow.getDate()+1);
