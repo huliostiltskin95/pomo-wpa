@@ -491,8 +491,8 @@ try {
   assert.match(await page.evaluate(()=>screenshotNote),/Quote.md#\^breve\|⌚ Breve.*=300s/);
   await page.getByRole('button',{name:'Guida alla sintassi TEMPVS'}).click();
   const guide=page.locator('.tempvs-parser-guide');
-  await guide.getByText('Dividere due ore in quattro sessioni',{exact:true}).click();
-  assert.equal(await guide.getByText('10:00 4x30m [[Tucidide]]',{exact:true}).isVisible(),true);
+  await guide.getByText('Prenotare due ore',{exact:true}).click();
+  assert.equal(await guide.locator('details[open]').getByText('+09:00 2h [[Ovidio]]',{exact:true}).isVisible(),true);
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   assert.equal(await page.getByRole('heading',{name:'Guida alla sintassi TEMPVS'}).count(),2);
   assert.deepEqual(errors,[]);
