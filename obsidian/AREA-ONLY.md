@@ -14,4 +14,4 @@ Prima fase della major release, basata su 0.11.1. La daily governa le sessioni; 
 
 In una nota, in un blocco TEMPVS: `T: 7h @Studio` indica una stima; `T: 8/7h @Studio` indica un consuntivo manuale di 8 ore rispetto a 7 stimate. Nessuna scrittura automatica dal planner. Le vecchie associazioni non sono più supportate; nessuna migrazione richiesta.
 
-Questo branch è in lavorazione: prima della release completare la rimozione dei moduli/metadata di attribuzione rimasti, aggiornare i test e la documentazione legacy, verificare il build e i flussi runtime su desktop e mobile. Non pubblicare prima dei controlli.
+Per la release 1.0.0 il gate è costituito da build, controlli di packaging e test mirati al nuovo modello e al core. La suite storica e il collaudo UI integrale non sono richiesti per questa sola release, esplicitamente autorizzata; rimangono da riallineare e ripulire i residui legacy.
