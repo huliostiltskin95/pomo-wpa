@@ -24,7 +24,7 @@ Una sezione per area, intestazione obbligatoria con budget lordo, senza elenchi.
 
 - [x] Riconoscimento della grammatica canonica nel parser delle aree e distinzione dalle stime.
 - [x] Casi di test per budget, durate, alias, orari estesi e righe malformate (da eseguire).
-- [x] Formattazione canonica per nuove assegnazioni in blocchi canonici e scrittura del riordino manuale/alternanza; rifiuto esplicito di precisione al secondo o parametri non rappresentabili.
+- [x] Formattazione canonica per nuove assegnazioni in blocchi canonici e scrittura del riordino manuale/alternanza; precisione al millisecondo conservata nei commenti interni e rifiuto esplicito dei parametri non rappresentabili.
 - [ ] Verifica completa di tutte le scritture (split, calendario, migrazione, creazione di nuove daily e casi limite), senza perdita di dati. Non pubblicare prima dei test.
 - [x] Lettura diretta delle stime delle note linkate e riepilogo di oggi, totale attribuito nelle daily, residuo da assegnare; non chiamare il totale attribuito tempo svolto.
 - [ ] Verificare anche la distinzione tra tempo attribuito, timer conclusi e registrazioni retrospettive, senza mutare l’autorità della daily.

@@ -46,7 +46,10 @@ test('canonical write-back preserves gross duration and next-day offsets',()=>{
  assert.equal(slots.length,1);
  assert.equal(slots[0].minutes,40);
  assert.equal(slots[0].dayOffset,1);
- assert.throws(()=>formatCanonicalRow({minutes:30,start:'08:00',offsetMs:1000}),/precisione/);
+ const precise=formatCanonicalRow({minutes:30,start:'08:00',offsetMs:12345});
+ assert.match(precise,/<!-- tempvs-start:12345 -->/);
+ assert.equal(parseAreaRegister('@Studio = 5h\n'+precise,areas).slots[0].offset,12.345);
+ assert.throws(()=>formatCanonicalRow({minutes:30,start:'08:00',offsetMs:60000}),/Precisione/);
 });
 test('allocation writer uses an existing canonical area section',()=>{
  const original='~~~tempus\n@Studio = 5h\n@Lavoro = 0h\n~~~\n';

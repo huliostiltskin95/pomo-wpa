@@ -60,7 +60,7 @@ export function formatCanonicalRow(entry) {
  if(customBreakMinutes!=null&&customBreakMinutes!==cycle/6||
     focusMinutes!=null&&Math.abs(focusMinutes-cycle*5/6)>1e-8)
   throw Error('Focus e pausa non rappresentabili nella sintassi canonica 5:1.');
- if(offsetMs)throw Error('Gli orari canonici hanno precisione al minuto.');
+ if(offsetMs&&(!start||!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000))throw Error('Precisione temporale non valida.');
  if(!start&&dayOffset)throw Error('Serve un orario per il giorno seguente.');
  let clock='';
  if(start){
@@ -71,8 +71,9 @@ export function formatCanonicalRow(entry) {
  if(notes.length>1)throw Error('La riga canonica ammette una sola nota principale.');
  const wiki=notes.map(n=>'[['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join('');
  const line='+'+clock+' '+canonicalDuration(minutes)+(cycle===30?'':' ('+canonicalDuration(cycle)+')')+(wiki?' '+wiki:'');
- canonicalRow(line);
+ const parsed=canonicalRow(line);
+ if(offsetMs&&parsed.start+parsed.minutes===2880)throw Error('La fascia oltrepassa il giorno successivo.');
  if(id&&!/^[\w-]+$/.test(id))throw Error('Identificatore di sessione non valido.');
  if(id?.startsWith('slot-')&&minutes>cycle)throw Error('Un identificatore di sessione richiede una sola sessione.');
- return line+(id?' <!-- tempvs-allocation:'+id+' -->':'');
+ return line+(offsetMs?' <!-- tempvs-start:'+offsetMs+' -->':'')+(id?' <!-- tempvs-allocation:'+id+' -->':'');
 }

@@ -130,7 +130,10 @@ function parseCanonicalAreaRegister(source,areas){
  const budgets=[],slots=[],warnings=[];
  let budget=null;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
-  const line=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
+  const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
+  const precision=/\s+<!-- tempvs-start:(\d+) -->$/.exec(clean);
+  const line=precision?clean.slice(0,precision.index).trim():clean;
+  const offsetMs=precision?Number(precision[1]):0;
   if(!line||isReminder(raw)||/^date:\s*\d{4}-\d\d-\d\d$/i.test(line)||/^<!-- tempvs-block:[\w-]+ -->$/.test(line))continue;
   try{
    if(line.startsWith('@')){
@@ -144,6 +147,7 @@ function parseCanonicalAreaRegister(source,areas){
    }
    if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
    const parsed=canonicalRow(line);
+   if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
    const linkedNotes=noteLinks(parsed.wiki);
    if(parsed.wiki&&!linkedNotes.length)throw Error('Wikilink non valido.');
    const cycles=canonicalSlots(parsed);
@@ -152,7 +156,7 @@ function parseCanonicalAreaRegister(source,areas){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
     splitCredit(cycles[0].minutes*60,meta.members);
    }
-   for(const cycle of cycles)slots.push({...cycle,...meta,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes});
+   for(const cycle of cycles)slots.push({...cycle,...meta,offset:offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes});
    budget.assigned+=parsed.minutes*60;
   }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
  }

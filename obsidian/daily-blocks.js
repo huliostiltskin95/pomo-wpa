@@ -978,7 +978,7 @@ class DailyBlock extends MarkdownRenderChild {
      code.createSpan({text:'Google Calendar · '+calendar[1]+' · '+calendar[2]});
      continue;
     }
-    renderSyntaxLine(code,bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/,''),this.controller.plugin.config.areas,(target,newLeaf)=>
+    renderSyntaxLine(code,bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').replace(/\s+<!-- tempvs-start:\d+ -->\s*$/,''),this.controller.plugin.config.areas,(target,newLeaf)=>
      this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message)));
     const caption=taskCaption(this.controller.plugin,records.find(r=>r.sourceRow===index)?.linkedNotes?.[0]);
     const members=records.find(r=>r.sourceRow===index)?.members;
