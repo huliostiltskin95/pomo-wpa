@@ -1,8 +1,5 @@
-import {sessionTasks,alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
-import {dayRecords,memberEdit,assertCompatible,liveTask} from './session-edit.js';
-import {TaskSync} from './task-sync.js';
-import {installTaskSuggest,taskCaption,taskModal} from './task-ui.js';
-import {taskTarget} from './task-syntax.js';
+import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
+import {dayRecords,memberEdit,editable} from './session-edit.js';
 import {orderControls} from './order-ui.js';
 import {ParserGuide} from './parser-guide.js';
 import {SplitSessionModal} from './split-modal.js';
@@ -13,15 +10,13 @@ import {validDay} from './daily-plan.js';
 import {syntaxExtension} from './syntax-editor.js';
 import {expandRange,preciseClock} from './plain-syntax.js';
 import {freeBudgetSessions,readableDuration} from './area-register.js';
-import {SessionNotePicker} from './note-picker.js';
-import {groupSessions,sessionNotes,updatedSessionNotes} from './session-notes.js';
+import {groupSessions} from './session-notes.js';
 import {NoteEstimates} from './note-estimates.js';
 import {DailyBlocks} from './daily-blocks.js';
 import { Plugin, ItemView, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
 import { getActiveSession, getNextSession, getPhase, sessionBounds, hasSessionOverlaps, localDateString, formatTime, durationLabel, mmss } from "../core/tempo-core.js";
 import { normalizeArchive, manualSessionEnd, measuredFocus, parseQuick, planSessions, grossCycle } from "../core/tempo-simple.js";
 import { confirmTempvs } from "./cloud-adapter.js";
-import { noteLinks } from "./notes-integration.js";
 import { TempoAmbientAudio } from "../core/tempo-audio.js";
 import { FocusEndChime } from "../core/tempo-chime.js";
 import { getAmbientFocusMode } from "../core/tempo-core.js";
@@ -174,23 +169,6 @@ class TempvsView extends ItemView {
     const startTime=field(planFields,"Ora di inizio").createEl("input",{attr:{type:"time"}});
     const duration=field(planFields,"Durata · minuti").createEl("input",{attr:{type:"number",min:"1",max:"1439",value:"30",required:""}});
     plan.createEl("p",{text:"Lascia vuoto l’orario per assegnare la durata e impostare il timer in seguito."});
-    let plannedNote;
-    const noteField=plan.createDiv({cls:"tempvs-controls"});
-    const noteChoice=button(noteField,"Collega nota dell’attività",()=>new SessionNotePicker(plugin.app,value=>{
-      const [note]=noteLinks(value);
-      if(!note)throw Error("Nota non valida.");
-      plannedNote=note;
-      noteChoice.textContent=note.label;
-      clearNote.hidden=false;
-    }).open());
-    noteChoice.type="button";
-    const clearNote=button(noteField,"Scollega nota dell’attività",()=>{
-      plannedNote=undefined;
-      noteChoice.textContent="Collega nota dell’attività";
-      clearNote.hidden=true;
-    });
-    clearNote.type="button";
-    clearNote.hidden=true;
     const cycleInput=field(plan,"Pomodoro lordo · minuti (facoltativo)").createEl("input",{attr:{type:"number",min:"1",max:"1439",placeholder:"Es. 60 → 50 focus + 10 pausa","aria-label":"Durata lorda del pomodoro"}});
     const cycleHint=plan.createEl("p",{cls:"tempvs-help",text:"Lascia vuoto per usare il focus predefinito. La durata totale della sessione comprende tutte le pause."});
     cycleInput.addEventListener("input",()=>{
@@ -204,7 +182,6 @@ class TempvsView extends ItemView {
     const updatePlanMode=()=>{
       const textMode=Boolean(lines.value.trim());
       for(const input of [plannedArea,startTime,duration,cycleInput])input.disabled=textMode;
-      noteField.hidden=textMode;
     };
     lines.addEventListener("input",updatePlanMode);
     plan.createEl("button",{text:"Programma",cls:"mod-cta",attr:{type:"submit"}});
@@ -219,10 +196,10 @@ class TempvsView extends ItemView {
       const request={area:area?.name,areaId:area?.id,minutes:duration.valueAsNumber};
       if(cycleInput.value)request.cycleMinutes=cycleInput.valueAsNumber;
       const save=text?plugin.schedule(text,date):startTime.value
-        ?plugin.scheduleRequests([{...request,start:startTime.value}],date,plannedNote)
-        :plugin.assignTime(request,date,plannedNote);
+        ?plugin.scheduleRequests([{...request,start:startTime.value}],date)
+        :plugin.assignTime(request,date);
       save.then(()=>{
-        clearNote.click();lines.value="";startTime.value="";updatePlanMode();this.togglePanel(null,true);this.selectDay(date);
+        lines.value="";startTime.value="";updatePlanMode();this.togglePanel(null,true);this.selectDay(date);
       }).catch(err=>new Notice(err.message))
         .finally(()=>{delete plan.dataset.busy;submit.disabled=false;});
     });
@@ -312,28 +289,12 @@ class TempvsView extends ItemView {
       ? (plugin.ambient.audible?"Suono attivo":"Audio pronto · in attesa della concentrazione")
       : (eligible?"Pronto":"Attiva ora per sentire il sottofondo all’inizio delle sessioni");
   }
-  renderSessionNotes(parent,notes,session,ids){
-    const resources=parent.createDiv({cls:'tempvs-session-resources'});
-    const source=this.plugin.dailyNotes?.[session.noteBlockId]?.path||'';
-    let more;
-    for(const [index,note] of notes.entries()){
-      if(index===1){
-        more=resources.createEl('details');
-        more.createEl('summary',{text:'Risorse ('+(notes.length-1)+')'});
-      }
-      const row=(more||resources).createDiv({cls:'tempvs-session-note'});
-      const task=taskTarget(note);
-      const label=task?task.path.split('/').pop().replace(/\.md$/i,''):note.label||note.path;
-      const link=row.createEl('a',{cls:'internal-link tempvs-session-resource',text:label,attr:{href:note.path,title:note.path}});
-      link.addEventListener('click',event=>{event.preventDefault();void this.plugin.app.workspace.openLinkText(note.path,source,event.metaKey||event.ctrlKey).catch(e=>new Notice(e.message));});
-      if(task)row.createEl('small',{cls:'tempvs-task-caption',text:'↳ '+taskCaption(this.plugin,note)});
-      if(index>0)iconButton(row,'arrow-up','Rendi principale '+label,()=>this.plugin.setSessionNote(ids,'',{primaryPath:note.path}));
-      iconButton(row,'x','Scollega '+label,()=>this.plugin.setSessionNote(ids,'',{removePath:note.path}));
+  renderSessionControls(parent,row,session,block){
+    if(row&&block&&editable(row,session)){
+      button(parent,row.locked?'Sblocca sessione':'Blocca sessione',()=>memberEdit(this.plugin.daily,block,this.plugin.dailyNotes[block]?.source,update=>update(row.sessionId,d=>{d.locked=!d.locked;d.members=[];})));
     }
-    if(ids.length===1&&session.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000){
-      button(resources,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
-    }
-    button(resources,notes.length?'Cambia nota':'＋ Collega nota',()=>new SessionNotePicker(this.plugin.app, value=>this.plugin.setSessionNote(ids,value),this.plugin.taskSync).open());
+    if(session?.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000)
+      button(parent,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
   }
   update(full=false) {
     const root=this.containerEl.children[1];
@@ -447,16 +408,12 @@ class TempvsView extends ItemView {
       if(record){
         if(!body){
           const table=tempvs.createEl('table'),head=table.createEl('thead').createEl('tr');
-          for(const label of ['Area','Orario','Nota','Durata'])head.createEl('th',{text:label});
+          for(const label of ['Area','Orario','Durata'])head.createEl('th',{text:label});
           body=table.createEl('tbody');
         }
         const row=body.createEl('tr');
         tint(row,record.areaId,record.area);
         row.createEl('td',{text:record.area});row.createEl('td',{text:record.end?record.start+'–'+record.end:record.start||'—'});
-        const cell=row.createEl('td'),note=record.linkedNotes[0];
-        if(record.members)sessionTasks(cell,plugin,record,block,null,this);
-        if(note)button(cell,note.label,()=>plugin.app.workspace.openLinkText(note.path,plugin.dailyNotes[record.registerBlock]?.path||'',false));
-        else cell.textContent='—';
         row.createEl('td',{text:readableDuration(Math.round(record.minutes*60))});
         continue;
       }
@@ -473,8 +430,7 @@ class TempvsView extends ItemView {
       item.toggleClass("is-current",Boolean(current));
       const done=group.sessions.filter(s=>s.finished||sessionBounds(s).end<=now).length;
       info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
-      this.renderSessionNotes(info,group.notes,first,ids);
-      if(ids.length===1)sessionTasks(item,plugin,rows.get(first.id),block,first,this);
+      if(ids.length===1)this.renderSessionControls(item,rows.get(first.id),first,block);
       if(ids.length>1){
         const detail=info.createEl("details",{cls:"tempvs-session-cycles"});
         const key=ids.join('|');detail.open=expanded.has(key);
@@ -486,8 +442,7 @@ class TempvsView extends ItemView {
           const gross=Math.round(s.cycleMinutes*60),focus=Math.round(gross*5/6);
           row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished||end<=now?'Conclusa':s.id===active?.id?'In corso':'Programmata')+
             (s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
-          this.renderSessionNotes(row,group.notes,s,[s.id]);
-          sessionTasks(row,plugin,rows.get(s.id),block,s,this);
+          this.renderSessionControls(row,rows.get(s.id),s,block);
           if(!s.finished&&start>now)iconButton(row,"trash-2","Elimina sessione "+preciseClock(start),()=>plugin.removeSession(s.id));
         }
       }else if(!first.finished&&sessionBounds(first).start>now){
@@ -497,9 +452,6 @@ class TempvsView extends ItemView {
     const {byArea,chronological}=agendaTotals(this.day,plugin.state.sessions,registered,events);
     if(byArea.size){
       list.createEl('p',{text:'Sessioni per area · '+[...byArea].map(([area,seconds])=>area+' '+readableDuration(seconds)).join(' · ')});
-    }
-    if(sessions.some(s=>s.members?.length||taskTarget(s.linkedNotes?.[0]))||registered.some(r=>taskTarget(r.linkedNotes?.[0]))){
-      for(const area of byArea.keys())list.createEl('small',{text:area+' · svolto '+readableDuration(plugin.taskSync.totals(null,area,this.day))});
     }
     if(chronological>0){
       list.createEl('p',{text:'Tempo cronologico · '+readableDuration(chronological)});
@@ -512,13 +464,6 @@ class TempvsView extends ItemView {
       heading.createEl("strong",{text:allocation.area+" · "+label});
       if(!allocation.budgetSession)iconButton(heading,"trash-2","Elimina tempo assegnato",()=>plugin.removeAllocation(allocation));
       const links=item.createDiv({cls:"tempvs-allocation-links"});
-      if(allocation.unified)sessionTasks(item,plugin,rows.get(allocation.id),block,null,this);
-      if(allocation.budgetSession)button(links,'Collega nota',()=>new SessionNotePicker(plugin.app,link=>
-        plugin.daily.takeBudgetSession(allocation.file,allocation.date,allocation.area,allocation.seconds,{link}),plugin.taskSync).open());
-      if(allocation.note){
-        const note=button(links,allocation.note.label,()=>plugin.app.workspace.openLinkText(allocation.note.path,allocation.file?.path||"",false));
-        note.addClass("tempvs-allocation-link");
-      }
       if(allocation.file){
         const daily=button(links,"Apri nota giornaliera",()=>plugin.app.workspace.openLinkText(allocation.file.path,"",false));
         daily.addClass("tempvs-allocation-link");
@@ -729,13 +674,6 @@ export default class TempvsPlugin extends Plugin {
     this.writeChain = Promise.resolve();
     this.estimates=new NoteEstimates(this);
     this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
-    this.taskSync=new TaskSync(this);
-    installTaskSuggest(this);
-    this.addCommand({id:'plan-markdown-task',name:'Pianifica task sotto il cursore',editorCallback:(editor,view)=>{
-      const task=this.taskSync.index(view.file.path,editor.getValue()).find(t=>t.index===editor.getCursor().line);
-      if(!task||task.error||task.done){new Notice(task?.error||'Scegli una task aperta con ⌚️NxDm.');return;}
-      taskModal(this,task).catch(e=>new Notice(e.message));
-    }});
     this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};
@@ -750,16 +688,6 @@ export default class TempvsPlugin extends Plugin {
     this.addCommand({id:"refresh-google-calendars",name:"Aggiorna Google Calendar",callback:syncCalendars});
     this.registerView(VIEW_TYPE, leaf => new TempvsView(leaf, this));
     this.addSettingTab(new TempvsSettings(this.app,this));
-    this.addCommand({id:"plan-current-note",name:"Pianifica nota",checkCallback:checking=>{
-      const file=this.app.workspace.getActiveFile?.();
-      if(file?.extension!=='md'||this.daily.panelDay(file))return false;
-      if(!checking){
-        const note=this.estimates.find(file.path);
-        const areas=note&&!note.archived?this.estimates.availableAreas(note):this.config.areas;
-        this.estimates.planNote({path:file.path,title:file.basename},areas).catch(error=>new Notice(error.message));
-      }
-      return true;
-    }});
     this.addCommand({id:"parser-guide",name:"Guida alla sintassi TEMPVS",callback:()=>new ParserGuide(this.app).open()});
     this.addCommand({ id: "open-tempvs", name: "Apri timer TEMPVS", callback: () => this.openView() });
     this.addCommand({ id: "pause-tempvs", name: "Pausa o riprendi TEMPVS", callback: () => this.togglePause().catch(e => new Notice(e.message)) });
@@ -1038,38 +966,6 @@ export default class TempvsPlugin extends Plugin {
     } finally {this.changing=false;}
     if(!this.daily?.applying)await this.daily?.syncLedgers();
   }
-  setSessionNote(ids,input,options={}){
-    const operation=(this.noteWrite || Promise.resolve()).then(()=>this.applySessionNote(ids,input,options));
-    this.noteWrite=operation.catch(()=>{});
-    return operation;
-  }
-  async applySessionNote(ids,input,options){
-    const updates=new Map();
-    const [target]=noteLinks(input),task=taskTarget(target)&&liveTask(this,target);
-    if(task){
-      const first=this.state.sessions.find(s=>s.id===ids[0]);
-      const block=first?.noteBlockId,b=this.daily.bindings[block];
-      if(!b)throw Error('Sessione assente dalla daily.');
-      return memberEdit(this.daily,block,b.source,update=>{
-        for(const id of ids)update(id,draft=>{
-          if(draft.members.some(m=>m.path===target.path))return;
-          assertCompatible(this,draft,draft.members,task);
-          draft.members.push({...target,seconds:task.seconds});
-        });
-      });
-    }
-    for(const id of ids){
-      const session=this.state.sessions.find(s=>s.id===id);
-      if(!session)throw Error('La sessione non è più disponibile.');
-      if(options.onlyFree&&(session.finished||session.dailyRetired||session.manualSuperseded||session.members?.length||session.linkedNotes?.length||session.noteEstimateId||sessionBounds(session).start<=new Date()))throw Error('La sessione non è più libera.');
-      const links=updatedSessionNotes(session,input,{...options,replacePrimary:true,estimates:this.estimates?.notes||[]});
-      updates.set(id,input.trim()?links.slice(0,1):links);
-    }
-    const bindings=new Set(ids.map(id=>this.state.sessions.find(s=>s.id===id).noteBlockId));
-    if(bindings.has(undefined)||bindings.has(null))throw Error('Sessione assente dalla nota quotidiana.');
-    if(bindings.size!==1)throw Error('Modifica una giornata alla volta.');
-    await this.daily.editTimedRows(updates);
-  }
   async setCompact(value){
     this.compact=Boolean(value);
     await this.persist();
@@ -1097,7 +993,7 @@ export default class TempvsPlugin extends Plugin {
     if (!Number.isInteger(focus) || focus < 1 || focus > 240) throw Error("Focus da 1 a 240 minuti.");
     if (pause !== undefined && (!Number.isInteger(pause) || pause < 0 || pause >= gross)) throw Error("Pausa personalizzata non valida.");
     const now=new Date();
-    await this.daily.writeAllocation({area,minutes:gross,date:localDateString(now),start:formatTime(now),note,
+    await this.daily.writeAllocation({area,minutes:gross,date:localDateString(now),start:formatTime(now),
       offsetMs:now.getSeconds()*1000+now.getMilliseconds(),cycleMinutes,focusMinutes:cycleMinutes?undefined:focus,
       customBreakMinutes:pause});
   }
@@ -1115,7 +1011,7 @@ export default class TempvsPlugin extends Plugin {
     if(!Number.isInteger(request.minutes)||request.minutes<1||request.minutes>1439)
       throw Error("Durata da 1 a 1439 minuti.");
     planSessions([request],[],[],this.state.defaults);
-    await this.daily.writeAllocation({...request,date,note},respectBudget);
+    await this.daily.writeAllocation({...request,date},respectBudget);
   }
   allocatedOn(date) {
     const entries=this.daily.allocationsByDay.get(date)||[];
@@ -1124,7 +1020,7 @@ export default class TempvsPlugin extends Plugin {
       const binding=this.dailyNotes[record.registerBlock];
       const file=binding&&this.app.vault?.getAbstractFileByPath(binding.path);
       const raw=binding?.source.split(/\r?\n/)[record.sourceRow];
-      return file&&raw?[{...record,id:record.sessionId,file,raw,index:record.sourceRow,note:record.linkedNotes[0],unified:true}]:[];
+      return file&&raw?[{...record,id:record.sessionId,file,raw,index:record.sourceRow,unified:true}]:[];
     });
     const binding=Object.values(this.dailyNotes).find(b=>b.date===date);
     const file=binding&&this.app.vault?.getAbstractFileByPath(binding.path);
@@ -1141,7 +1037,7 @@ export default class TempvsPlugin extends Plugin {
   async scheduleRequests(requests,date,note) {
     if(!validDay(date))throw Error("Data non valida.");
     this.plannedSessions(requests,date);
-    await this.daily.writeAllocations(requests.map(r=>({...r,date,note})));
+    await this.daily.writeAllocations(requests.map(r=>({...r,date})));
   }
   plannedSessions(requests,date) {
     const result=planSessions(requests,[],this.state.sessions.filter(s=>!s.finished&&!s.dailyRetired&&!s.manualSuperseded),
@@ -1186,7 +1082,6 @@ export default class TempvsPlugin extends Plugin {
     if(this.calendarInterval)window.clearInterval(this.calendarInterval);
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
     window.clearTimeout(this.boundaryHandle);
-    this.taskSync?.destroy();
     this.daily?.destroy();
     await this.daily?.chain.catch(()=>{});
     this.chime?.destroy();

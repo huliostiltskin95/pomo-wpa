@@ -148,10 +148,10 @@ function parseCanonicalAreaRegister(source,areas){
    if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
    const parsed=canonicalRow(line);
    if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
-   const linkedNotes=noteLinks(parsed.wiki);
-   if(parsed.wiki&&!linkedNotes.length)throw Error('Wikilink non valido.');
+   const linkedNotes=[];
    const cycles=canonicalSlots(parsed);
    const meta=readMembers(raw);
+   if(meta.members?.length)throw Error('Le sessioni appartengono soltanto alle aree: rimuovi le task associate.');
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
     splitCredit(cycles[0].minutes*60,meta.members);

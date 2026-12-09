@@ -1,8 +1,6 @@
 import {bareSessionRow,membersOf,withMembers,distributeParts} from './shared-sessions.js';
 import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
 import {canonicalSessionLine} from './canonical-session.js';
-import {linkedDailyEstimates} from './daily-estimates.js';
-import {renderTaskList,taskCaption} from './task-ui.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
@@ -10,8 +8,8 @@ import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
-import {creditedWork} from './daily-register.js';
-import {isLedger,updateSectionLedgers} from './note-ledger.js';
+import {renderManualEstimates} from './manual-estimates.js';
+import {isLedger} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
 import {movedTarget,moveBlockLinks,archivedLinkResolver} from './moved-links.js';
 import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-estimates.js';
@@ -434,29 +432,8 @@ export class DailyBlocks {
   }
   return this.creditAliases.get(path.trim().normalize().toLowerCase());
  }
- async syncLedgers(forcePath){
-  const {app,state}=this.plugin,vault=app.vault;
-  if(!vault?.process||this.indexing||this.unreadDays?.size)return;
-  const totals=new Map(),sections=new Map();
-  creditedWork(state,(path,source)=>this.resolveCreditPath(path,source),id=>this.bindings[id]?.path,totals,{dailyOnly:true,partialDays:this.partialDays,bySection:sections});
-  const paths=forcePath?[forcePath]:new Set([...totals.keys(),...this.ledgerVersions.keys()]);
-  for(const path of paths){
-   const areas=totals.get(path)||new Map(),sectionAreas=sections.get(path)||new Map(),version=JSON.stringify([[...areas],[...sectionAreas].map(([key,value])=>[key,[...value]])]);
-   if(!forcePath&&version===this.ledgerVersions.get(path))continue;
-   const file=vault.getAbstractFileByPath(path);
-   if(file?.extension!=='md'||file.path!==path){this.ledgerVersions.delete(path);continue;}
-   try{
-    const markdown=await this.readMarkdown(file);
-    if(updateSectionLedgers(markdown,areas,sectionAreas)!==markdown){
-     await vault.process(file,current=>{
-      if(current!==markdown)throw Error('Modifica in corso: attendo il salvataggio della nota.');
-      return updateSectionLedgers(current,areas,sectionAreas);
-     });
-    }
-    this.ledgerVersions.set(path,version);
-   }catch(error){this.errors.set(path,error.message);this.ledgerVersions.delete(path);this.refresh(path);}
-  }
- }
+ // T: entries are manual. Never rewrite a note from a daily session.
+ async syncLedgers(){}
  async initialize(){
   this.indexing=true;
   this.unreadDays=new Set();
@@ -954,12 +931,15 @@ class DailyBlock extends MarkdownRenderChild {
     const note=this.controller.plugin.estimates?.find(this.ctx.sourcePath);
     if(note&&!note.archived){
      const box=this.controller.plugin.estimates.render(el,note);
-     if(menuOpen)box.querySelector('.tempvs-estimate-menu').open=true;
+     if(menuOpen&&box.querySelector('.tempvs-estimate-menu'))box.querySelector('.tempvs-estimate-menu').open=true;
     }
-    renderTaskList(el,this.controller.plugin,this.ctx.sourcePath);
     return;
    }
    const el=this.containerEl;el.empty();el.addClass('tempvs-daily');
+   if(context.kind==='ledger'){
+    renderManualEstimates(el,context.block.source,this.controller.plugin.config.areas,readableDuration);
+    return;
+   }
    const code=el.createEl('pre').createEl('code');
    const records=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
    const plannedRows=new Set(records.filter(r=>r.planned).map(r=>r.sourceRow));
@@ -980,10 +960,6 @@ class DailyBlock extends MarkdownRenderChild {
     }
     renderSyntaxLine(code,bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').replace(/\s+<!-- tempvs-start:\d+ -->\s*$/,''),this.controller.plugin.config.areas,(target,newLeaf)=>
      this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message)));
-    const caption=taskCaption(this.controller.plugin,records.find(r=>r.sourceRow===index)?.linkedNotes?.[0]);
-    const members=records.find(r=>r.sourceRow===index)?.members;
-    if(members?.length)code.createEl('small',{text:' ↳ '+members.map(m=>m.label).join(' · ')});
-    if(caption)code.createEl("small",{text:" ↳ "+caption});
     const heading=matchBudgetHeading(line,areas);
     if(heading?.plain){
      const budget=binding?.budgets?.find(b=>b.area===heading.name);
@@ -998,14 +974,6 @@ class DailyBlock extends MarkdownRenderChild {
     }
    }
    const error=this.controller.errors.get(this.ctx.sourcePath);
-   if(context.kind==="ledger"){
-    if(error)el.createEl("small",{text:error});
-    const names=lines.map(line=>line.match(/^\s*T:.*?\s+@(.+?)\s*$/i)?.[1]?.toLowerCase()).filter(Boolean);
-    const areas=this.controller.plugin.config.areas.filter(area=>names.includes(area.name.toLowerCase()));
-    renderTaskList(el,this.controller.plugin,this.ctx.sourcePath);
-    if(areas.length)this.controller.plugin.estimates.renderPlanAction(el,{path:context.file.path,title:context.file.basename},areas);
-    return;
-   }
    if(register){
     const rows=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
     const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+h.minutes,0));
@@ -1015,24 +983,6 @@ class DailyBlock extends MarkdownRenderChild {
     if(!error)for(const warning of binding?.warnings||[])if(!shown.has(warning))el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
     const legacy=lines.map(line=>matchBudgetHeading(line,areas)).find(heading=>heading?.legacy);
     if(legacy&&!error)el.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
-    if(binding&&!error){
-     const estimates=await linkedDailyEstimates(this.controller,context,rows);
-     if(this.disposed||version!==this.version)return;
-     if(estimates.length){
-      const summary=el.createDiv({cls:'tempvs-linked-estimates'});
-      summary.createEl('h4',{text:'Note collegate · stime e tempo lordo'});
-      for(const item of estimates){
-       const row=summary.createDiv();
-       const link=row.createEl('a',{cls:'internal-link',text:item.label,attr:{href:'#','data-href':item.path}});
-       link.onclick=event=>{event.preventDefault();this.controller.plugin.app.workspace.openLinkText(item.path,this.ctx.sourcePath,event.metaKey||event.ctrlKey).catch(e=>new Notice(e.message));};
-       const duration=readableDuration;
-       const estimate=item.estimate==null?'': ' · Stima '+duration(item.estimate);
-       const residual=item.remaining==null?'': ' · '+(item.excess?'Eccedenza '+duration(item.excess):'Da assegnare '+duration(item.remaining));
-       row.createSpan({text:estimate+' · Oggi '+duration(item.today)+' · Nelle daily '+duration(item.assigned)+residual});
-       if(item.error)row.createEl('small',{cls:'tempvs-muted',text:' · Stima non disponibile: '+item.error});
-      }
-     }
-    }
     return;
    }
    const manual=daySessions(this.controller.plugin.state,context.date,this.controller.bindingId(this.ctx.sourcePath)).filter(s=>s.noteBlockId===this.controller.bindingId(this.ctx.sourcePath));

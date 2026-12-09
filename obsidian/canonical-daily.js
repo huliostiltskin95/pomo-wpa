@@ -1,4 +1,4 @@
-// Canonical daily syntax. Keep historical grammars in area-register.js.
+// Canonical daily syntax: sessions belong to areas, never to notes.
 const durationPattern = /^(?:(\d+)h(?:(\d+)m)?|(\d+)m)$/i;
 export function canonicalMinutes(text, allowZero = false) {
  const match = durationPattern.exec(text);
@@ -20,9 +20,9 @@ export function canonicalBudget(line) {
  return {name:match[1].trim(),value:String(minutes),unit:'m',plain:true,canonical:true};
 }
 export function canonicalRow(line) {
- const match = /^\+(?:(\d{2}:\d{2}))?\s+(\S+)(?:\s+\(([^()\s]+)\))?(?:\s+(\[\[[^\[\]\r\n|]+(?:\|[^\[\]\r\n|]+)?\]\]))?$/.exec(line.trim());
- if (!match) throw Error('Usa +09:00 2h (40m) [[Nota]] oppure + 1h.');
- const [, clock, duration, unit, wiki] = match;
+ const match = /^\+(?:(\d{2}:\d{2}))?\s+(\S+)(?:\s+\(([^()\s]+)\))?$/.exec(line.trim());
+ if (!match) throw Error('Usa +09:00 2h (40m) oppure + 1h, senza note.');
+ const [, clock, duration, unit] = match;
  const minutes = canonicalMinutes(duration);
  const cycle = unit === undefined ? 30 : canonicalMinutes(unit);
  let start = null;
@@ -32,7 +32,7 @@ export function canonicalRow(line) {
   start = h * 60 + m;
   if (start + minutes > 2880) throw Error('La fascia oltrepassa il giorno successivo.');
  }
- return {minutes,cycle,start,wiki};
+ return {minutes,cycle,start};
 }
 export function canonicalSlots(row) {
  const slots=[];
@@ -67,10 +67,7 @@ export function formatCanonicalRow(entry) {
   if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start))throw Error('Orario non valido.');
   clock=String(Number(start.slice(0,2))+(dayOffset?24:0)).padStart(2,'0')+start.slice(2);
  }
- const notes=entry.notes??(entry.note?[entry.note]:[]);
- if(notes.length>1)throw Error('La riga canonica ammette una sola nota principale.');
- const wiki=notes.map(n=>'[['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join('');
- const line='+'+clock+' '+canonicalDuration(minutes)+(cycle===30?'':' ('+canonicalDuration(cycle)+')')+(wiki?' '+wiki:'');
+ const line='+'+clock+' '+canonicalDuration(minutes)+(cycle===30?'':' ('+canonicalDuration(cycle)+')');
  const parsed=canonicalRow(line);
  if(offsetMs&&parsed.start+parsed.minutes===2880)throw Error('La fascia oltrepassa il giorno successivo.');
  if(id&&!/^[\w-]+$/.test(id))throw Error('Identificatore di sessione non valido.');
