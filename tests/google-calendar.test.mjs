@@ -66,10 +66,10 @@ test('imports only selected feeds into existing eligible daily notes, including 
  assert.throws(()=>calendarAddress('https://example.com/basic.ics'));
 });
 
-test('calendar overlaps with planned and registered daily sessions without consuming their area budget',()=>{
+test('calendar overlaps with area-only daily sessions without consuming their area budget',()=>{
  const state=normalizeArchive({sessions:[]});
  const imported=expandCalendar(feed(appointment),calendar,[day]).get(day);
- const markdown=['```TEMPVS','Studio = 2h','10:45 30m Studio [[Greco]]','- [[Latino]] @30m +11:30 @Studio','30m Studio [[Storia]]','```'].join('\n');
+ const markdown=['```TEMPVS','@Studio = 2h','+10:45 30m','+11:30 30m','+ 30m','```'].join('\n');
  const daily=source(reconcile(markdown,[...imported.values()]));
  let nextId=0;
  const plan=prepareDailyPlan({source:daily,date:day,blockId:'daily',state,id:()=>String(++nextId)});
@@ -77,9 +77,10 @@ test('calendar overlaps with planned and registered daily sessions without consu
  const events=calendarRows(daily);
  assert.equal(plan.budgets[0].assigned,90*60);
  assert.equal(plan.sessions.length,2);
- assert.equal(registered.length,2);
+ assert.equal(registered.length,0);
+ assert.equal(plan.records.filter(record=>record.planned&&!record.start).length,1);
  assert.deepEqual(agendaTotals(day,plan.sessions,registered,events),{
-  byArea:new Map([['Studio',90*60]]),chronological:75*60
+  byArea:new Map([['Studio',60*60]]),chronological:75*60
  });
  assert.throws(()=>prepareDailyPlan({source:daily.replace('+11:30','+11:00'),date:day,blockId:'daily',state}),
   /sovrappongono/);
