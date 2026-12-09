@@ -3,12 +3,16 @@ import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syn
 import {DEFAULTS} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
+import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily} from './canonical-daily.js';
 
 const quantity='(\\d+(?:[.,]\\d+)?)([hms]?)';
 const time='((?:[01]\\d|2[0-3]):[0-5]\\d)';
 const areaLine=new RegExp('^([^-].*?)\\s+(@|=\\s*)'+quantity+'$','i');
 export function matchBudgetHeading(line,areas=[]){
  const input=line.trim();
+ if(isCanonicalDaily(input)){
+  try{return canonicalBudget(input);}catch{return null;}
+ }
  const cycle=/\s+-(\d+(?:[.,]\d+)?[hms])$/i.exec(input);
  const text=cycle?input.slice(0,cycle.index):input;
  const step=cycle?{duration:cycle[1]}:{};
@@ -82,7 +86,7 @@ const plannedTask=/^-\s*(?:((?:\[\[[^\]\[]+\]\]\s*)+)\s+)?@(\d+(?:[.,]\d+)?)([hm
 const compactTask=/^-\s*((?:\[\[[^\[\]]+\]\]\s+)+)(\d+(?:[.,]\d+)?)([hms])(?:\s*=\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s+@(.+?)$/i;
 const possibleTask=new RegExp('^-?\\s*(\\[\\[[^\\]\\[]+\\]\\])\\s*[@*]?\\s*'+quantity+'\\s*=?\\s+(\\d+)(?:\\s*\\+?\\s*'+time+')?$','i');
 const possibleArea=new RegExp('^(.+?)\\s+[@*]?'+quantity+'$','i');
-export const isAreaRegister=(source,areas)=>source?.split(/\r?\n/).some(line=>{
+export const isAreaRegister=(source,areas)=>isCanonicalDaily(source)||source?.split(/\r?\n/).some(line=>{
  if(isReminder(line))return false;
  const text=expandDailyLine(bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
  return timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
@@ -120,7 +124,43 @@ function suggestion(line){
  const area=line.match(possibleArea);
  return area?area[1]+' = '+area[2]+area[3]:'- [[Nota]] @1h = 2 +14:00';
 }
+// A canonical daily is intentionally strict. Metadata produced by the plugin
+// is still allowed, but never let a malformed canonical row fall back to legacy.
+function parseCanonicalAreaRegister(source,areas){
+ const budgets=[],slots=[],warnings=[];
+ let budget=null;
+ for(const [index,raw] of source.split(/\r?\n/).entries()){
+  const line=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
+  if(!line||isReminder(raw)||/^date:\s*\d{4}-\d\d-\d\d$/i.test(line)||/^<!-- tempvs-block:[\w-]+ -->$/.test(line))continue;
+  try{
+   if(line.startsWith('@')){
+    const heading=canonicalBudget(line);
+    if(!heading)throw Error('Usa @Area = 5h.');
+    const area=areas.find(a=>a.name.toLowerCase()===heading.name.toLowerCase());
+    if(!area)throw Error('Area sconosciuta: '+heading.name);
+    if(budgets.some(b=>b.areaId===area.id))throw Error('Indica un solo budget per area e giorno.');
+    budget={area:area.name,areaId:area.id,seconds:Number(heading.value)*60,assigned:0,sessionSeconds:1800};
+    budgets.push(budget);continue;
+   }
+   if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
+   const parsed=canonicalRow(line);
+   const linkedNotes=noteLinks(parsed.wiki);
+   if(parsed.wiki&&!linkedNotes.length)throw Error('Wikilink non valido.');
+   const cycles=canonicalSlots(parsed);
+   const meta=readMembers(raw);
+   if(meta.members){
+    if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
+    splitCredit(cycles[0].minutes*60,meta.members);
+   }
+   for(const cycle of cycles)slots.push({...cycle,...meta,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes});
+   budget.assigned+=parsed.minutes*60;
+  }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
+ }
+ return {budgets,slots,warnings};
+}
+
 export function parseAreaRegister(source,areas,defaults=DEFAULTS){
+ if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas);
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
   const line=expandDailyLine(bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());

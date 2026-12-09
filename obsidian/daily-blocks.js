@@ -4,6 +4,7 @@ import {renderTaskList,taskCaption} from './task-ui.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
+import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
@@ -531,7 +532,7 @@ export class DailyBlocks {
   if(plans.length!==1)throw Error('Usa un solo blocco TEMPVS per nota giornaliera.');
   const block=plans[0];
   if(!block.source.trim()&&this.plugin.estimates?.find(file.path))return {file,block,markdown,kind:"estimate-empty"};
-  if(!block.parts&&isEstimateSource(block.source.split(/\r?\n/).filter(line=>!flexibleAllocation(line)).join('\n')))return {file,block,markdown,kind:"estimate"};
+  if(!block.parts&&!isCanonicalDaily(block.source)&&isEstimateSource(block.source.split(/\r?\n/).filter(line=>!flexibleAllocation(line)).join('\n')))return {file,block,markdown,kind:"estimate"};
   const date=this.panelDay(file);
   if(date&&explicitDay(block.source)&&explicitDay(block.source)!==date)throw Error('La data del blocco deve coincidere con la giornata.');
   if(!date)throw Error('Le sessioni vanno nella nota quotidiana. In questa nota usa una stima o un totale T:.');
