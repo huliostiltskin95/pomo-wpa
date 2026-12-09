@@ -3,6 +3,7 @@ import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {matchCalendarEntry} from './plain-syntax.js';
 import {isLedger} from './note-ledger.js';
 import {isEstimateSource} from '../core/tempo-estimates.js';
+import {isCanonicalDaily} from './canonical-daily.js';
 
 const pad=n=>String(n).padStart(2,'0');
 const clock=d=>pad(d.getHours())+':'+pad(d.getMinutes());
@@ -66,7 +67,7 @@ export function reconcile(markdown,events){
  const blocks=findDailyBlocks(markdown).filter(b=>!isLedger(b.source));
  if(blocks.length>1||findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Controlla i blocchi TEMPVS nella daily.');
  const block=blocks[0],source=block?.source||'';
- if(block&&!block.parts&&isEstimateSource(source))throw Error('La daily contiene un blocco di stima.');
+ if(block&&!block.parts&&!isCanonicalDaily(source)&&isEstimateSource(source))throw Error('La daily contiene un blocco di stima.');
  const lines=source?source.split(/\r?\n/).filter(line=>!matchCalendarEntry(line)):[];
  const next=[...lines,...events.map(formatRow)].join('\n');
  let out=markdown;
