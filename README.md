@@ -1,3 +1,22 @@
+## TEMPVS 0.11.1 · Grammatica canonica della daily
+
+Una sezione per area, orario prima della durata, ciclo facoltativo tra parentesi e nota facoltativa. Il ciclo standard è 30 minuti lordi; il pannello ordina cronologicamente le sessioni e la daily mantiene il raggruppamento per area.
+
+```TEMPVS
+@Studio = 5h
++09:00 2h [[Ovidio]]
++11:00 1h30m (40m) [[Seneca]]
++ 1h [[Virgilio]]
+
+@Lavoro = 3h
++15:00 2h
+
+@Personale = 2h
++18:00 1h
+```
+
+Il `+` da solo lascia l'orario da assegnare. Per il giorno successivo usa, per esempio, `+25:00`. Le stime presenti nelle note collegate vengono lette direttamente. I blocchi storici restano leggibili. [Grammatica e limiti](obsidian/CANONICAL-DAILY.md) · [Novità](CHANGELOG.md).
+
 ## TEMPVS 0.10.0 · Una sessione, più task
 
 Con `- [ ] Bibliografia ⌚️1x30m=5m @Studio` assegni 5 minuti alla bibliografia in una sessione lorda da 30. Apri **Gestisci task** nella daily e aggiungi le altre attività. Ogni nota riceve la somma delle proprie quote. **Alterna le sessioni della giornata** propone blocchi fino a un’ora, con anteprima e annullamento.

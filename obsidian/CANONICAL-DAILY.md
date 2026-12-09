@@ -1,6 +1,6 @@
 # TEMPVS — revisione della grammatica quotidiana (lavori in corso)
 
-Base: release 0.10.0. Il ramo non è una release BRAT.
+Base: release 0.10.0. La distribuzione della nuova versione è subordinata al workflow BRAT.
 
 ## Formato canonico
 
@@ -30,5 +30,6 @@ Una sezione per area, intestazione obbligatoria con budget lordo, senza elenchi.
 - [ ] Verificare anche la distinzione tra tempo attribuito, timer conclusi e registrazioni retrospettive, senza mutare l’autorità della daily.
 - [ ] Protezione delle sessioni già svolte/in corso, vincoli e finestre libere, durata unitaria invariata nel riordino, task condivise e identità.
 - [x] Guida interna con esempi canonici e comando di inserimento con tutte le aree a 0h.
-- [ ] Aggiornamento completo dei suggerimenti editor, README e changelog al momento della release.
+- [x] README e changelog aggiornati.
+- [ ] Aggiornamento completo dei suggerimenti editor.
 - [ ] Test di regressione, round trip, smoke/UI, build e packaging BRAT. Nessuna modifica delle release pubblicate.
