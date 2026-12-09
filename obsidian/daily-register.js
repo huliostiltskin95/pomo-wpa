@@ -81,6 +81,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
    title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
   if(slot.planned)for(const key of ['focusMinutes','customBreakMinutes','cycleMinutes'])if(slot[key]!=null)record[key]=slot[key];
   if(slot.singleCycle)record.cycleMinutes=slot.minutes;
+  if(slot.canonical)record.canonical=true;
   if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked});
   if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);

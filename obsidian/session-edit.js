@@ -4,6 +4,7 @@ import {withMembers,membersOf,splitCredit} from './shared-sessions.js';
 import {unifiedAllocationRow} from './daily-allocations.js';
 import {isRegister,prepareDailyPlan} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
+import {canonicalSessionLine} from './canonical-session.js';
 
 export function dayRecords(plugin,id){
  const binding=plugin.daily.bindings[id];
@@ -15,6 +16,7 @@ export function editable(row,session,now=Date.now()){
  return row.planned&&!row.conflict&&!session?.finished&&!session?.actualSeconds&&(!row.start||session&&+sessionBounds(session).start>now);
 }
 export function sessionLine(row,session,date){
+ if(row.canonical)return canonicalSessionLine(row,session,date);
  const start=session?sessionBounds(session).start:null;
  const notes=row.linkedNotes||[];
  const text=unifiedAllocationRow({area:row.area,minutes:row.minutes,id:'slot-'+row.sessionId,

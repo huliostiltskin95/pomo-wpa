@@ -1,11 +1,12 @@
 import {bareSessionRow,membersOf,withMembers,distributeParts} from './shared-sessions.js';
-import {memberEdit,editable,dayRecords,sessionLine} from './session-edit.js';
+import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
+import {canonicalSessionLine} from './canonical-session.js';
 import {renderTaskList,taskCaption} from './task-ui.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
 import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
 import {isCanonicalDaily} from './canonical-daily.js';
-import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations} from './daily-allocations.js';
+import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
 import {creditedWork} from './daily-register.js';
@@ -143,7 +144,7 @@ export class DailyBlocks {
    if(row.start&&row.note?.seconds==null&&row.note?.label?.startsWith('⌚ ')&&block?.source.trim()&&!isRegister(block.source,areas)){
     return replaceDailyBlock(out,block,block.source+'\n'+legacyRow(row.area,row.minutes,row.start,row.dayOffset,[row.note],row.cycleMinutes,row.focusMinutes,row.customBreakMinutes));
    }
-   if(!respectBudget)return appendUnifiedAllocation(out,row,areas);
+   if(!respectBudget||isCanonicalDaily(block?.source))return appendUnifiedAllocation(out,row,areas);
    const blocks=findDailyBlocks(out,true);
    if(blocks.length>1||blocks[0]?.unclosed||blocks[0]&&isLedger(blocks[0].source))throw Error('Controlla i blocchi TEMPVS della daily.');
    const link=row.note?' [['+row.note.path+'|'+(row.note.label||row.note.path).replace(/[\[\]|\r\n]/g,' ').trim()+']]':'';
@@ -202,7 +203,16 @@ export class DailyBlocks {
    if(context?.date!==entry.date||!blockId||lines?.[entry.index]!==entry.raw)
     throw Error('L’assegnazione è cambiata. Riapri la giornata e riprova.');
    const simple=timeFirstRow(entry.raw);
-   if(entry.members&&start){
+   if(isCanonicalDaily(context.block.source)){
+    const siblings=this.plugin.state.history.filter(h=>h.registerBlock===blockId&&h.sourceRow===entry.index);
+    if(!siblings.some(h=>h.sessionId===entry.id))throw Error('L’assegnazione non è più disponibile.');
+    const byId=new Map(this.plugin.state.sessions.map(s=>[s.id,s]));
+    const at=start?new Date(entry.date+'T'+start):null;
+    if(at&&!Number.isFinite(+at))throw Error('Orario non valido.');
+    lines.splice(entry.index,1,...siblings.flatMap(h=>h.sessionId===entry.id?
+     (at?[canonicalSessionLine(h,null,entry.date,at)]:[]):
+     [canonicalSessionLine(h,byId.get(h.sessionId),entry.date)]));
+   }else if(entry.members&&start){
     const row={...entry,start,sessionId:entry.id};
     const instant=new Date(entry.date+'T'+start);
     lines[entry.index]=sessionLine(row,{timerStartedAt:instant.toISOString(),timerEndsAt:new Date(+instant+entry.minutes*60000).toISOString(),
@@ -312,7 +322,11 @@ export class DailyBlocks {
    if(findDailyBlocks(markdown,true).length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiungere una riga.');
    const original=context?.block.source||'';
    const areas=this.plugin.state.defaults.simple.areas;
-   if(area)parseAreaRegister('@'+area+'\n'+row,areas,this.plugin.state.defaults);
+   if(isCanonicalDaily(original)){
+    if(!area)throw Error('Indica un’area presente nella daily.');
+    row=canonicalPlannerRows(row,area,areas);
+    parseAreaRegister('@'+area+' = 0h\n'+row,areas,this.plugin.state.defaults);
+   }else if(area)parseAreaRegister('@'+area+'\n'+row,areas,this.plugin.state.defaults);
    let expectedAssigned;
    if(freeSeconds!==undefined){
     const {budgets}=parseAreaRegister(original,areas,this.plugin.state.defaults);
@@ -323,7 +337,7 @@ export class DailyBlocks {
    }
    const next=appendAreaRow(markdown,context?.block,area,row,areas);
    const merged=findDailyBlocks(next)[0];
-   if(!merged||!merged.source.split(/\r?\n/).includes(row))throw Error('Chiudi il blocco di codice aperto nella nota.');
+   if(!merged||!row.split('\n').every(line=>merged.source.split(/\r?\n/).includes(line)))throw Error('Chiudi il blocco di codice aperto nella nota.');
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
    const id=this.bindingId(file.path)||blockIdentity(original)||uid();
    this.validateBinding(id,file.path,date);
@@ -791,6 +805,17 @@ export class DailyBlocks {
       const source=serializeDailyPlan(remaining,binding.date,binding.source);
       if(explicitDay(binding.source))lines.splice(0,lines.length,'date: '+binding.date,source);
       else lines.splice(0,lines.length,source);
+    }else if(isCanonicalDaily(binding.source)){
+      const sessions=this.plugin.state.sessions.filter(s=>s.noteBlockId===id);
+      const byId=new Map(sessions.map(s=>[s.id,s]));
+      const replacements=new Map();
+      for(const [key,links] of updates){
+       const row=rows.find(h=>h.sessionId===key);
+       if(!row)throw Error('Sessione assente dalla daily.');
+       replacements.set(key,links===null?[]:[canonicalSessionLine({...row,linkedNotes:links},byId.get(key),binding.date)]);
+      }
+      const rewritten=replaceSessionRows(binding,rows,sessions,replacements);
+      lines.splice(0,lines.length,...rewritten.split('\n'));
     }else{
       const expanded=new Set();
       for(const [sessionId,links] of updates){

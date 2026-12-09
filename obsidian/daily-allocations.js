@@ -1,5 +1,6 @@
 import {withMembers} from './shared-sessions.js';
-import {matchBudgetHeading} from './area-register.js';
+import {matchBudgetHeading,parseAreaRegister} from './area-register.js';
+import {isCanonicalDaily,formatCanonicalRow,canonicalRow} from './canonical-daily.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {noteLinks} from './notes-integration.js';
 import {parseQuick} from '../core/tempo-simple.js';
@@ -61,10 +62,33 @@ export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,cus
  return row;
 }
 
+// UI inputs may still use the previous quick-entry grammar. Translate only
+// freshly generated rows; never normalize an existing historical source.
+export function canonicalPlannerRows(row,area,areas){
+ if(row.trim().startsWith('+')){
+  try{canonicalRow(row);return row;}catch{/* legacy input may start with + */}
+ }
+ const parsed=parseAreaRegister(area+' 0h -30m\n'+row,areas);
+ if(!parsed.slots.length||parsed.warnings?.length)throw Error('Attività non rappresentabile senza ambiguità.');
+ return parsed.slots.map(slot=>{
+  let start=slot.start,dayOffset=slot.dayOffset;
+  if(start&&slot.offset){
+   if(slot.offset%60)throw Error('L’orario non è rappresentabile al minuto.');
+   const [h,m]=start.split(':').map(Number),at=h*60+m+slot.offset/60+(dayOffset?1440:0);
+   if(at>=2880)throw Error('L’orario oltrepassa il giorno successivo.');
+   start=String(Math.floor(at/60)%24).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
+   dayOffset=at>=1440;
+  }
+  return formatCanonicalRow({minutes:slot.minutes,start,dayOffset,notes:slot.linkedNotes,
+   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes});
+ }).join('\n');
+}
+
 export function appendAreaRow(markdown,block,area,row,areas){
  const nl=markdown.includes('\r\n')?'\r\n':'\n';
  const lines=block?.source?block.source.split(/\r?\n/):[];
  const at=area?lines.findIndex(line=>matchBudgetHeading(line,areas)?.name.toLowerCase()===area.toLowerCase()):-1;
+ if(isCanonicalDaily(block?.source)&&at<0)throw Error('L’area deve essere già presente nella daily con il suo budget.');
  if(at<0&&block?.parts&&area){
   // Each legacy scoped fence has a physical heading. Keep edits in its own fence.
   return markdown+(markdown.endsWith(nl)?'':nl)+nl+'```tempus @'+area+nl+row+nl+'```'+nl;
@@ -95,7 +119,16 @@ export function appendUnifiedAllocation(markdown,allocation,areas=[]){
  const at=lines.findIndex(line=>matchBudgetHeading(line,areas)?.name.toLowerCase()===allocation.area.toLowerCase());
  let end=at+1;
  while(at>=0&&end<lines.length&&!matchBudgetHeading(lines[end],areas))end++;
- lines.splice(at>=0?end:lines.length,0,unifiedAllocationRow(allocation,at<0));
+ if(isCanonicalDaily(block?.source)){
+  if(at<0)throw Error('L’area deve essere già presente nella daily con il suo budget.');
+  const {note,id,...entry}=allocation;
+  let row=formatCanonicalRow({...entry,note:note?.seconds!=null?null:note,id:note?.seconds!=null?undefined:id});
+  if(note?.seconds!=null){
+   const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
+   row=withMembers(row,key,[note]);
+  }
+  lines.splice(end,0,row);
+ }else lines.splice(at>=0?end:lines.length,0,unifiedAllocationRow(allocation,at<0));
  const source=lines.join('\n');
  if(block)return replaceDailyBlock(markdown,block,source);
  const nl=markdown.includes('\r\n')?'\r\n':'\n';

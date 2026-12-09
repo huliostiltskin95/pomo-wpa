@@ -152,7 +152,7 @@ function parseCanonicalAreaRegister(source,areas){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
     splitCredit(cycles[0].minutes*60,meta.members);
    }
-   for(const cycle of cycles)slots.push({...cycle,...meta,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes});
+   for(const cycle of cycles)slots.push({...cycle,...meta,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes});
    budget.assigned+=parsed.minutes*60;
   }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
  }

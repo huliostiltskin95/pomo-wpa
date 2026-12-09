@@ -43,3 +43,36 @@ export function canonicalSlots(row) {
  }
  return slots;
 }
+
+// Format a canonical row, refusing a representation that would lose timing
+// precision or break/focus semantics. IDs are existing, hidden metadata.
+export function canonicalDuration(minutes) {
+ if(!Number.isSafeInteger(minutes)||minutes<1||minutes>1440)throw Error('La sintassi canonica richiede minuti interi positivi, fino a 24h.');
+ const h=Math.floor(minutes/60),m=minutes%60;
+ return (h?h+'h':'')+(m?m+'m':'');
+}
+/** @param {any} entry */
+export function formatCanonicalRow(entry) {
+ const {minutes,start,dayOffset,offsetMs,focusMinutes,customBreakMinutes,id}=entry;
+ let cycle=entry.cycleMinutes;
+ if(cycle==null&&focusMinutes!=null)cycle=focusMinutes*6/5;
+ if(cycle==null)cycle=30;
+ if(customBreakMinutes!=null&&customBreakMinutes!==cycle/6||
+    focusMinutes!=null&&Math.abs(focusMinutes-cycle*5/6)>1e-8)
+  throw Error('Focus e pausa non rappresentabili nella sintassi canonica 5:1.');
+ if(offsetMs)throw Error('Gli orari canonici hanno precisione al minuto.');
+ if(!start&&dayOffset)throw Error('Serve un orario per il giorno seguente.');
+ let clock='';
+ if(start){
+  if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start))throw Error('Orario non valido.');
+  clock=String(Number(start.slice(0,2))+(dayOffset?24:0)).padStart(2,'0')+start.slice(2);
+ }
+ const notes=entry.notes??(entry.note?[entry.note]:[]);
+ if(notes.length>1)throw Error('La riga canonica ammette una sola nota principale.');
+ const wiki=notes.map(n=>'[['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join('');
+ const line='+'+clock+' '+canonicalDuration(minutes)+(cycle===30?'':' ('+canonicalDuration(cycle)+')')+(wiki?' '+wiki:'');
+ canonicalRow(line);
+ if(id&&!/^[\w-]+$/.test(id))throw Error('Identificatore di sessione non valido.');
+ if(id?.startsWith('slot-')&&minutes>cycle)throw Error('Un identificatore di sessione richiede una sola sessione.');
+ return line+(id?' <!-- tempvs-allocation:'+id+' -->':'');
+}

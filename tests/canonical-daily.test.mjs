@@ -36,3 +36,24 @@ test('canonical daily detection does not capture ordinary estimates or legacy he
  const {slots}=parseAreaRegister('Studio 5h\n10:00 2x30m [[Ovidio]]',areas);
  assert.equal(slots.length,2);
 });
+
+import {formatCanonicalRow} from '../obsidian/canonical-daily.js';
+import {appendUnifiedAllocation,canonicalPlannerRows} from '../obsidian/daily-allocations.js';
+test('canonical write-back preserves gross duration and next-day offsets',()=>{
+ const line=formatCanonicalRow({minutes:40,cycleMinutes:40,start:'01:00',dayOffset:true,notes:[{path:'Ovidio#I',label:'Ovidio'}],id:'slot-a'});
+ assert.equal(line,'+25:00 40m (40m) [[Ovidio#I|Ovidio]] <!-- tempvs-allocation:slot-a -->');
+ const {slots}=parseAreaRegister('@Studio = 5h\n'+line,areas);
+ assert.equal(slots.length,1);
+ assert.equal(slots[0].minutes,40);
+ assert.equal(slots[0].dayOffset,1);
+ assert.throws(()=>formatCanonicalRow({minutes:30,start:'08:00',offsetMs:1000}),/precisione/);
+});
+test('allocation writer uses an existing canonical area section',()=>{
+ const original='~~~tempus\n@Studio = 5h\n@Lavoro = 0h\n~~~\n';
+ const next=appendUnifiedAllocation(original,{area:'Studio',minutes:60,start:'09:00',note:{path:'Ovidio'}},areas);
+ assert.match(next,/\+09:00 1h \[\[Ovidio\]\]\n@Lavoro/);
+ assert.throws(()=>appendUnifiedAllocation(original,{area:'Personale',minutes:30},areas),/già presente/);
+ const planned=canonicalPlannerRows('09:00 2x40m [[Ovidio]]','Studio',areas);
+ const {slots}=parseAreaRegister('@Studio = 5h\n'+planned,areas);
+ assert.deepEqual(slots.map(s=>[s.start,s.minutes]),[['09:00',40],['09:40',40]]);
+});
