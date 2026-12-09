@@ -1,3 +1,7 @@
+import * as canonicalDaily from '../obsidian/canonical-daily.js';
+import * as canonicalSession from '../obsidian/canonical-session.js';
+import * as dailyEstimates from '../obsidian/daily-estimates.js';
+import * as sessionEdit from '../obsidian/session-edit.js';
 import * as sharedSessions from '../obsidian/shared-sessions.js';
 import {dailyInterval,flexibleAllocation,timeFirstRow} from '../obsidian/plain-syntax.js';
 import * as dailyAllocations from '../obsidian/daily-allocations.js';
@@ -40,7 +44,7 @@ test('removing completed rows preserves the archive and accepts the new plan',()
 });
 // Exercise the controller source independently of whether a bundle was built first.
 const code=fs.readFileSync(new URL('../obsidian/daily-blocks.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const context={...sharedSessions,parseAreaRegister,timeFirstRow,dailyInterval,freeBudgetSessions,matchBudgetHeading,intervalRow,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+const context={...canonicalDaily,...canonicalSession,...dailyEstimates,...sessionEdit,...sharedSessions,parseAreaRegister,timeFirstRow,dailyInterval,freeBudgetSessions,matchBudgetHeading,intervalRow,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
 vm.createContext(context);vm.runInContext(code+'\nmodule.exports.DailyBlocks=DailyBlocks;',context);
 function fixture(date=day){
  let text='# Daily\n\n```TEMPVS\n'+initial+'\n```\n\nOther text';
@@ -286,4 +290,18 @@ test('modificare un ciclo di una fascia conserva i secondi, gli ID e il budget d
   assert.match(f.text,/00:12:30-00:25 x1 \+1d \[\[Libro\|Lettura\]\]\n00:25-00:40 x1 \+1d/);
   assert.equal(f.plugin.dailyNotes[first.noteBlockId].budgets[0].assigned,3300);
  }finally{f.daily.destroy();}
+});
+
+test('canonical controller imports daily, preserves budget and fixes a single pending cycle',async()=>{
+ const f=fixture();
+ f.text='# Daily\n\n'+'~~~TEMPVS\n@Studio = 5h\n+14:00 1h [[Ovidio]]\n+ 1h (40m) [[Seneca]]\n@Personale = 0h\n~~~';
+ await f.daily.syncFile(f.file.path);
+ const id=f.daily.bindingId(f.file.path),records=f.plugin.state.history.filter(h=>h.registerBlock===id);
+ assert.equal(records.length,4);
+ assert.deepEqual(records.map(r=>r.minutes),[30,30,40,20]);
+ const row=records.find(r=>!r.start);
+ await f.daily.updateUnifiedAllocation({...row,id:row.sessionId,file:f.file,index:row.sourceRow,raw:'+ 1h (40m) [[Seneca]]',date:day},'16:00');
+ assert.match(f.text,/\+16:00 40m \(40m\) \[\[Seneca\]\]/);
+ assert.match(f.text,/\+ 20m \(20m\) \[\[Seneca\]\]/);
+ assert.equal(f.plugin.state.history.filter(h=>h.registerBlock===id).length,4);
 });

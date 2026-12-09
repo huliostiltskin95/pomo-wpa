@@ -1,3 +1,10 @@
+## 0.11.0
+
+- Nuova sintassi canonica della daily: `@Studio = 5h`, `+09:00 2h (40m) [[Nota]]`, orario facoltativo, sessioni da 30 minuti lordi per default, orari estesi oltre mezzanotte.
+- Riepilogo delle stime delle note collegate e dei tempi lordi attribuiti nelle daily, senza duplicare le stime nel Markdown.
+- Riordino, alternanza, assegnazioni e split in formato canonico; le daily precedenti conservano la sintassi storica.
+- Guida interna aggiornata e test di regressione.
+
 ## 0.10.0
 
 - Associa più task alla stessa sessione, anche da note diverse della stessa area. Selezionale insieme, riordinale, trasferiscile o rimuovile dal pannello.

@@ -98,7 +98,7 @@ export class DailyBlocks {
    try{new DailyPlannerModal(this,await this.plannerTarget()).open();}
    catch(error){new Notice(error.message);}
   }});
-  this.plugin.addCommand({id:'insert-daily-plan',name:'Inserisci blocco TEMPVS nella nota',editorCallback:editor=>editor.replaceSelection('```TEMPVS\n'+this.plugin.config.areas.map(a=>'@'+a.name+' = 0h').join('\n\n')+'\n```\n')});
+  this.plugin.addCommand({id:'insert-daily-plan',name:'Inserisci blocco TEMPVS nella nota',editorCallback:editor=>editor.replaceSelection('```TEMPVS\n'+this.plugin.state.defaults.simple.areas.map(a=>'@'+a.name+' = 0h').join('\n\n')+'\n```\n')});
   this.plugin.app.workspace.onLayoutReady?.(()=>{
    this.ready=this.initialize().catch(error=>{new Notice('TEMPVS: '+error.message);throw error;});
    this.ready.catch(()=>{});
