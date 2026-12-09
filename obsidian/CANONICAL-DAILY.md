@@ -26,7 +26,9 @@ Una sezione per area, intestazione obbligatoria con budget lordo, senza elenchi.
 - [x] Casi di test per budget, durate, alias, orari estesi e righe malformate (da eseguire).
 - [x] Formattazione canonica per nuove assegnazioni in blocchi canonici e scrittura del riordino manuale/alternanza; rifiuto esplicito di precisione al secondo o parametri non rappresentabili.
 - [ ] Verifica completa di tutte le scritture (split, calendario, migrazione, creazione di nuove daily e casi limite), senza perdita di dati. Non pubblicare prima dei test.
-- [ ] Riepilogo dinamico delle stime delle note linkate, con conteggi aggregati e distinzione fra pianificato e registrato.
+- [x] Lettura diretta delle stime delle note linkate e riepilogo di oggi, totale attribuito nelle daily, residuo da assegnare; non chiamare il totale attribuito tempo svolto.
+- [ ] Verificare anche la distinzione tra tempo attribuito, timer conclusi e registrazioni retrospettive, senza mutare l’autorità della daily.
 - [ ] Protezione delle sessioni già svolte/in corso, vincoli e finestre libere, durata unitaria invariata nel riordino, task condivise e identità.
-- [ ] Guida interna, suggerimenti editor, documentazione e changelog coerenti.
+- [x] Guida interna con esempi canonici e comando di inserimento con tutte le aree a 0h.
+- [ ] Aggiornamento completo dei suggerimenti editor, README e changelog al momento della release.
 - [ ] Test di regressione, round trip, smoke/UI, build e packaging BRAT. Nessuna modifica delle release pubblicate.

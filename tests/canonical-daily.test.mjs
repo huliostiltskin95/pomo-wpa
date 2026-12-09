@@ -57,3 +57,16 @@ test('allocation writer uses an existing canonical area section',()=>{
  const {slots}=parseAreaRegister('@Studio = 5h\n'+planned,areas);
  assert.deepEqual(slots.map(s=>[s.start,s.minutes]),[['09:00',40],['09:40',40]]);
 });
+
+import {dailyLinkedCredits,linkedDailyEstimates} from '../obsidian/daily-estimates.js';
+test('linked estimates are read from the note, aggregate aliases and keep daily credit separate',async()=>{
+ const records=[{minutes:30,linkedNotes:[{path:'Ovidio#I',label:'Ovidio'}]},{minutes:60,linkedNotes:[{path:'Ovidio alias'}]}];
+ const resolve=p=>p.startsWith('Ovidio')?'studio/Ovidio.md':null;
+ const controller={resolveCreditPath:resolve,plugin:{config:{areas},estimates:{totals:()=>new Map([['studio/Ovidio.md',14400]])}},
+  context:async()=>({kind:'estimate',block:{source:'@12h'}})};
+ assert.deepEqual([...dailyLinkedCredits(records,'daily.md',resolve)],[['studio/Ovidio.md',5400]]);
+ const [result]=await linkedDailyEstimates(controller,{file:{path:'daily.md'}},records);
+ assert.deepEqual(result,{path:'studio/Ovidio.md',label:'Ovidio',today:5400,assigned:14400,estimate:43200,remaining:28800,excess:0});
+ controller.context=async()=>({kind:'estimate',block:{source:'@13h'}});
+ assert.equal((await linkedDailyEstimates(controller,{file:{path:'daily.md'}},records))[0].estimate,46800);
+});

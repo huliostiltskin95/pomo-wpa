@@ -14,17 +14,12 @@ const sections=[
     ['Distribuire il lavoro','Pianifica task → Giorno','Programma una parte delle sessioni e scegli un’altra data per le successive. La daily conserva gli orari esatti anche quando la task mostra soltanto la stima.']
   ]],
   ['Programmare il tempo',[
-    ['Prenotare due ore senza nota','10:00 2h','Dalle 10 alle 12. Puoi aggiungere il wikilink in fondo alla riga anche in seguito.'],
-    ['Assegnare tempo senza fissare un orario','30m [[Tucidide]]','Quando decidi l’orario, aggiungilo dove preferisci: 30m [[Tucidide]] 14:00 equivale a 14:00 30m [[Tucidide]].'],
-    ['Indicare inizio e fine','23:30-00:15 [[Storia antica]]','45 minuti lordi. La fascia prosegue oltre mezzanotte.']
-  ]],
-  ['Ripetere una sessione',[
-    ['Usare la stessa durata per tutta l’area','Studio 4h -30m','Otto sessioni da 30 minuti. Nel pannello puoi fissare un orario o collegare una nota. Ogni assegnazione riduce il budget libero della giornata.'],
-    ['Fissare solo l’inizio','Studio 4h -30m\n+08:00 [[Tucidide]]','Una sessione da mezz’ora alle 08:00. Puoi omettere il wikilink e aggiungerlo in seguito.'],
-    ['Suddividere una fascia in parti uguali','Lavoro\n08:00-08:55 x2','Due sessioni da 27 min 30 s, con 22 min 55 s di concentrazione e 4 min 35 s di pausa ciascuna. La seconda inizia alle 08:27:30.'],
-    ['Mantenere una fascia intera','Studio 4h -30m\n09:00-10:10\n15:00-16:00 x1','La prima fascia crea due sessioni da 30 minuti e una da 10. x1 mantiene intera la seconda fascia da un’ora.'],
-    ['Dividere due ore in quattro sessioni','10:00 4x30m [[Tucidide]]','Quattro sessioni consecutive da 30 minuti lordi, ciascuna con 25 minuti di concentrazione e 5 di pausa.'],
-    ['Decidere gli orari in seguito','2x30m [[Platone]]','Due sessioni da mezz’ora da programmare. Per inizi distanti puoi anche scrivere una riga per ogni orario.']
+    ['Definire il budget dell’area','@Studio = 5h','Le attività appartengono all’area soprastante. Il budget non assegnato è disponibile dal pannello.'],
+    ['Prenotare due ore','+09:00 2h [[Ovidio]]','Quattro sessioni consecutive da 30 minuti lordi, dalle 09 alle 11.'],
+    ['Lasciare l’orario in sospeso','+ 1h [[Virgilio]]','Due sessioni da 30 minuti senza orario. Il + rimane obbligatorio.'],
+    ['Personalizzare il ciclo','+11:00 1h30m (40m) [[Seneca]]','Due cicli da 40 minuti e uno da 10, sempre in rapporto 5:1.'],
+    ['Superare mezzanotte','+23:30 2h\n+25:30 30m','La prima attività termina all’01:30 del giorno seguente; +25:30 significa 01:30 della stessa notte.'],
+    ['Collegare una nota','+14:00 1h [[Nota#Sezione|Titolo]]','Il blocco renderizzato mostra stima e tempo lordo nelle daily, senza duplicare la stima nel Markdown.']
   ]],
   ['Daily precedenti',[
     ['Rileggere la vecchia sintassi','- [[Tucidide]] @2h = 4 +10:00','Le daily già scritte continuano a usare le regole originali.']
@@ -35,9 +30,9 @@ export class ParserGuide extends Modal {
     const root=this.contentEl;
     root.addClass('tempvs-parser-guide');
     root.createEl('h2',{text:'Guida alla sintassi TEMPVS'});
-    root.createEl('p',{text:'Apri un solo blocco tempus nella daily. Scrivi il nome dell’area e, se vuoi, il suo budget. Ogni attività appartiene all’area che la precede. Le durate comprendono le pause.'});
-    root.createEl('pre').createEl('code',{text:'```tempus\nStudio 5h\n10:00 2x30m [[Tucidide]]\n1h [[Storia antica]]\n15:00-16:30\n\nPersonale\n18:00 30m [[gestione-personale#Routine serale]]\n```'});
-    root.createEl('p',{text:'Studio ha 3 h 30 min assegnate e 1 h 30 min libere. Puoi cominciare con la sola riga Studio 5h.'});
+    root.createEl('p',{text:'Apri un solo blocco TEMPVS nella daily. Ogni area ha un budget; le righe seguono l’ordine +ORARIO DURATA (CICLO) [[NOTA]], senza elenchi. Le durate comprendono le pause.'});
+    root.createEl('pre').createEl('code',{text:'```tempus\n@Studio = 5h\n+10:00 1h [[Tucidide]]\n+ 1h [[Storia antica]]\n+15:00 1h30m\n\n@Personale = 2h\n+18:00 30m [[gestione-personale#Routine serale]]\n```'});
+    root.createEl('p',{text:'Studio ha 3 h 30 min assegnate e 1 h 30 min libere. Puoi cominciare con la sola riga @Studio = 5h.'});
     for(const [title,examples] of sections){
       root.createEl('h3',{text:title});
       for(const [label,syntax,effect] of examples){
@@ -47,7 +42,7 @@ export class ParserGuide extends Modal {
         details.createEl('p',{text:effect});
       }
     }
-    root.createEl('p',{text:'Nelle sezioni come Studio o Studio 4h la durata predefinita deriva dai minuti di focus nelle impostazioni. Con 25 minuti di focus il ciclo lordo dura 30 minuti. Un valore come -60m vale solo per quell’area e quella daily. xN ha la precedenza. Se la divisione non è esatta, i primi cicli ricevono un secondo in più.'});
+    root.createEl('p',{text:'Nel formato canonico il ciclo predefinito è 30 minuti lordi (25+5). Indica una durata diversa tra parentesi tonde; l’eventuale resto crea una sessione più breve. Il pannello ordina gli orari, la daily mantiene le aree.'});
     root.createEl('p',{text:'Nella nota scegli «Pianifica nota». Puoi collegarla a una sessione con orario, prendere una sessione dal budget libero o inserire una durata diversa. Trovi lo stesso comando nella palette anche per le note senza blocco TEMPVS.'});
     root.createEl('p',{text:'Per attribuire parte di una fascia a un’altra nota, apri la sessione nel pannello e scegli «Dividi qui».'});
   }

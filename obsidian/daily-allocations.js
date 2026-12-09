@@ -68,7 +68,7 @@ export function canonicalPlannerRows(row,area,areas){
  if(row.trim().startsWith('+')){
   try{canonicalRow(row);return row;}catch{/* legacy input may start with + */}
  }
- const parsed=parseAreaRegister(area+' 0h -30m\n'+row,areas);
+ const parsed=parseAreaRegister(area+' 24h -30m\n'+row,areas);
  if(!parsed.slots.length||parsed.warnings?.length)throw Error('Attività non rappresentabile senza ambiguità.');
  return parsed.slots.map(slot=>{
   let start=slot.start,dayOffset=slot.dayOffset;

@@ -316,7 +316,8 @@ export function readableCreditSlots(source,areas,defaults){
  for(let i=0;i<lines.length;i++){
   const line=lines[i];
   if(matchBudgetHeading(line,areas)){heading=line;continue;}
-  if(!line.includes('[['))continue;
+  if(isCanonicalDaily(source)&&line.trim().startsWith('@')){heading='';continue;}
+  if(!line.includes('[[')||isCanonicalDaily(source)&&!heading)continue;
   const group=[line];
   while(i+1<lines.length&&/^\s+-\s*\d/.test(lines[i+1]))group.push(lines[++i]);
   try{

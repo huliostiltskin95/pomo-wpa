@@ -1,6 +1,7 @@
 import {bareSessionRow,membersOf,withMembers,distributeParts} from './shared-sessions.js';
 import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
 import {canonicalSessionLine} from './canonical-session.js';
+import {linkedDailyEstimates} from './daily-estimates.js';
 import {renderTaskList,taskCaption} from './task-ui.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
@@ -97,7 +98,7 @@ export class DailyBlocks {
    try{new DailyPlannerModal(this,await this.plannerTarget()).open();}
    catch(error){new Notice(error.message);}
   }});
-  this.plugin.addCommand({id:'insert-daily-plan',name:'Inserisci blocco TEMPVS nella nota',editorCallback:editor=>editor.replaceSelection('```TEMPVS\n\n```\n')});
+  this.plugin.addCommand({id:'insert-daily-plan',name:'Inserisci blocco TEMPVS nella nota',editorCallback:editor=>editor.replaceSelection('```TEMPVS\n'+this.plugin.config.areas.map(a=>'@'+a.name+' = 0h').join('\n\n')+'\n```\n')});
   this.plugin.app.workspace.onLayoutReady?.(()=>{
    this.ready=this.initialize().catch(error=>{new Notice('TEMPVS: '+error.message);throw error;});
    this.ready.catch(()=>{});
@@ -574,8 +575,10 @@ export class DailyBlocks {
  }
  async syncEstimate(context,path){
   this.applying=true;
+  const previous=this.plugin.estimates?.find(path);
   try{if(context?.kind==='estimate')await this.plugin.estimates?.sync(context);else await this.plugin.estimates?.archive(path);}
   finally{this.applying=false;}
+  if(context?.kind==='estimate'||previous&&!previous.archived)this.refresh();
  }
  syncFile(path,{force=false}={}){return this.queue(async()=>{
   if(this.detached.has(path))return;
@@ -716,9 +719,25 @@ export class DailyBlocks {
   const lines=binding.source.split(/\r?\n/);
   const siblings=records.filter(h=>h.sourceRow===row);
   const interval=Number.isInteger(row)&&dailyInterval(lines[row]);
-  if(!Number.isInteger(row)||siblings.length>1&&!interval)throw Error('Scegli una fascia su una riga individuale.');
+  const canonical=isCanonicalDaily(binding.source);
+  if(!Number.isInteger(row)||siblings.length>1&&!interval&&!canonical)throw Error('Scegli una fascia su una riga individuale.');
   const scope=lines.slice(0,row).reverse().map(line=>matchBudgetHeading(line,this.plugin.state.defaults.simple.areas)).find(Boolean);
   const {rows,cut}=splitRows(session,binding.date,clock,scope?.name.toLowerCase()===session.area.toLowerCase(),Boolean(scope?.plain||scope?.duration||interval?.count));
+  if(canonical){
+   const {start,end}=sessionBounds(session),lengths=[(+cut-+start)/1000,(+end-+cut)/1000];
+   const original=siblings.find(h=>h.sessionId===sessionId);
+   const parts=session.members?distributeParts(session,lengths):null;
+   const byId=new Map(this.plugin.state.sessions.map(s=>[s.id,s]));
+   const replacement=siblings.flatMap(h=>h.sessionId!==sessionId?[canonicalSessionLine(h,byId.get(h.sessionId),binding.date)]:
+    [start,cut].map((from,i)=>canonicalSessionLine({...original,sessionId:i?uid():sessionId,minutes:lengths[i]/60,
+     linkedNotes:i&&!parts?[]:original.linkedNotes,...(parts?{members:parts[i]}:{})},session,binding.date,from)));
+   const at=siblings.findIndex(h=>h.sessionId===sessionId);
+   lines.splice(row,1,...replacement);
+   const source=lines.join('\n');
+   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+   await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
+   return;
+  }
   if(session.members){
    const {start,end}=sessionBounds(session);
    const lengths=[(+cut-+start)/1000,(+end-+cut)/1000],parts=distributeParts(session,lengths);
@@ -996,6 +1015,24 @@ class DailyBlock extends MarkdownRenderChild {
     if(!error)for(const warning of binding?.warnings||[])if(!shown.has(warning))el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
     const legacy=lines.map(line=>matchBudgetHeading(line,areas)).find(heading=>heading?.legacy);
     if(legacy&&!error)el.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
+    if(binding&&!error){
+     const estimates=await linkedDailyEstimates(this.controller,context,rows);
+     if(this.disposed||version!==this.version)return;
+     if(estimates.length){
+      const summary=el.createDiv({cls:'tempvs-linked-estimates'});
+      summary.createEl('h4',{text:'Note collegate · stime e tempo lordo'});
+      for(const item of estimates){
+       const row=summary.createDiv();
+       const link=row.createEl('a',{cls:'internal-link',text:item.label,attr:{href:'#','data-href':item.path}});
+       link.onclick=event=>{event.preventDefault();this.controller.plugin.app.workspace.openLinkText(item.path,this.ctx.sourcePath,event.metaKey||event.ctrlKey).catch(e=>new Notice(e.message));};
+       const duration=readableDuration;
+       const estimate=item.estimate==null?'': ' · Stima '+duration(item.estimate);
+       const residual=item.remaining==null?'': ' · '+(item.excess?'Eccedenza '+duration(item.excess):'Da assegnare '+duration(item.remaining));
+       row.createSpan({text:estimate+' · Oggi '+duration(item.today)+' · Nelle daily '+duration(item.assigned)+residual});
+       if(item.error)row.createEl('small',{cls:'tempvs-muted',text:' · Stima non disponibile: '+item.error});
+      }
+     }
+    }
     return;
    }
    const manual=daySessions(this.controller.plugin.state,context.date,this.controller.bindingId(this.ctx.sourcePath)).filter(s=>s.noteBlockId===this.controller.bindingId(this.ctx.sourcePath));
