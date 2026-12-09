@@ -4,6 +4,7 @@ import {DEFAULTS} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily} from './canonical-daily.js';
+import {isCompactAreaRow,compactAreaSlots} from './compact-area.js';
 
 const quantity='(\\d+(?:[.,]\\d+)?)([hms]?)';
 const time='((?:[01]\\d|2[0-3]):[0-5]\\d)';
@@ -89,7 +90,7 @@ const possibleArea=new RegExp('^(.+?)\\s+[@*]?'+quantity+'$','i');
 export const isAreaRegister=(source,areas)=>isCanonicalDaily(source)||source?.split(/\r?\n/).some(line=>{
  if(isReminder(line))return false;
  const text=expandDailyLine(bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
- return timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
+ return isCompactAreaRow(text)||timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
   (!/[+=]/.test(text)&&!text.startsWith('@')&&possibleArea.test(text));
 });
 export function readableDuration(seconds){
@@ -146,6 +147,17 @@ function parseCanonicalAreaRegister(source,areas){
     budgets.push(budget);continue;
    }
    if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
+   const compactArea=compactAreaSlots(line,areas,index);
+   if(compactArea){
+    if(compactArea.some(slot=>slot.areaId!==budget.areaId))throw Error('L’area della riga deve coincidere con il budget soprastante.');
+    if(precision)throw Error('Usa una riga canonica per un orario con precisione in secondi.');
+    const meta=readMembers(raw);
+    if(meta.members?.length)throw Error('Rimuovi le task associate.');
+    if(meta.locked&&compactArea.length!==1)throw Error('Blocca una singola sessione alla volta.');
+    for(const slot of compactArea)slots.push({...slot,...meta,canonical:true});
+    budget.assigned+=compactArea.reduce((n,slot)=>n+slot.minutes*60,0);
+    continue;
+   }
    const parsed=canonicalRow(line);
    if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
    const linkedNotes=[];
@@ -178,6 +190,8 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
   parent=null;
   const firstSlot=slots.length;
   try{
+   const compactArea=compactAreaSlots(line,areas,index);
+   if(compactArea){slots.push(...compactArea);continue;}
    const interval=dailyInterval(line);
    if(interval){
     if(!budget)throw Error('Indica un’area sopra la fascia oraria.');
@@ -296,6 +310,7 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
  const markedRows=new Set();
  for(const slot of slots){
   const meta=readMembers(rawLines[slot.sourceRow]||'');
+  if(meta.members?.length)throw Error('Le sessioni appartengono soltanto alle aree: rimuovi le task associate.');
   if(meta.members){
    if(markedRows.has(slot.sourceRow))throw Error('Ogni sessione condivisa richiede una riga distinta.');
    markedRows.add(slot.sourceRow);

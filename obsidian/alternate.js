@@ -1,8 +1,7 @@
 // Scheduling uses whole reserved intervals, including breaks. The source order
 // is the tie breaker for equally suitable activities.
 import {formatTime,sessionBounds} from '../core/tempo-core.js';
-import {membersOf,primaryNote,splitCredit,distributeParts} from './shared-sessions.js';
-import {editable,dayRecords,liveTask,sessionLine,replaceSessionRows} from './session-edit.js';
+import {editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
 import {prepareDailyPlan} from './daily-plan.js';
 import {matchCalendarEntry} from './plain-syntax.js';
 
@@ -119,10 +118,10 @@ export function propose(plugin,day,split=true,now=Date.now()){
   const flexible=split&&!row?.canonical&&!fixed&&ms>3600000&&Number.isInteger(ms/60000)&&!s.customBreakMinutes;
   const step=Math.min(60,s.cycleMinutes&&s.cycleMinutes<=60?s.cycleMinutes:Math.max(1,Math.round((plugin.state.defaults.workMinutes||25)*6/5)))*60000;
   const lengths=flexible?Array.from({length:Math.ceil(ms/step)},(_,i)=>Math.min(step,ms-i*step)):[ms];
-  const parts=null;
+
   let pos=+start;
   for(const [i,length] of lengths.entries()){
-   const piece=lengths.length===1?base:{...base,minutes:length/60000,sessionId:i?s.id+'-part-'+(i+1):s.id,...(parts?{members:parts[i]}:{})};
+   const piece=lengths.length===1?base:{...base,minutes:length/60000,sessionId:i?s.id+'-part-'+(i+1):s.id};
    items.push({id:piece.sessionId||s.id,origin:s.id,row:piece,s,start:pos,ms:length,fixed,divided:lengths.length>1,
     keys:activity(piece),ids:[],deps:[],priority:2});
    pos+=length;

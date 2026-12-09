@@ -11,7 +11,6 @@ import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
 import {renderManualEstimates} from './manual-estimates.js';
 import {isLedger} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
-import {movedTarget,moveBlockLinks,archivedLinkResolver} from './moved-links.js';
 import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-estimates.js';
 import {MarkdownRenderChild,Notice,moment} from 'obsidian';
 import {normalizeArchive} from '../core/tempo-simple.js';
@@ -60,26 +59,25 @@ export class DailyBlocks {
    else for(const {view} of this.plugin.app.workspace.getLeavesOfType?.('tempvs-timer')||[]){
     if(file&&view)view.dailyContext=null;
    }
-   if(file?.extension==='md'&&!date){this.schedule(file.path);this.plugin.taskSync?.schedule(file.path);}
+   if(file?.extension==='md'&&!date){this.schedule(file.path);}
   }));
   if(vault?.on){
-   this.plugin.registerEvent(vault.on('modify',file=>{if(file.extension==='md'){this.schedule(file.path);this.plugin.taskSync?.schedule(file.path);}}));
+   this.plugin.registerEvent(vault.on('modify',file=>{if(file.extension==='md'){this.schedule(file.path);}}));
    this.plugin.registerEvent(vault.on('delete',file=>{
-    this.plugin.taskSync?.files.delete(file.path);
+    
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
     if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     const id=this.bindingId(file.path);
-    if(id)this.queue(async()=>{this.plugin.taskSync?.changed(this.bindings[id]?.source,'');applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
+    if(id)this.queue(async()=>{applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
     this.plugin.refresh?.(true);
    }));
    this.plugin.registerEvent(vault.on('delete',file=>{this.plugin.estimates?.archive(file.path).catch(e=>new Notice(e.message));}));
    this.plugin.registerEvent(vault.on('rename',(file,oldPath)=>{
     const newPath=file.path;
-    for(const path of this.plugin.taskSync?.files.keys()||[])if(path===oldPath||path.startsWith(oldPath+'/')){this.plugin.taskSync.files.delete(path);this.plugin.taskSync.schedule(newPath+path.slice(oldPath.length));}
     this.queue(()=>this.moveReferences(oldPath,newPath)).catch(e=>new Notice('TEMPVS: '+e.message));
    }));
   }
-  if(vault?.on)this.plugin.registerEvent(vault.on('create',file=>{if(file.extension==='md'){this.schedule(file.path);this.plugin.taskSync?.schedule(file.path);this.queue(()=>this.syncLedgers()).catch(error=>new Notice(error.message));}}));
+  if(vault?.on)this.plugin.registerEvent(vault.on('create',file=>{if(file.extension==='md'){this.schedule(file.path);this.queue(()=>this.syncLedgers()).catch(error=>new Notice(error.message));}}));
   const cache=this.plugin.app.metadataCache;
   if(cache?.on){
    for(const event of ['changed','deleted','resolved']){
@@ -135,6 +133,7 @@ export class DailyBlocks {
  writeAllocation(allocation,respectBudget=false){return this.writeAllocations([allocation],respectBudget);}
  async writeAllocations(rows,respectBudget=false,transform){
   await this.ready;
+  if(rows.some(row=>row.note||row.notes?.length||row.members?.length))throw Error('Le sessioni appartengono soltanto alle aree.');
   const allocation=rows[0];
   if(!allocation||rows.some(r=>r.date!==allocation.date))throw Error('Usa una giornata per operazione.');
   const areas=this.plugin.state.defaults.simple.areas;
@@ -359,50 +358,17 @@ export class DailyBlocks {
   catch(error){this.schedule(file.path);new Notice('Riga salvata. Sincronizzazione TEMPVS: '+error.message);}
  }
  async moveReferences(oldPath,newPath){
-  const plugin=this.plugin,cache=plugin.app.metadataCache;
-  const resolve=(path,source)=>cache?.getFirstLinkpathDest?.(path,source);
-  const move=(path,source='')=>movedTarget(path,oldPath,newPath,source,resolve);
+  const plugin=this.plugin;
   const relocated=path=>path===oldPath||path.startsWith(oldPath+'/')?newPath+path.slice(oldPath.length):path;
   for(const path of [...this.partialDays.keys()])if(relocated(path)!==path){this.partialDays.delete(path);this.schedule(relocated(path));}
-  return this.rewriteReferences(move,relocated);
- }
- async rewriteReferences(move,relocated=path=>path){
-  const plugin=this.plugin;
-  const bindings=Object.entries(this.bindings);
-  const affected=bindings.filter(([,b])=>typeof b.source==='string'&&moveBlockLinks(b.source,p=>move(p,b.path))!==b.source);
-  const notes=(plugin.estimates?.notes||[]).filter(n=>n.vault===plugin.estimates.vault&&relocated(n.path)!==n.path);
-  const records=[...plugin.state.sessions,...(plugin.state.history||[])];
-  const sourceOf=r=>this.bindings[r.noteBlockId]?.path||'';
-  const changes=records.filter(r=>[...(r.members||[]),...(r.linkedNotes||[])].some(n=>move(n.path,sourceOf(r))!==n.path));
-  const allocations=(plugin.allocations||[]).map(entry=>{
-   if(!entry.note)return entry;
-   const path=move(entry.note.path);
-   return path===entry.note.path?entry:{...entry,note:{...entry.note,path}};
-  });
-  const allocationsChanged=allocations.some((entry,index)=>entry!==plugin.allocations[index]);
-  if(!allocationsChanged&&!affected.length&&!notes.length&&!changes.length&&!bindings.some(([,b])=>relocated(b.path)!==b.path))return;
+  const notes=(plugin.estimates?.notes||[]).filter(n=>relocated(n.path)!==n.path);
+  const bindings=Object.values(this.bindings).filter(b=>relocated(b.path)!==b.path);
+  if(!notes.length&&!bindings.length)return;
   this.applying=true;
-  try{
-   await plugin.change(()=>{
-    if(allocationsChanged)plugin.allocations=allocations;
-    for(const r of changes)for(const n of [...(r.members||[]),...(r.linkedNotes||[])]){
-     const path=move(n.path,sourceOf(r));
-     if(n.path===n.label)n.label=path;
-     n.path=path;
-    }
-    for(const n of notes){n.path=relocated(n.path);n.title=n.path.split('/').pop().replace(/\.md$/i,'');}
-    for(const [,b] of bindings)b.path=relocated(b.path);
-   });
-   for(const [id,b] of affected){
-    const context=await this.context(b.path);
-    if(!context||context.kind)continue;
-    const original=context.block.source,next=moveBlockLinks(original,p=>move(p,b.path));
-    if(original!==next)await this.writeSource(context.file,id,original,next,context.block.lineStart);
-    if(b.source===original||moveBlockLinks(b.source,p=>move(p,b.path))===next)b.source=next;
-    this.schedule(b.path);
-   }
-   if(affected.length)await plugin.persist();
-  }finally{this.applying=false;this.refresh();}
+  try{await plugin.change(()=>{
+   for(const n of notes){n.path=relocated(n.path);n.title=n.path.split('/').pop().replace(/\.md$/i,'');}
+   for(const b of bindings)b.path=relocated(b.path);
+  });}finally{this.applying=false;this.refresh();}
  }
  queue(work){const result=this.chain.catch(()=>{}).then(()=>{if(this.destroyed)throw Error('TEMPVS non è attivo.');return work();});this.chain=result;return result;}
  refresh(path){for(const child of this.children)if(!path||child.ctx.sourcePath===path)child.refresh();}
@@ -438,22 +404,16 @@ export class DailyBlocks {
   this.indexing=true;
   this.unreadDays=new Set();
   const files=this.plugin.app.vault.getMarkdownFiles();
-  const estimates=this.plugin.estimates;
-  const move=archivedLinkResolver(files,estimates?.notes||[],estimates?.vault||'');
-  await this.queue(()=>this.rewriteReferences(move));
   for(const file of files){
    if(this.destroyed)return;
    let markdown;
    try{markdown=await this.readMarkdown(file);}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);continue;}
-   this.plugin.taskSync?.index(file.path,markdown);
+   
    if(!/tempvs|tempus/i.test(markdown))continue;
    if(findDailyBlocks(markdown).some(block=>isLedger(block.source)))this.ledgerVersions.set(file.path,null);
-   try{if(/tempvs-assegnazioni/i.test(markdown))await this.migrateAllocationBlock(file);}
-   catch(error){new Notice('TEMPVS: blocco precedente conservato in '+file.path+'. '+error.message);}
    try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.partialDays.has(file.path)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
   }
   this.indexing=false;
-  for(const [path,tasks] of this.plugin.taskSync?.files||[])if(tasks.some(t=>t.day||t.id&&t.seconds!=null))this.plugin.taskSync.schedule(path);
   await this.plugin.persist?.();
   await this.syncLedgers();
   this.plugin.refresh?.(true);
@@ -575,7 +535,7 @@ export class DailyBlocks {
     try{await this.plugin.change(()=>{
      const removeIds=this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id);
      applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds});
-     this.plugin.taskSync?.changed(this.bindings[id]?.source,'');
+     
      delete this.bindings[id];
     });}finally{this.applying=false;}
    }
@@ -679,7 +639,7 @@ export class DailyBlocks {
     throw error;
    }
   }finally{this.applying=false;this.refresh(prepared.file.path);}
-  this.plugin.taskSync?.changed(previousBinding?.source,canonical);
+  
   this.partialDays.delete(prepared.file.path);
   await this.syncLedgers();
   return canonical;

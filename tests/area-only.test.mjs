@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canonicalRow,canonicalSlots,formatCanonicalRow,canonicalBudget} from '../obsidian/canonical-daily.js';
 import {parseManualEstimates} from '../obsidian/manual-estimates.js';
+import {compactAreaSlots} from '../obsidian/compact-area.js';
 const areas=[{id:'study',name:'Studio'},{id:'work',name:'Lavoro'}];
 test('budget and canonical daily remain unchanged except note references',()=>{
  assert.equal(canonicalBudget('@Studio = 5h').value,'300');
@@ -20,4 +21,10 @@ test('manual estimates never imply actual time',()=>{
  assert.equal(parseManualEstimates('T: 0/7h @Studio',areas)[0].actual,0);
  assert.equal(parseManualEstimates('T: 30m/2h @Studio',areas)[0].actual,1800);
  assert.throws(()=>parseManualEstimates('T: 0h @Studio',areas));
+});
+test('compact duration is per session and accepts explicit, consecutive or absent starts',()=>{
+ assert.deepEqual(compactAreaSlots('- 30m = 3 +09:00 @Studio',areas,0).map(x=>[x.start,x.minutes]),[['09:00',30],['09:30',30],['10:00',30]]);
+ assert.deepEqual(compactAreaSlots('- 30m = 3 +09:00 +14:00 +17:00 @Studio',areas,0).map(x=>x.start),['09:00','14:00','17:00']);
+ assert.equal(compactAreaSlots('- 30m = 4 @Studio',areas,0).filter(x=>x.start===null).length,4);
+ assert.equal(compactAreaSlots('- 30m = 3 +23:30 @Studio',areas,0)[1].dayOffset,1);
 });

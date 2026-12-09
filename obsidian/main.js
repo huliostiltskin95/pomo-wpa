@@ -387,7 +387,7 @@ class TempvsView extends ItemView {
       record,
       start:record.start ? new Date((record.date||this.day)+'T'+record.start).getTime() : Infinity
     }));
-    for(const group of groupSessions(sessions,plugin.estimates?.notes||[])){
+    for(const group of groupSessions(sessions)){
       timeline.push({group,start:+sessionBounds(group.sessions[0]).start});
     }
     timeline.sort((a,b)=>a.start-b.start);

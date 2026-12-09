@@ -3,6 +3,7 @@ const sections=[
  ['Budget per area','@Studio = 5h','Budget lordo della giornata.'],
  ['Sessioni consecutive','+09:00 2h','Quattro sessioni da 30 minuti (25+5).'],
  ['Senza orario','+ 1h','Due sessioni da programmare in seguito.'],
+ ['Ripetizioni esplicite','- 30m = 3 +09:00 @Studio','Tre sessioni da 30 minuti. Puoi indicare più inizi distinti oppure ometterli.'],
  ['Ciclo personalizzato','+11:00 1h30m (40m)','Due cicli di 40 minuti e uno di 10, sempre in rapporto 5:1.'],
  ['Dopo mezzanotte','+23:30 2h\n+25:30 30m','25:30 indica l’01:30 del giorno seguente.'],
  ['Stima in una nota','T: 7h @Studio','Non riserva né contabilizza sessioni.'],
