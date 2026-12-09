@@ -1,25 +1,11 @@
 // Scheduling uses whole reserved intervals, including breaks. The source order
 // is the tie breaker for equally suitable activities.
 import {formatTime,sessionBounds} from '../core/tempo-core.js';
-import {membersOf,primaryNote,splitCredit,distributeParts} from './shared-sessions.js';
-import {editable,dayRecords,liveTask,sessionLine,replaceSessionRows} from './session-edit.js';
+import {editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
 import {prepareDailyPlan} from './daily-plan.js';
 import {matchCalendarEntry} from './plain-syntax.js';
 
-function activity(row,gross,resolve){
- const weights=new Map();
- const add=(path,seconds)=>{
-  if(!path||!seconds)return;
-  const file=resolve(path.split('#')[0]).toLowerCase().replace(/\.md$/,'');
-  weights.set(file,(weights.get(file)||0)+seconds);
- };
- const {shares,residual}=splitCredit(gross,membersOf(row));
- for(const m of shares)add(m.path,m.share);
- add(primaryNote(row)?.path,residual);
- if(!weights.size)return ['@'+row.area];
- const max=Math.max(...weights.values());
- return [...weights].filter(([,v])=>v>=max/2).map(([k])=>k).sort();
-}
+function activity(row){return ['@'+(row.area||row.title||row.areaId)];}
 function intersection(a,b){return a.some(x=>b.includes(x));}
 function mustPrecede(a,b){return intersection(a.ids,b.deps);}
 function advance(streak,item){
@@ -128,19 +114,16 @@ export function propose(plugin,day,split=true,now=Date.now()){
   if(!row&&s.date!==day)continue;
   const {start,end}=sessionBounds(s),ms=+end-+start;
   const fixed=!row||!editable(row,s,now)||row.locked||calendar.some(([a,z])=>+start<z&&+end>a);
-  const base=row||s,tasks=membersOf(base).map(m=>liveTask(plugin,m)).filter(Boolean);
+  const base=row||s;
   const flexible=split&&!row?.canonical&&!fixed&&ms>3600000&&Number.isInteger(ms/60000)&&!s.customBreakMinutes;
   const step=Math.min(60,s.cycleMinutes&&s.cycleMinutes<=60?s.cycleMinutes:Math.max(1,Math.round((plugin.state.defaults.workMinutes||25)*6/5)))*60000;
   const lengths=flexible?Array.from({length:Math.ceil(ms/step)},(_,i)=>Math.min(step,ms-i*step)):[ms];
-  const parts=lengths.length>1&&membersOf(base).length?distributeParts(base,lengths.map(x=>x/1000)):null;
+
   let pos=+start;
   for(const [i,length] of lengths.entries()){
-   const piece=lengths.length===1?base:{...base,minutes:length/60000,sessionId:i?s.id+'-part-'+(i+1):s.id,...(parts?{members:parts[i]}:{})};
-   const relevant=parts?membersOf(piece).map(m=>liveTask(plugin,m)).filter(Boolean):tasks;
+   const piece=lengths.length===1?base:{...base,minutes:length/60000,sessionId:i?s.id+'-part-'+(i+1):s.id};
    items.push({id:piece.sessionId||s.id,origin:s.id,row:piece,s,start:pos,ms:length,fixed,divided:lengths.length>1,
-    keys:activity(piece,Math.round(length/1000),path=>plugin.daily.resolveCreditPath?.(path,b.path)||path),
-    ids:relevant.flatMap(t=>t.taskId?[t.taskId]:[]),deps:relevant.flatMap(t=>t.depends||[]),
-    priority:relevant.length?Math.max(...relevant.map(t=>t.priority)):2});
+    keys:activity(piece),ids:[],deps:[],priority:2});
    pos+=length;
   }
  }

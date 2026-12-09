@@ -1,3 +1,15 @@
+## 1.0.0 — Pianificazione per aree
+
+**Modifica incompatibile:** non è prevista la migrazione delle associazioni storiche.
+
+- Le sessioni della daily appartengono esclusivamente alle aree, senza note o task.
+- Sintassi canonica invariata al netto dei collegamenti: `@Studio = 5h`, `+09:00 2h (40m)`, `+ 1h`; disponibile anche `- 30m = 3 +09:00 @Studio` con più orari o nessuno.
+- Stime indipendenti: `T: 7h @Studio`. Consuntivo manuale facoltativo: `T: 8/7h @Studio`; nessuna riscrittura automatica dalle daily.
+- Alternanza per area; comandi di associazione e suggerimenti task rimossi.
+- Timer, calendario, riordino e interfaccia e-ink conservati nel codice.
+
+**Verifica di questa release:** compilazione e suite mirata alle nuove regole e al core. La suite storica di attribuzione alle note e il collaudo UI integrale non sono stati completati per questa major release; residui di codice legacy possono ancora essere presenti.
+
 ## 0.11.1
 
 - Conserva secondi e millisecondi di avvio immediato del timer in metadati interni: la sintassi visibile resta `+HH:MM`.

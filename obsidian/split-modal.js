@@ -16,7 +16,7 @@ export class SplitSessionModal extends Modal {
     const input=label.createEl('input',{attr:{type:'time'}});
     const now=Date.now();
     input.value=formatTime(new Date(now>=+start+60000&&now<+end?now:(+start + +end)/2));
-    this.contentEl.createEl('p',{text:'La prima parte conserva la nota. Puoi collegare la seconda dal pannello.'});
+    this.contentEl.createEl('p',{text:'Entrambe le parti restano nella stessa area.'});
     const submit=this.contentEl.createEl('button',{text:'Dividi'});
     submit.addEventListener('click',async()=>{
       submit.disabled=true;

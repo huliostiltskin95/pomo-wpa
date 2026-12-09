@@ -177,6 +177,9 @@ function correctNoteWork(previous,seconds){
 }
 export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  if(!validDay(date))throw Error('Data non valida.');
+ for(const [index,line] of source.split(/\r?\n/).entries()){
+  if(!isReminder(line)&&/\[\[/.test(line))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
+ }
  const areas=state.defaults.simple.areas;
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
@@ -201,8 +204,7 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
   if(!existing)existing=state.sessions.find(s=>!claimed.has(s.id)&&!s.manualSuperseded&&!s.dailyRetired&&!foreign(s)&&exact(s));
   if(existing&&foreign(existing))throw Error('Una sessione appartiene già a un altro blocco TEMPVS.');
   if(existing&&claimed.has(existing.id))throw Error('La stessa sessione compare due volte nel blocco.');
-  const legacy=existing?.linkedNotes===undefined&&state.defaults.simple.noteEstimates?.[existing?.noteEstimateId];
-  if(legacy&&!request.linkedNotes.length)request.linkedNotes=[{path:legacy.path,label:legacy.title}];
+  request.linkedNotes=[];
   const samePause=existing&&(!request.cycleMinutes||request.rangeSession||request.cycleMinutes===existing.cycleMinutes)&&(request.focusMinutes===undefined||request.focusMinutes===existing.workMinutes)&&(request.customBreakMinutes===undefined||request.customBreakMinutes===existing.customBreakMinutes);
   const correction=elapsed&&(!existing||!exact(existing)||!samePause||changes.changedRows.has(request.sourceRow)||changes.addedRows.has(request.sourceRow));
   if(existing&&isLocked(existing,now)&&!correction&&exact(existing)&&samePause){candidates.push({...existing,noteBlockId:blockId,linkedNotes:request.linkedNotes,noteEstimateId:undefined});claimed.add(existing.id);continue;}
