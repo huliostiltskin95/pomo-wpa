@@ -242,3 +242,76 @@
 .tempvs-session-tasks:not([open]) > :not(summary) { display: none; }
 .tempvs-session-group:has(> .tempvs-session-tasks) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .tempvs-session-group > .tempvs-session-tasks { min-width: 0; grid-column: 1 / -1; grid-row: 2; }
+
+/* Immersive break is an in-window overlay, independent of the timer leaf. */
+.tempvs-immersive-break {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+  background: var(--background-primary, #fff);
+  color: var(--text-normal, #222);
+  isolation: isolate;
+}
+.tempvs-immersive-content {
+  width: min(100%, 38rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.tempvs-immersive-title {
+  font-size: clamp(1.6rem, 5vw, 2.5rem);
+  letter-spacing: .22em;
+  font-weight: 600;
+  margin: 0;
+}
+.tempvs-immersive-clock {
+  font-size: clamp(4rem, 15vw, 9rem);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-monospace, monospace);
+  font-weight: 600;
+}
+.tempvs-immersive-progress,.tempvs-immersive-hold {
+  width: min(100%, 21rem);
+  height: 6px;
+  border: 0;
+  border-radius: 0;
+  accent-color: var(--interactive-accent, #666);
+}
+.tempvs-immersive-prompt { font-size: 1.15rem; margin: 12px 0 0; }
+.tempvs-immersive-hint,.tempvs-immersive-instruction { color: var(--text-muted, #666); font-size: var(--font-ui-small, 14px); margin: 0; }
+.tempvs-immersive-exit {
+  margin-top: 20px;
+  min-height: 44px;
+  padding: 10px 24px;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tempvs-immersive-exit:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
+.tempvs-immersive-hold { width: min(100%, 11rem); visibility: hidden; }
+.tempvs-immersive-break.is-holding .tempvs-immersive-hold { visibility: visible; }
+.tempvs-immersive-eink, .tempvs-immersive-eink * {
+  animation: none !important;
+  transition: none !important;
+  box-shadow: none !important;
+}
+.tempvs-immersive-eink { background: #fff; color: #000; }
+.tempvs-immersive-eink .tempvs-immersive-hint,.tempvs-immersive-eink .tempvs-immersive-instruction { color: #000; }
+.tempvs-immersive-eink .tempvs-immersive-exit { color: #000; background: #fff; border: 2px solid #000; }
+.tempvs-immersive-eink progress { accent-color: #000; }
+@media (max-height: 480px) {
+  .tempvs-immersive-content { gap: 6px; }
+  .tempvs-immersive-clock { font-size: clamp(3rem, 15vh, 5rem); }
+  .tempvs-immersive-exit { margin-top: 4px; }
+}

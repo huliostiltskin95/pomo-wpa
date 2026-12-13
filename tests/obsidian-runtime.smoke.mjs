@@ -522,3 +522,12 @@ test('retrospective runtime 1.0: timer boundary, unobserved slots, rename and re
  assert.match(note.text,/C: 30m @Studio/);
  await p.onunload();
 });
+
+test('immersive settings runtime: new install, existing data and persisted dismissal',async()=>{
+ const fresh=mockPlugin(false),p=new fresh.PluginClass();await p.onload();
+ assert.equal(p.breakSettings.enabled,true);assert.equal(p.breakSettings.holdSeconds,3);
+ p.breakSettings.dismissed='test-key';await p.persist();await p.onunload();
+ const again=new fresh.PluginClass();await again.onload();assert.equal(again.breakSettings.dismissed,'test-key');await again.onunload();
+ const old=mockPlugin(true),existing=new old.PluginClass();await existing.saveData({format:2,defaults:{workMinutes:25}});
+ await existing.onload();assert.equal(existing.breakSettings.enabled,false);await existing.onunload();
+});

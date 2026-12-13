@@ -1,3 +1,4 @@
+import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
 import {dayRecords,memberEdit,editable} from './session-edit.js';
 import {orderControls} from './order-ui.js';
@@ -545,6 +546,19 @@ class TempvsSettings extends PluginSettingTab {
           if(!ok)new Notice("Audio non disponibile: controlla il volume e riprova toccando Riproduci.");
         });
       }));
+    const immersive=section("Pausa immersiva");
+    new Setting(immersive).setName("Attiva pausa immersiva").setDesc("All'inizio della pausa, PAVSA copre la finestra di Obsidian. Per tornare alle note occorre una pressione prolungata; il timer prosegue.")
+      .addToggle(t=>t.setValue(this.plugin.breakSettings.enabled).onChange(async value=>{
+        this.plugin.breakSettings.enabled=value;this.plugin.refresh(true);await this.plugin.persist();
+      }));
+    new Setting(immersive).setName("Durata della pressione prolungata")
+      .addDropdown(d=>d.addOptions(Object.fromEntries(Array.from({length:10},(_,i)=>[String(i+1),(i+1)+" s"])))
+        .setValue(String(this.plugin.breakSettings.holdSeconds)).onChange(async value=>{
+          this.plugin.breakOverlay.cancel();this.plugin.breakSettings.holdSeconds=Number(value);this.plugin.refresh();await this.plugin.persist();
+        }));
+    new Setting(immersive).setName("Mostra barra di avanzamento").addToggle(t=>t.setValue(this.plugin.breakSettings.showProgress).onChange(async value=>{
+      this.plugin.breakSettings.showProgress=value;this.plugin.refresh();await this.plugin.persist();
+    }));
     const calendars=section("Google Calendar");
     calendars.createEl("p",{text:"Aggiungi l’indirizzo iCal di ogni calendario da leggere su questo dispositivo. TEMPVS aggiorna le daily esistenti dal "+this.plugin.calendar.since+" ogni 15 minuti con Obsidian aperto."});
     for(const raw of this.plugin.calendar.urls){
@@ -656,6 +670,7 @@ export default class TempvsPlugin extends Plugin {
       this.audioVolume=data?.audio?.volume!==undefined&&Number.isFinite(savedVolume)
         ? Math.max(0,Math.min(100,Math.round(savedVolume))) : 25;
       this.chimeEnabled=data?.notifications?.sound!==false;
+      this.breakSettings=normalizeBreakSettings(data?.immersiveBreak,!data||Object.keys(data).length===0);
     } catch (error) {
       new Notice("TEMPVS: dati non validi, archivio lasciato intatto. " + error.message, 10000);
       throw error;
@@ -668,6 +683,9 @@ export default class TempvsPlugin extends Plugin {
     this.einkHidden=document.hidden;
     this.ambient=new TempoAmbientAudio(()=>this.refreshAudioControls());
     this.chime=new FocusEndChime();
+    this.breakOverlay=new ImmersiveBreak(this.breakSettings,()=>{
+      this.updateClock();this.persist().catch(e=>new Notice('TEMPVS: '+e.message));
+    });
     this.lastTick = Date.now();
     this.lastSave = Date.now();
     // Establish the starting phase without issuing a notification on plugin reload.
@@ -719,6 +737,7 @@ export default class TempvsPlugin extends Plugin {
     this.registerDomEvent(document, "touchstart", armChime);
     this.registerDomEvent(document, "keydown", armChime);
     this.registerDomEvent(document, "visibilitychange", () => {
+      this.syncBreak();
       if(this.eink){
         this.record();
         this.einkHidden=document.hidden;
@@ -760,7 +779,7 @@ export default class TempvsPlugin extends Plugin {
   updateClock(){
     if(this.clockStopped)return;
     const visible=this.eink?this.visibleTimers():[];
-    const active=this.eink&&visible.length?this.active():null;
+    const active=this.eink&&(visible.length||this.breakOverlay?.visible)?this.active():null;
     const mode=!this.eink?"regular":active&&!active.paused?"digits":"off";
     if(mode!==this.clockMode){
       if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
@@ -769,7 +788,8 @@ export default class TempvsPlugin extends Plugin {
       if(mode==="regular")this.clockHandle=window.setInterval(()=>this.tick(),1000);
       if(mode==="digits")this.clockHandle=window.setInterval(()=>{
         const views=this.visibleTimers(),session=this.active();
-        if(!views.length||!session||session.paused){this.updateClock();return;}
+        this.syncBreak(session);
+        if((!views.length&&!this.breakOverlay?.visible)||!session||session.paused){this.updateClock();return;}
         const digits=mmss(getPhase(session).remaining);
         for(const view of views){
           const clock=view.containerEl.querySelector(".tempvs-clock");
@@ -890,7 +910,9 @@ export default class TempvsPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
   }
   openSettings() { this.app.setting?.open(); this.app.setting?.openTabById(this.manifest.id); }
+  syncBreak(session=this.active(),phase=session?getPhase(session):null){this.breakOverlay?.sync(session,phase,this.eink);}
   refresh(full = false) {
+    this.syncBreak();
     this.updateClock();
     this.scheduleBoundary();
     if(this.pendingCompletions?.size&&!this.completing&&Date.now()-(this.completionRetry||0)>15000){this.completionRetry=Date.now();this.queueCompleted(new Map());}
@@ -966,7 +988,7 @@ export default class TempvsPlugin extends Plugin {
     }
     const data=JSON.parse(JSON.stringify({format:2,defaults,calendarSince:this.calendar.since,timerFlags:this.timerFlags,noteFlags:this.noteFlags,
       ui:{compact:this.compact,layout:this.layout,timerStyle:this.timerStyle,clockSize:this.clockSize},
-      audio:{kind:this.audioKind,volume:this.audioVolume},notifications:{sound:this.chimeEnabled}}));
+      audio:{kind:this.audioKind,volume:this.audioVolume},notifications:{sound:this.chimeEnabled},immersiveBreak:this.breakSettings}));
     const write=this.writeChain.catch(()=>{}).then(()=>this.saveData(data));
     this.writeChain=write;
     await write;
@@ -1099,6 +1121,7 @@ export default class TempvsPlugin extends Plugin {
   }
   async onunload() {
     this.clockStopped=true;
+    this.breakOverlay?.destroy();
     window.clearTimeout(this.calendarDebounce);
     if(this.calendarInterval)window.clearInterval(this.calendarInterval);
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);

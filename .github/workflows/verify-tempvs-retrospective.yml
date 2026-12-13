@@ -15,13 +15,18 @@ jobs:
           node-version: '22'
       - run: npm install --no-package-lock
       - name: Targeted acceptance and 1.0 release regression suite
-        run: node --test tests/retrospective-v1.test.mjs tests/area-only.test.mjs tests/gross-ratio.test.mjs tests/google-calendar.test.mjs tests/tempo-core.test.js tests/tempo-audio.test.js tests/tempo-chime.test.mjs tests/ambient-prearm.test.mjs
+        run: node --test tests/retrospective-v1.test.mjs tests/immersive-break.test.mjs tests/area-only.test.mjs tests/gross-ratio.test.mjs tests/google-calendar.test.mjs tests/tempo-core.test.js tests/tempo-audio.test.js tests/tempo-chime.test.mjs tests/ambient-prearm.test.mjs
       - name: Build plugin
         run: npm run build:obsidian
       - name: Type check
         run: npm run typecheck
-      - name: Retrospective runtime integration
-        run: node --test --test-name-pattern='retrospective runtime 1.0' tests/obsidian-runtime.smoke.mjs
+      - name: Runtime integration
+        run: node --test --test-name-pattern='retrospective runtime 1.0|immersive settings runtime' tests/obsidian-runtime.smoke.mjs
+      - name: Immersive browser integration
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+          node tests/immersive-break.e2e.mjs
   historical:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,53 @@
+import {chromium} from 'playwright';
+import {buildSync} from 'esbuild';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const bundle=buildSync({entryPoints:['obsidian/immersive-break.js'],bundle:true,format:'iife',globalName:'BreakUI',write:false}).outputFiles[0].text;
+const browser=await chromium.launch({headless:true});
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+ await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><button id="notes">Nota</button>');
+ await page.addStyleTag({content:readFileSync('obsidian/styles.css','utf8')});
+ await page.addScriptTag({content:bundle});
+ await page.evaluate(()=>{
+  window.settings=BreakUI.normalizeBreakSettings({enabled:true,holdSeconds:1});
+  window.session={id:'a',title:'Studio',area:'Studio',date:'2026-12-10',start:'09:00',end:'09:30',workMinutes:25,breakEnabled:true};
+  window.phase={kind:'break',start:new Date('2026-12-10T09:25:00'),end:new Date('2026-12-10T09:30:00')};
+  window.dismissals=0;window.view=new BreakUI.ImmersiveBreak(settings,()=>dismissals++);
+  window.render=(eink=false,now=+phase.start+60000)=>view.sync(session,phase,eink,now);
+  document.getElementById('notes').focus();render();
+ });
+ const overlay=page.getByRole('dialog',{name:'PAVSA'}),exit=page.getByRole('button',{name:'Torna alle note'});
+ await overlay.waitFor();const bounds=await overlay.boundingBox();
+ assert.equal(bounds.x,0);assert.equal(bounds.y,0);assert.equal(bounds.width,390);assert.equal(bounds.height,844);
+ assert.equal(await page.locator('.tempvs-immersive-clock').textContent(),'04:00');
+ await page.keyboard.press('Escape');assert.equal(await overlay.count(),1);
+ await page.mouse.click(10,10);assert.equal(await overlay.count(),1);
+ await exit.click();assert.equal(await overlay.count(),1);
+ const button=await exit.boundingBox(),x=button.x+button.width/2,y=button.y+button.height/2;
+ await page.mouse.move(x,y);await page.mouse.down();await page.waitForTimeout(300);await page.mouse.up();
+ assert.equal(await overlay.count(),1);assert.equal(await page.locator('.tempvs-immersive-hold').evaluate(el=>el.value),0);
+ await page.mouse.move(x,y);await page.mouse.down();await page.waitForTimeout(1100);await page.mouse.up();
+ assert.equal(await overlay.count(),0);assert.equal(await page.evaluate(()=>dismissals),1);
+ await page.evaluate(()=>{view.destroy();window.view=new BreakUI.ImmersiveBreak(settings,()=>dismissals++);render();});
+ assert.equal(await overlay.count(),0); // dismissal survives restart of view
+ await page.evaluate(()=>{session={...session,start:'10:00',end:'10:30'};phase={kind:'break',start:new Date('2026-12-10T10:25:00'),end:new Date('2026-12-10T10:30:00')};render();});
+ await overlay.waitFor();
+ await page.keyboard.down('Space');await page.waitForTimeout(200);await page.keyboard.up('Space');assert.equal(await overlay.count(),1);
+ await page.keyboard.down('Enter');await page.waitForTimeout(1100);await page.keyboard.up('Enter');assert.equal(await overlay.count(),0);
+ await page.evaluate(()=>{session={...session,start:'11:00',end:'11:30'};phase={kind:'break',start:new Date('2026-12-10T11:25:00'),end:new Date('2026-12-10T11:30:00')};render(true);});
+ await overlay.waitFor();assert.equal(await overlay.evaluate(el=>el.classList.contains('tempvs-immersive-eink')),true);
+ const cdp=await page.context().newCDPSession(page);
+ const touch=await exit.boundingBox(),tx=touch.x+touch.width/2,ty=touch.y+touch.height/2;
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:tx,y:ty}]});await page.waitForTimeout(1100);
+ await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ assert.equal(await overlay.count(),0);assert.equal(await page.evaluate(()=>dismissals),3);
+ await page.evaluate(()=>{session={...session,start:'12:00',end:'12:30'};phase={kind:'break',start:new Date('2026-12-10T12:25:00'),end:new Date('2026-12-10T12:30:00')};render();});
+ await overlay.waitFor();await page.evaluate(()=>render(false,+phase.end));assert.equal(await overlay.count(),0);
+ await page.evaluate(()=>render());await overlay.waitFor();
+ await page.evaluate(()=>{settings.enabled=false;render();});assert.equal(await overlay.count(),0);
+ await page.evaluate(()=>{settings.enabled=true;settings.showProgress=false;render();});
+ await overlay.waitFor();assert.equal(await page.locator('.tempvs-immersive-progress').evaluate(el=>el.hidden),true);
+ await page.evaluate(()=>view.destroy());assert.equal(await overlay.count(),0);
+ console.log('Immersive browser: full viewport, accidental click, Escape, interrupted and completed mouse/keyboard/touch hold, restart, next break, e-ink, expiry, settings and unload passed.');
+}finally{await browser.close();}
