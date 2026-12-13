@@ -1,10 +1,8 @@
 name: TEMPVS coordinated build and release
 on:
-  pull_request:
+  # Legacy PWA release: explicit v-prefixed tags only; normal Obsidian
+  # releases are handled exclusively by release-tempvs-brat.yml.
   push:
-    branches:
-      - main
-      - feature/coordinated-release-phase4
     tags:
       - 'v*'
   workflow_dispatch:

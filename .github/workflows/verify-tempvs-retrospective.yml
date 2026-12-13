@@ -1,7 +1,9 @@
 name: Verify TEMPVS development
 on:
   push:
-    branches: ['feature/tempvs-1.1-retrospective']
+    branches: [main, 'feature/tempvs-1.1-retrospective']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,7 +46,7 @@ jobs:
       - run: node tests/immersive-break.e2e.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: tempvs-1.1.0-preview
+          name: tempvs-obsidian-preview
           path: |
             obsidian/dist/main.js
             obsidian/dist/manifest.json
