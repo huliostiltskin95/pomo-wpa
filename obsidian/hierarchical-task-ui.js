@@ -1,5 +1,5 @@
 import {Modal,Notice} from 'obsidian';
-import {parseHierarchy,proportionalShares,proposeTaskPlan} from './hierarchical-planning.js';
+import {parseHierarchy,proportionalShares,proposeTaskPlan,effectiveLeafEstimates} from './hierarchical-planning.js';
 import {prepareDailyPlan} from './daily-plan.js';
 import {canonicalSessionLine} from './canonical-session.js';
 import {withMembers,membersOf,splitCredit} from './shared-sessions.js';
@@ -25,12 +25,13 @@ function credits(p){
  return map;
 }
 async function loadNote(p,file){
- const text=await p.daily.readMarkdown(file),nodes=parseHierarchy(text,{areas:p.config.areas});
+ const text=await p.daily.readMarkdown(file),nodes=parseHierarchy(text,{areas:p.config.areas,defaultArea:p.config.areas.find(a=>normalize(a.name)===normalize(p.app.metadataCache.getFileCache(file)?.frontmatter?.area))?.name});
  const counts=new Map();
  for(const n of nodes)if(n.id)counts.set(n.id,(counts.get(n.id)||0)+1);
  const byLine=new Map(nodes.map(n=>[n.line,n]));
- const time=credits(p);
- return {file,text,nodes:nodes.map(n=>({...n,path:file.path,key:n.id?key(file.path,n.id):file.path+':'+n.line,duplicate:n.id&&counts.get(n.id)>1,remaining:Math.max(0,n.estimateSeconds-(time.get(key(file.path,n.id))||0)),parentTitle:byLine.get(n.parent)?.title}))};
+ const time=credits(p),effective=effectiveLeafEstimates(nodes);
+ for(const row of availableRows(p))if(row.planned&&!row.completed&&row.members?.length)for(const m of splitCredit(Math.round(row.minutes*60),row.members).shares)time.set(m.path,(time.get(m.path)||0)+m.share);
+ return {file,text,nodes:nodes.map(n=>({...n,path:file.path,key:n.id?key(file.path,n.id):file.path+':'+n.line,duplicate:n.id&&counts.get(n.id)>1,remaining:Math.max(0,(effective.get(n.line)??n.estimateSeconds)-(time.get(key(file.path,n.id))||0)),parentTitle:byLine.get(n.parent)?.title}))};
 }
 // Assign persistent block IDs only to selected tasks; optimistic comparison
 // prevents replacing a note that has changed in another editor or device.
@@ -113,6 +114,25 @@ class TaskPlanningModal extends Modal{
   const fill=()=>{picker.empty();picker.createEl('option',{text:'Seleziona nota',value:''});const q=normalize(search.value);const files=p.app.vault.getMarkdownFiles().filter(f=>fileIsNote(p,f)&&(!q||normalize(f.path).includes(q))).slice(0,100);if(this.file&&!files.includes(this.file))files.unshift(this.file);for(const f of files)picker.createEl('option',{value:f.path,text:f.path});picker.value=this.file?.path||'';};
   search.oninput=fill;fill();picker.onchange=()=>{this.file=p.app.vault.getAbstractFileByPath(picker.value);this.draw();};
   const panel=root.createDiv();
+  const global=root.createEl('button',{text:'Programmazione automatica di tutte le note'});
+  global.onclick=async()=>{global.disabled=true;panel.empty();try{
+   const loaded=[];for(const f of p.app.vault.getMarkdownFiles().filter(f=>fileIsNote(p,f)))loaded.push(await loadNote(p,f));
+   const nodes=loaded.flatMap(l=>l.nodes);
+   const candidates=rows.filter(r=>r.planned&&!r.locked&&!r.members?.length&&(!r.start||p.state.sessions.some(s=>s.id===r.sessionId&&+sessionBounds(s).start>Date.now())));
+   const plan=proposeTaskPlan(nodes.filter(n=>!n.duplicate),candidates.map(r=>({key:r.sessionId,area:r.area,seconds:Math.round(r.minutes*60),start:r.start})),{day:this.day});
+   const byKey=new Map(nodes.map(n=>[n.key,n])), chosen=new Map();
+   for(const slot of plan){panel.createEl('strong',{text:slot.area+' · '+(slot.start||'Senza orario')});for(const a of slot.assignments){const n=byKey.get(a.key);const label=panel.createEl('label');const check=label.createEl('input',{attr:{type:'checkbox'}});check.checked=true;label.createSpan({text:n.path+' · '+n.title+' · '+readableDuration(a.seconds)});const k=slot.key+'|'+a.key;chosen.set(k,true);check.onchange=()=>chosen.set(k,check.checked);panel.createEl('div');}}
+   const apply=panel.createEl('button',{text:'Conferma distribuzione'});
+   apply.onclick=async()=>{apply.disabled=true;let saved=0;try{
+    const selected=plan.flatMap(slot=>slot.assignments.filter(a=>chosen.get(slot.key+'|'+a.key)));
+    const ids=new Map();
+    for(const l of loaded){const ns=l.nodes.filter(n=>selected.some(a=>a.key===n.key));if(ns.length){const identified=await identify(p,l,ns);ns.forEach((n,i)=>ids.set(n.key,identified[i]));}}
+    for(const slot of plan){const members=slot.assignments.filter(a=>chosen.get(slot.key+'|'+a.key)).map(a=>({path:ids.get(a.key).key,label:'⌚ '+ids.get(a.key).title,seconds:a.seconds}));if(!members.length)continue;
+     const r=availableRows(p,this.day).find(r=>r.sessionId===slot.key);if(!r||!r.planned||r.locked||r.members?.length)throw Error('Sessione non più libera.');
+     await saveTaskMembers(p,{block:r.registerBlock,source:p.daily.bindings[r.registerBlock]?.source},r.sessionId,members);saved++;
+    }new Notice('Sessioni aggiornate: '+saved);this.close();p.refresh(true);
+   }catch(e){new Notice('Sessioni salvate: '+saved+'. '+e.message);apply.disabled=false;}};
+  }catch(e){new Notice(e.message);}finally{global.disabled=false;}};
   if(!this.file)return;
   this.showTasks(panel,row,rows).catch(e=>panel.createEl('p',{text:e.message}));
  }
@@ -147,7 +167,8 @@ class TaskPlanningModal extends Modal{
    const apply=panel.createEl('button',{text:'Salva associazioni nella daily'});
    if(row.members?.length)panel.createEl('p',{text:'Il salvataggio sostituisce le associazioni esistenti della sessione selezionata; le vecchie note restano nello storico Markdown.'});
    apply.onclick=async()=>{apply.disabled=true;try{
-    if(!selected.size)throw Error('Seleziona almeno una task.');
+    if(!selected.size&&row.members?.length&&!window.confirm('Rimuovere tutte le associazioni?'))return;
+    if(!selected.size&&!row.members?.length)throw Error('Seleziona almeno una task.');
     const {shares}=proposal(),chosen=nodes.filter(n=>selected.has(n.key));
     const expected={block:row.registerBlock,source:p.daily.bindings[row.registerBlock]?.source};
     const identified=await identify(p,loaded,chosen);
