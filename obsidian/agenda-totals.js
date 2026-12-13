@@ -10,7 +10,7 @@ export function agendaTotals(day,sessions,registered,events){
   const from=Math.max(start,startOfDay),until=Math.min(end,endOfDay);
   if(until>from)intervals.push([from,until]);
  };
- for(const record of registered)addArea(record.area,Math.round(record.minutes*60));
+ for(const record of registered)addArea(record.area,record.completedSeconds??Math.round(record.minutes*60));
  // Timed register entries also have a session with precise start and end.
  for(const session of sessions){
   if(session.dailyRetired||session.manualSuperseded)continue;

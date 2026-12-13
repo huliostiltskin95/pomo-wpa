@@ -408,13 +408,16 @@ class TempvsView extends ItemView {
       if(record){
         if(!body){
           const table=tempvs.createEl('table'),head=table.createEl('thead').createEl('tr');
-          for(const label of ['Area','Orario','Durata'])head.createEl('th',{text:label});
+          for(const label of ['Area','Orario','Durata','Note'])head.createEl('th',{text:label});
           body=table.createEl('tbody');
         }
         const row=body.createEl('tr');
         tint(row,record.areaId,record.area);
         row.createEl('td',{text:record.area});row.createEl('td',{text:record.end?record.start+'–'+record.end:record.start||'—'});
-        row.createEl('td',{text:readableDuration(Math.round(record.minutes*60))});
+        row.createEl('td',{text:readableDuration(record.completedSeconds??Math.round(record.minutes*60))});
+        const notes=row.createEl('td');
+        for(const note of record.linkedNotes||[])button(notes,note.label||note.path,()=>plugin.app.workspace.openLinkText(note.path,plugin.dailyNotes[record.registerBlock]?.path||'',false));
+        if(!record.linkedNotes?.length)notes.textContent='—';
         continue;
       }
       body=null;
@@ -428,7 +431,7 @@ class TempvsView extends ItemView {
       heading.createSpan({text:first.area||first.title});
       const current=group.sessions.find(s=>s.id===active?.id);
       item.toggleClass("is-current",Boolean(current));
-      const done=group.sessions.filter(s=>s.finished||sessionBounds(s).end<=now).length;
+      const done=group.sessions.filter(s=>s.finished).length;
       info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
       if(ids.length===1)this.renderSessionControls(item,rows.get(first.id),first,block);
       if(ids.length>1){
@@ -440,7 +443,7 @@ class TempvsView extends ItemView {
           const row=detail.createDiv({cls:"tempvs-session-cycle"});
           const {start,end}=sessionBounds(s);
           const gross=Math.round(s.cycleMinutes*60),focus=Math.round(gross*5/6);
-          row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished||end<=now?'Conclusa':s.id===active?.id?'In corso':'Programmata')+
+          row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished?'Conclusa':end<=now?'Non registrata':s.id===active?.id?'In corso':'Programmata')+
             (s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
           this.renderSessionControls(row,rows.get(s.id),s,block);
           if(!s.finished&&start>now)iconButton(row,"trash-2","Elimina sessione "+preciseClock(start),()=>plugin.removeSession(s.id));
@@ -952,6 +955,7 @@ export default class TempvsPlugin extends Plugin {
     for(const [key,flags] of Object.entries(this.timerFlags))if(flags.until<=now)delete this.timerFlags[key];
     for(const session of this.state.sessions){
       const bounds=sessionBounds(session);
+      if(session.completed){delete this.timerFlags[this.timerKey(session)];continue;}
       if(+bounds.end<=now || +bounds.start>now&&!session.phaseSchedule)continue;
       const key=this.timerKey(session);
       this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule};

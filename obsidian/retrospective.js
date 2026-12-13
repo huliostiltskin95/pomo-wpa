@@ -1,3 +1,4 @@
+import {withMembers} from './shared-sessions.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalDuration,formatCanonicalRow,isCanonicalDaily} from './canonical-daily.js';
 import {localDateString,sessionBounds,formatTime} from '../core/tempo-core.js';
@@ -44,7 +45,8 @@ function individual(r,s,date,canonical,seconds){
  const clock=clockOf(s,date);
  const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,...clock,id:'slot-'+r.sessionId}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
- return decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
+ const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
+ return r.members===undefined&&!r.locked?decorated:withMembers(decorated,r.sessionId,r.members||[],r.locked);
 }
 export function expandCompletedRows(binding,records,sessions,completed){
  const lines=binding.source.split(/\r?\n/),byId=new Map(sessions.map(s=>[s.id,s])),groups=new Map();
@@ -52,14 +54,14 @@ export function expandCompletedRows(binding,records,sessions,completed){
  for(const r of records){if(!groups.has(r.sourceRow))groups.set(r.sourceRow,[]);groups.get(r.sourceRow).push(r);}
  for(const [index,group] of [...groups].sort((a,b)=>b[0]-a[0])){
   if(!group.some(r=>completed.has(r.sessionId)))continue;
-  if(!Number.isInteger(index)||group.some(r=>r.conflict||r.sessionNumber||r.members?.length||r.locked))throw Error('Riga non compatibile con l’espansione automatica.');
+  if(!Number.isInteger(index)||group.some(r=>r.conflict||r.sessionNumber||r.members?.length))throw Error('Riga non compatibile con l’espansione automatica.');
   const core=lines[index].replace(metadata,'').trim();
   const compact=/^-\s*[\d.,]+[hm](?:\s*=\s*\d+)?(?:\s+\+\d{2}:\d{2})*\s+@[^@\[\]+]+$/i.test(core);
   if(!compact&&(!canonical||!core.startsWith('+')))throw Error('Per la registrazione automatica usa la sintassi canonica o compatta della 1.0.');
   const output=[];
   for(let i=0;i<group.length;){
    const r=group[i],s=byId.get(r.sessionId);
-   if(completed.has(r.sessionId)||r.completed){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId)));i++;continue;}
+   if(completed.has(r.sessionId)||r.completed||r.locked){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId)));i++;continue;}
    let j=i+1;
    while(j<group.length){
     const p=group[j-1],n=group[j],a=byId.get(p.sessionId),b=byId.get(n.sessionId);

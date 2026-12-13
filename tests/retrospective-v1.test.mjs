@@ -48,3 +48,24 @@ test('derived C: preserves manual T: estimate and actual and is idempotent',()=>
  assert.equal(updateAutomaticLedger(result,new Map([['Studio',450]])),result);
  assert.equal(updateAutomaticLedger(result,new Map()),markdown);
 });
+
+test('early finish uses only recorded gross seconds and zero credit never creates a ledger',()=>{
+ const state=normalizeArchive({sessions:[]});
+ applyDailyPlan(state,plan(state,'@Studio = 2h\n+09:00 30m done=450s [[A]]'));
+ assert.equal(totals(state).get('A.md').get('Studio'),450);
+ assert.equal(state.history[0].end,'09:07:30');
+ assert.throws(()=>plan(state,'@Studio = 2h\n+09:00 30m done=1801s [[A]]'));
+ const initial=updateAutomaticLedger('Testo',new Map([['Studio',450]]));
+ assert.match(initial,/C: 450s @Studio/);
+ assert.doesNotMatch(updateAutomaticLedger(initial,new Map()),/TEMPVS/);
+});
+test('second progressive expansion preserves one completed row per cycle and compact remainder',()=>{
+ const state=normalizeArchive({sessions:[]});
+ const source='@Studio = 3h\n+23:30 2h (40m)';
+ applyDailyPlan(state,plan(state,source));let first=state.history[0].sessionId;
+ let text=expandCompletedRows({source,date},state.history,state.sessions,new Map([[first,2400]]));
+ applyDailyPlan(state,plan(state,text,source));const second=state.history.find(r=>r.planned).sessionId;
+ text=expandCompletedRows({source:text,date},state.history,state.sessions,new Map([[second,2400]]));
+ applyDailyPlan(state,plan(state,text));assert.equal(state.history.filter(r=>r.completed).length,2);
+ assert.equal(state.history.filter(r=>r.planned).length,1);assert.match(text,/\+24:10 40m \(40m\) done/);
+});

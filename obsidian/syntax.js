@@ -2,7 +2,7 @@ import {matchBudgetHeading} from './area-register.js';
 import {taskTarget} from './task-syntax.js';
 import {timeFirstArea} from './plain-syntax.js';
 // Offsets refer to the original line so rendering never rewrites Markdown.
-const tokens = /^\s*T:|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?::\d{2})?(?:-\d{2}:\d{2}(?::\d{2})?)?|\b\d+[x×](?=\d)|[x×]\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
+const tokens = /^\s*[TC]:|\bdone(?:=\d+s)?\b|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?::\d{2})?(?:-\d{2}:\d{2}(?::\d{2})?)?|\b\d+[x×](?=\d)|[x×]\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
 export function syntaxTokens(line,areas){
   const numbered=/^([ \t]+)(-)(\s*)(\d+(?:\s*[-–]\s*\d+)?)(?:\s+(\+\d\d:\d\d))?\s*$/.exec(line);
   if(numbered){
@@ -27,7 +27,7 @@ export function syntaxTokens(line,areas){
   const area=timeFirstArea(line);
   const heading=line.match(/^(\s*)(@?[^@+\-=\s\d][^@+\[\]=]*?)(?=\s+(?:[@+]|\d))/);
   let offset=0;
-  if(heading&&!/^\s*(?:date|T):/i.test(line)){
+  if(heading&&!/^\s*(?:date|T|C):/i.test(line)){
     offset=heading[0].length;
     add(heading[1].length,offset,'area');
   }
@@ -46,7 +46,7 @@ export function syntaxTokens(line,areas){
     }else{
       let kind='duration';
       if(/^@[^\d]/.test(value))kind='area';
-      else if(value.trim().toUpperCase()==='T:')kind='keyword';
+      else if(/^(?:[TC]:|done(?:=\d+s)?)$/i.test(value.trim()))kind='keyword';
       else if(value.startsWith('<!--'))kind='comment';
       else if(value.includes(':'))kind=/date:/i.test(value)?'keyword':'time';
       else if(/^\d{4}-/.test(value))kind='date';

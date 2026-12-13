@@ -1,3 +1,9 @@
+## In sviluppo — 1.1.0
+
+- Espansione progressiva delle sessioni concluse nelle daily canoniche e compatte.
+- Attribuzione facoltativa a posteriori con `done` e uno o più wikilink; ripartizione per file distinto e consuntivo automatico `C:`, senza modificare le stime `T:`.
+- Ricalcolo manuale, aggiornamento alla modifica dei link e ricostruzione dopo riavvio.
+
 ## 1.0.0 — Pianificazione per aree
 
 **Modifica incompatibile:** non è prevista la migrazione delle associazioni storiche.

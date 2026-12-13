@@ -82,7 +82,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   if(slot.planned)for(const key of ['focusMinutes','customBreakMinutes','cycleMinutes'])if(slot[key]!=null)record[key]=slot[key];
   if(slot.singleCycle)record.cycleMinutes=slot.minutes;
   if(slot.canonical)record.canonical=true;
-  if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+Math.round(slot.minutes*60000))):null});
+  if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+slot.completedSeconds*1000)):null});
   if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked});
   if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);

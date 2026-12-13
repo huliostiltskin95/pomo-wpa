@@ -344,3 +344,7 @@ I registri `T:` seguono l'heading superiore, con un H1 iniziale unico come somma
 
 Il budget indica il tempo lordo previsto per l’area. Ogni riga crea un timer.
 Puoi aggiungere il wikilink in fondo alla riga anche in seguito e inserire un altro blocco per un’altra area.
+
+## 1.1 — Registrazione retrospettiva
+
+La pianificazione per area è invariata. Quando un ciclo effettivamente seguito dal timer si conclude, il plugin separa la singola riga dal gruppo, mantenendo compatto il residuo. `done` identifica esplicitamente una sessione conclusa; soltanto dopo questo marcatore sono accettati i wikilink facoltativi. Esempio: `+09:00 30m done [[Ovidio]] [[Seneca]]`. Il consuntivo lordo è diviso in parti uguali tra file distinti, al secondo. Un termine anticipato conserva il tempo lordo trascorso in `done=450s`; la durata originaria della prenotazione non cambia. Per una sessione non osservata dal timer, il semplice trascorrere dell'orario non genera un consuntivo: l'utente può dichiarare `done` manualmente. Il consuntivo derivato `C: 15m @Studio` non sovrascrive le righe `T:` manuali. Il comando Ricalcola consuntivi delle note ricostruisce i dati dalle daily. Il write-back automatico è previsto per la grammatica canonica e compatta della 1.0; per vecchie grammatiche non rappresentabili senza perdita, la scrittura è rifiutata.

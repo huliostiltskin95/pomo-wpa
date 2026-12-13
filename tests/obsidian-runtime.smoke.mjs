@@ -498,3 +498,27 @@ test('retrospective runtime 1.0: daily expansion, editing, reload and deletion',
  assert.doesNotMatch(a.text,/C:/);assert.match(a.text,/T: 7h @Studio/);
  await next.onunload();
 });
+
+test('retrospective runtime 1.0: timer boundary, unobserved slots, rename and rebuild',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const realDate=Date;let time=+new Date('2026-12-10T09:29:59');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const day=await vault.create('2026-12-10.md','~~~TEMPVS\n@Studio = 2h\n+08:30 30m\n+09:00 1h\n~~~');
+ const note=await vault.create('A.md','Testo');
+ p.app.metadataCache={getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
+ await p.onload();await p.daily.initialize();
+ const active=p.state.sessions.find(s=>s.start==='09:00');active.actualSeconds=1500;p.lastTick=time;
+ time+=2000;p.tick();await p.completionWrite;
+ assert.match(day.text,/\+09:00 30m done/);assert.doesNotMatch(day.text,/\+08:30 30m done/);
+ day.text=day.text.replace('done','done [[A]]');await p.daily.syncFile(day.path);
+ assert.match(note.text,/C: 30m @Studio/);
+ const original=note.path,renamed='B.md',get=vault.getAbstractFileByPath;
+ note.path=renamed;note.basename='B';
+ vault.getAbstractFileByPath=path=>path===original?null:path===renamed?note:get(path);
+ await p.daily.moveReferences(original,renamed);await p.daily.syncFile(day.path);
+ assert.match(day.text,/\[\[B\]\]/);assert.match(note.text,/C: 30m @Studio/);
+ note.text=note.text.replace('30m','9h');
+ const command=p.commands.find(c=>c.id==='rebuild-note-ledgers');assert.ok(command);await command.callback();
+ assert.match(note.text,/C: 30m @Studio/);
+ await p.onunload();
+});

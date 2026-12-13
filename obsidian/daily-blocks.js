@@ -97,7 +97,7 @@ export class DailyBlocks {
 
   this.plugin.addCommand({id:'rebuild-note-ledgers',name:'Ricalcola consuntivi delle note',callback:async()=>{
    if(this.rebuildingLedgers)return;this.rebuildingLedgers=true;
-   try{await this.ready;await this.initialize();new Notice('TEMPVS: consuntivi ricalcolati.');}catch(e){new Notice(e.message);}finally{this.rebuildingLedgers=false;}
+   try{await this.ready?.catch(()=>{});await this.initialize();if(this.unreadDays?.size)throw Error('Correggi le daily non leggibili prima di ricalcolare.');new Notice('TEMPVS: consuntivi ricalcolati.');}catch(e){new Notice(e.message);}finally{this.rebuildingLedgers=false;}
   }});
   this.plugin.addCommand({id:'plan-daily-note',name:'Pianifica la giornata',callback:async()=>{
    try{new DailyPlannerModal(this,await this.plannerTarget()).open();}
@@ -454,14 +454,17 @@ export class DailyBlocks {
   this.indexing=true;
   this.unreadDays=new Set();
   const files=this.plugin.app.vault.getMarkdownFiles();
+  for(const [id,binding] of Object.entries(this.bindings))if(!files.some(file=>file.path===binding.path)){
+   applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];
+  }
   for(const file of files){
    if(this.destroyed)return;
    let markdown;
    try{markdown=await this.readMarkdown(file);}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);continue;}
    
-   if(!/tempvs|tempus/i.test(markdown))continue;
+   if(!/tempvs|tempus/i.test(markdown)&&!this.bindingId(file.path))continue;
    if(findDailyBlocks(markdown).some(block=>isAutomaticLedger(block.source)))this.ledgerVersions.set(file.path,null);
-   try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.partialDays.has(file.path)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
+   try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
   }
   this.indexing=false;
   await this.plugin.persist?.();
@@ -609,7 +612,7 @@ export class DailyBlocks {
   }catch(error){
    if(!binding){
     this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas,this.plugin.state.defaults));
-    this.unreadDays?.delete(path);
+    this.unreadDays?.add(path);
     await this.syncLedgers();
    }
    throw error;
@@ -986,7 +989,7 @@ class DailyBlock extends MarkdownRenderChild {
    const error=this.controller.errors.get(this.ctx.sourcePath);
    if(register){
     const rows=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
-    const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+h.minutes,0));
+    const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+(h.completedSeconds===undefined?h.minutes:h.completedSeconds/60),0));
     const planned=rows.filter(row=>row.planned),registered=rows.filter(row=>!row.planned);
     const summary=(planned.length?minutes(planned)+' min pianificati · ':'')+minutes(registered)+' min registrati, pause comprese';
     el.createEl('small',{text:error||summary,attr:{role:error?'alert':'status'}});
