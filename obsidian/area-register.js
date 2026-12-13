@@ -279,6 +279,7 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
    const seconds=secondsOf(value,unit),count=Number(countText??1);
    appendCycles(slots,{area:area.name||area.area,areaId:area.id||area.areaId,sourceRow:index,linkedNotes,start:task[5]||null},seconds,count);parent=index;
   }catch(error){
+   if(/\s+done(?:=\d+s)?(?=\s|$)/i.test(line))throw Error('Riga '+(index+1)+': '+error.message);
    if(!plainSection||matchBudgetHeading(line,areas))throw Error('Riga '+(index+1)+': '+error.message);
    slots.length=firstSlot;
    const body=raw.replace(/\[\[[^\[\]]*\]\]/g,'').trim();

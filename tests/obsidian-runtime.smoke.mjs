@@ -490,7 +490,7 @@ test('retrospective runtime 1.0: daily expansion, editing, reload and deletion',
  await p.onunload();
  const next=new PluginClass();next.app.metadataCache=p.app.metadataCache;
  await next.onload();await next.daily.initialize();
- assert.equal(next.state.history.filter(r=>r.completed).length,1);
+ assert.equal(next.state.history.filter(r=>r.completed).length,1,JSON.stringify([...next.daily.errors]));
  assert.match(a.text,/C: 15m @Studio/);
  day.text=day.text.replace(' [[B]]','');await next.daily.syncFile(day.path);
  assert.match(a.text,/C: 30m @Studio/);assert.doesNotMatch(b.text,/C:/);

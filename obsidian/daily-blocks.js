@@ -24,7 +24,10 @@ function newDailyPlanIds(plan, state) {
   if (plan.records) {
     // A register row can already have a history ID without a timed session.
     for (const record of state.history) existing.add(record.sessionId);
-    return plan.records.map((record) => record.sessionId).filter((id) => !existing.has(id));
+    // Explicit slot IDs are parsed directly and must not also be fed to the
+    // generator for the next unmarked slot on a clean reload.
+    const explicit=new Set([...(plan.source||'').matchAll(/<!-- tempvs-allocation:slot-([\w-]+) -->/g)].map(m=>m[1]));
+    return plan.records.map((record) => record.sessionId).filter((id) => !existing.has(id)&&!explicit.has(id));
   }
   return plan.sessions.map((session) => session.id).filter((id) => !existing.has(id));
 }
