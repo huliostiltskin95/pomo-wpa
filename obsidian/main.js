@@ -910,7 +910,7 @@ export default class TempvsPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
   }
   openSettings() { this.app.setting?.open(); this.app.setting?.openTabById(this.manifest.id); }
-  syncBreak(session=this.active(),phase=session?getPhase(session):null){this.breakOverlay?.sync(session,phase,this.eink);}
+  syncBreak(session=this.active(),phase=session?getPhase(session):null){if(this.clockStopped){this.breakOverlay?.destroy();return;}this.breakOverlay?.sync(session,phase,this.eink);}
   refresh(full = false) {
     this.syncBreak();
     this.updateClock();

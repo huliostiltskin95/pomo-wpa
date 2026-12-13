@@ -1,7 +1,7 @@
 {
   "id": "tempo-pomodoro",
   "name": "TEMPVS",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.5.0",
   "description": "Timer TEMPVS, pianificazione giornaliera per aree, stime manuali e Google Calendar in sola lettura.",
   "author": "Tempo",

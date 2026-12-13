@@ -18,6 +18,8 @@ jobs:
         run: node --test tests/retrospective-v1.test.mjs tests/immersive-break.test.mjs tests/area-only.test.mjs tests/gross-ratio.test.mjs tests/google-calendar.test.mjs tests/tempo-core.test.js tests/tempo-audio.test.js tests/tempo-chime.test.mjs tests/ambient-prearm.test.mjs
       - name: Build plugin
         run: npm run build:obsidian
+      - name: Validate BRAT package
+        run: node --test tests/release-packaging.test.mjs
       - name: Type check
         run: npm run typecheck
       - name: Runtime integration
@@ -27,6 +29,14 @@ jobs:
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
           node tests/immersive-break.e2e.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tempvs-1.1.0-preview
+          path: |
+            obsidian/dist/main.js
+            obsidian/dist/manifest.json
+            obsidian/dist/styles.css
+          if-no-files-found: error
   historical:
     runs-on: ubuntu-latest
     steps:
