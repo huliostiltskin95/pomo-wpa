@@ -110,29 +110,44 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
  const totals=new Map(),records=new Map(state.history.map(h=>[h.sessionId,h]));
  for(const s of state.sessions)if(!records.get(s.id)?.registerBlock||records.get(s.id)?.planned)records.set(s.id,s);
  const estimates=state.defaults.simple.noteEstimates||{};
- const add=(path,seconds,source,area)=>{
-  if(!path||!(seconds>0))return;
-  const target=path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
+ const resolveKey=(path,source)=>{
+  const target=path.split('#')[0];
+  return resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
+ };
+ const addKey=(key,seconds,area)=>{
+  if(!key||!(seconds>0))return;
   if(byArea&&area){
    if(!byArea.has(key))byArea.set(key,new Map());
    const rows=byArea.get(key);rows.set(area,(rows.get(area)||0)+seconds);
   }
   totals.set(key,(totals.get(key)||0)+seconds);
  };
+ const add=(path,seconds,source,area)=>{if(path)addKey(resolveKey(path,source),seconds,area);};
+ // Canonical destinations, rather than raw wikilinks, define the divisor.
+ // Allocate any indivisible seconds deterministically so the ledger never
+ // gains or loses a second through independent rounding of note totals.
+ const split=(links,seconds,source,area)=>{
+  if(!Number.isFinite(seconds)||seconds<=0)return;
+  const keys=[...new Set((links||[]).filter(n=>n.path).map(n=>resolveKey(n.path,source)))].sort();
+  if(!keys.length)return;
+  const base=Number.isInteger(seconds)?Math.floor(seconds/keys.length):seconds/keys.length;
+  const rest=Number.isInteger(seconds)?seconds-base*keys.length:0;
+  keys.forEach((key,i)=>addKey(key,base+Number(i<rest),area));
+ };
  if(dailyOnly){
   const registered=new Set();
   for(const row of state.history){
    if(!row.registerBlock||!bindingPath(row.registerBlock))continue;
    registered.add(row.sessionId);
-   add(row.linkedNotes?.[0]?.path,row.minutes*60,bindingPath(row.registerBlock),row.area);
+   split(row.linkedNotes,row.minutes*60,bindingPath(row.registerBlock),row.area);
   }
   for(const s of state.sessions){
    if(registered.has(s.id)||!s.noteBlockId||s.dailyRetired||s.manualSuperseded||!bindingPath(s.noteBlockId))continue;
    const bounds=sessionBounds(s);
-   add(s.linkedNotes?.[0]?.path,(bounds.end-bounds.start)/1000,bindingPath(s.noteBlockId),s.area);
+   split(s.linkedNotes,(bounds.end-bounds.start)/1000,bindingPath(s.noteBlockId),s.area);
   }
   for(const [source,slots] of partialDays)for(const slot of slots)
-   add(slot.linkedNotes?.[0]?.path,slot.minutes*60,source,slot.area);
+   split(slot.linkedNotes,slot.minutes*60,source,slot.area);
   return totals;
  }
  for(const r of records.values()){
