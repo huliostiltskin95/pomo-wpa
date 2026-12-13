@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  unit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -16,15 +16,32 @@ jobs:
           node-version: '22'
       - run: npm install --no-package-lock
       - run: npm test
-      - run: npm run build:obsidian
       - run: npm run typecheck
-      - run: node --test tests/obsidian-runtime.smoke.mjs
-      - name: Obsidian browser integration
-        run: |
-          npm install --no-save --no-package-lock playwright
-          npx playwright install --with-deps chromium
-          node tests/obsidian-ui.e2e.mjs
-          node tests/immersive-break.e2e.mjs
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: npm run build:obsidian
+      - run: node --test --test-timeout=20000 tests/obsidian-runtime.smoke.mjs
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: npm run build:obsidian
+      - run: npm install --no-save --no-package-lock playwright
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/obsidian-ui.e2e.mjs
+      - run: node tests/immersive-break.e2e.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tempvs-1.1.0-preview

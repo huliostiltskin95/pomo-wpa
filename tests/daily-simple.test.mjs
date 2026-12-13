@@ -156,11 +156,11 @@ test('an already synchronized open note still selects its day in the plugin pane
 test('planner creates one block, appends area intervals and rejects overlap before writing',async()=>{
  const f=fixture();f.text='# Giorno\r\n\r\nAppunti.';
  try{
-  await f.daily.appendPlannerRow(f.file,'14:00-15:00 30m Studio');
-  await f.daily.appendPlannerRow(f.file,'15:00 30m Studio');
+  await f.daily.appendPlannerRow(f.file,'14:00-15:00','Studio');
+  await f.daily.appendPlannerRow(f.file,'15:00 30m','Studio');
   assert.ok(f.text.startsWith('# Giorno\r\n\r\nAppunti.'));
   assert.equal(findDailyBlocks(f.text).length,1);assert.equal(f.plugin.state.sessions.length,3);
-  const before=f.text;await assert.rejects(f.daily.appendPlannerRow(f.file,'14:30-15:30 30m Studio'));
+  const before=f.text;await assert.rejects(f.daily.appendPlannerRow(f.file,'14:30-15:30','Studio'));
   assert.equal(f.text,before);
  }finally{f.daily.destroy();}
 });

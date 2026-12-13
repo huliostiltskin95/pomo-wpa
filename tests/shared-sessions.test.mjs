@@ -53,10 +53,10 @@ test('area alternation respects fixed, measured and locked cycles',()=>{
  state.sessions[1].finished=true;state.sessions[2].actualSeconds=120;state.history[3].locked=true;
  const plan=propose(plugin,day);assert.equal(plan.changes.length,0);assert.ok(plan.exceptions.length);
 });
-test('area alternation can split long cycles without changing total area time',async()=>{
+test('area alternation preserves explicit canonical cycle boundaries and reports infeasible limits',async()=>{
  const source='@Studio = 2h\n+09:00 90m (90m)\n@Lavoro = 30m\n+10:30 30m';
  const {plugin,daily,state}=fixture(source);
- const plan=propose(plugin,day,true);assert.ok(plan.changes.some(c=>c.split));await applyOrder(daily,plan);
+ const plan=propose(plugin,day,true);assert.ok(!plan.changes.some(c=>c.split));assert.ok(plan.exceptions.length);if(plan.changes.length)await applyOrder(daily,plan);
  assert.equal(state.history.reduce((n,r)=>n+r.minutes,0),120);
  assert.equal(state.history.filter(r=>r.area==='Studio').reduce((n,r)=>n+r.minutes,0),90);
 });
