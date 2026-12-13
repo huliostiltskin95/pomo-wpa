@@ -1,3 +1,4 @@
+import {installTaskPlanning,openTaskPlanning} from './hierarchical-task-ui.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
 import {dayRecords,memberEdit,editable} from './session-edit.js';
@@ -291,8 +292,9 @@ class TempvsView extends ItemView {
       : (eligible?"Pronto":"Attiva ora per sentire il sottofondo all’inizio delle sessioni");
   }
   renderSessionControls(parent,row,session,block){
+    if(row&&block)button(parent,'Task',()=>openTaskPlanning(this.plugin,{sessionId:row.sessionId,day:row.registerDay}));
     if(row&&block&&editable(row,session)){
-      button(parent,row.locked?'Sblocca sessione':'Blocca sessione',()=>memberEdit(this.plugin.daily,block,this.plugin.dailyNotes[block]?.source,update=>update(row.sessionId,d=>{d.locked=!d.locked;d.members=[];})));
+      button(parent,row.locked?'Sblocca sessione':'Blocca sessione',()=>memberEdit(this.plugin.daily,block,this.plugin.dailyNotes[block]?.source,update=>update(row.sessionId,d=>{d.locked=!d.locked;})));
     }
     if(session?.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000)
       button(parent,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
@@ -418,7 +420,9 @@ class TempvsView extends ItemView {
         row.createEl('td',{text:readableDuration(record.completedSeconds??Math.round(record.minutes*60))});
         const notes=row.createEl('td');
         for(const note of record.linkedNotes||[])button(notes,note.label||note.path,()=>plugin.app.workspace.openLinkText(note.path,plugin.dailyNotes[record.registerBlock]?.path||'',false));
-        if(!record.linkedNotes?.length)notes.textContent='—';
+        if(!record.linkedNotes?.length&&!record.members?.length)notes.textContent='—';
+        for(const m of record.members||[])button(notes,m.label||m.path,()=>plugin.app.workspace.openLinkText(m.path,plugin.dailyNotes[record.registerBlock]?.path||'',false));
+        button(notes,'Task',()=>openTaskPlanning(plugin,{sessionId:record.sessionId,day:record.registerDay}));
         continue;
       }
       body=null;
@@ -695,7 +699,7 @@ export default class TempvsPlugin extends Plugin {
     this.writeChain = Promise.resolve();
     this.estimates=new NoteEstimates(this);
     this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
-    this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);
+    this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);installTaskPlanning(this);
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};
     this.app.workspace.onLayoutReady?.(async()=>{await this.daily.ready;await this.persist();syncCalendars();});

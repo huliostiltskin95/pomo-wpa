@@ -155,7 +155,7 @@ function parseCanonicalAreaRegister(source,areas){
     if(compactArea.some(slot=>slot.areaId!==budget.areaId))throw Error('L’area della riga deve coincidere con il budget soprastante.');
     if(precision)throw Error('Usa una riga canonica per un orario con precisione in secondi.');
     const meta=readMembers(raw);
-    if(meta.members?.length)throw Error('Rimuovi le task associate.');
+    if(meta.members){if(compactArea.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');splitCredit(Math.round(compactArea[0].minutes*60),meta.members);}
     if(meta.locked&&compactArea.length!==1)throw Error('Blocca una singola sessione alla volta.');
     if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
     for(const slot of compactArea)slots.push({... (completion?completedSlot(slot,completion):slot),...meta,canonical:true});
@@ -168,7 +168,6 @@ function parseCanonicalAreaRegister(source,areas){
    const cycles=canonicalSlots(parsed);
    if(completion&&cycles.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
    const meta=readMembers(raw);
-   if(meta.members?.length)throw Error('Le sessioni appartengono soltanto alle aree: rimuovi le task associate.');
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
     splitCredit(cycles[0].minutes*60,meta.members);
@@ -321,7 +320,6 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
  const markedRows=new Set();
  for(const slot of slots){
   const meta=readMembers(rawLines[slot.sourceRow]||'');
-  if(meta.members?.length)throw Error('Le sessioni appartengono soltanto alle aree: rimuovi le task associate.');
   if(meta.members){
    if(markedRows.has(slot.sourceRow))throw Error('Ogni sessione condivisa richiede una riga distinta.');
    markedRows.add(slot.sourceRow);
