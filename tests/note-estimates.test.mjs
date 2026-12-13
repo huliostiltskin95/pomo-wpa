@@ -86,21 +86,7 @@ test('ordinary note imports without daily date, updates without duplicates and a
  f.text='```tempus\n'+source+'\n```';await p.daily.syncFile(f.file.path);assert.equal(p.estimates.notes[0].id,id);assert.equal(p.estimates.notes[0].archived,false);
  p.daily.destroy();
 });
-test('assignment respects area and occupied assignments, rename retains identity and progress',async()=>{
- const f=fixture(),p=f.plugin;await p.daily.syncFile(f.file.path);let n=p.estimates.notes[0];
- p.state.sessions=[session(p.state),{...session(p.state,'16:00','17:00'),id:'other-session',noteEstimateId:'other-note'}];
- const area=p.estimates.availableAreas(n)[0];
- const groups=p.estimates.freeGroups('2099-11-15',area);assert.equal(groups.length,1);
- await p.estimates.linkFree(n,'2099-11-15',area,groups.flat().map(s=>s.id));assert.equal(p.state.sessions[0].linkedNotes[0].path,n.path);assert.equal(p.state.sessions[0].noteEstimateId,undefined);assert.equal(p.state.sessions[1].noteEstimateId,'other-note');
- p.state.sessions[0].noteWork={[n.id]:60};
- p.state.sessions[0].actualSeconds=90;
- p.state.history=[{sessionId:'archived',area:'Studio',measured:true,minutes:2,linkedNotes:[{path:'Platone#Studio',label:'Lettura'}]}];
- await p.daily.moveReferences(f.file.path,'zettel/Platone nuovo.md');
- assert.equal(p.state.sessions[0].linkedNotes[0].path,'zettel/Platone nuovo.md');
- assert.equal(p.state.history[0].linkedNotes[0].path,'zettel/Platone nuovo#Studio');
- assert.equal(p.state.history[0].linkedNotes[0].label,'Lettura');n=p.estimates.notes[0];assert.equal(n.path,'zettel/Platone nuovo.md');assert.equal(estimateProgress(n,p.state).done,210);
- p.daily.destroy();
-});
+
 
 
 test('a single @14h directive is the total gross budget of the file',()=>{
@@ -176,27 +162,7 @@ test('gross note estimate is imported by ordinary-note controller and retains th
  p.daily.destroy();
 });
 
-test('folder move updates the daily block without changing aliases, unrelated links or prose',async()=>{
- const f=fixture(),p=f.plugin;
- const daily={path:'daily/2099-11-15.md',basename:'2099-11-15',extension:'md'};
- const source='Studio +15:00-16:00 -60m [[zettel/Platone#^ref|Leggi]] [[zettel-alt/Risorsa]]';
- const wrap=s=>'Prima [[zettel/Platone]]\n\n```TEMPVS\n'+s+'\n```\nDopo';
- let markdown=wrap(source);
- Object.assign(p.app.vault,{
-  getAbstractFileByPath:path=>path===daily.path?daily:null,
-  read:async()=>markdown,
-  process:async(file,edit)=>{markdown=edit(markdown);}
- });
- await p.daily.syncFile(daily.path);
- await p.daily.moveReferences('zettel','archivio/z');
- const expected=source.replace('zettel/Platone','archivio/z/Platone');
- assert.equal(markdown,wrap(expected));
- assert.equal(Object.values(p.dailyNotes)[0].source,expected);
- await p.daily.syncFile(daily.path,{force:true});
- assert.equal(p.state.sessions.length,1);
- assert.equal(p.state.sessions[0].linkedNotes[0].path,'archivio/z/Platone#^ref');
- p.daily.destroy();
-});
+
 
 test('historical links use the old estimate identity and unique archive names only',()=>{
  const files=['archivio/lirica-duecentesca.md','archivio/livio.md','archivio/svetonio.md','archivio/Alfa.md','attive/Alfa.md','drafts/Attiva.md'].map(path=>({path}));

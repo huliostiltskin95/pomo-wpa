@@ -1,9 +1,10 @@
-## In sviluppo — 1.1.0
+## 1.1.0
 
 - Espansione progressiva delle sessioni concluse nelle daily canoniche e compatte.
 - Attribuzione facoltativa a posteriori con `done` e uno o più wikilink; ripartizione per file distinto e consuntivo automatico `C:`, senza modificare le stime `T:`.
 - Ricalcolo manuale, aggiornamento alla modifica dei link e ricostruzione dopo riavvio.
 - Pausa immersiva PAVSA a tutta finestra, con pressione prolungata configurabile, chiusura volontaria senza alterare il timer, ripristino dopo riavvio e modalità e-ink.
+- Suite di verifica aggiornata alla grammatica per aree e pubblicazione BRAT condizionata a tutti i test attivi.
 
 ## 1.0.0 — Pianificazione per aree
 

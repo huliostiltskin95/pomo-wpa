@@ -15,6 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -28,24 +29,16 @@ jobs:
       - name: Build Obsidian plugin
         run: npm run build:obsidian
       - name: Test plugin and shared core
-        if: github.ref_name != 'obsidian-release/1.0.0'
         run: |
           npm run typecheck
           npm test
           node --test tests/obsidian-runtime.smoke.mjs
-      - name: Verify Obsidian UI and daily-note block
-        if: github.ref_name != 'obsidian-release/1.0.0'
+      - name: Verify Obsidian UI and immersive break
         run: |
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
           node tests/obsidian-ui.e2e.mjs
-      # Explicitly approved breaking release: obsolete note/task association tests
-      # are not a release gate for this version. All other release branches retain
-      # the full existing gate. Build and packaging checks remain mandatory.
-      - name: Verify area-only major release
-        if: github.ref_name == 'obsidian-release/1.0.0'
-        run: |
-          node --test tests/area-only.test.mjs tests/gross-ratio.test.mjs tests/google-calendar.test.mjs tests/tempo-core.test.js tests/tempo-audio.test.js tests/tempo-chime.test.mjs tests/ambient-prearm.test.mjs
+          node tests/immersive-break.e2e.mjs
       - name: Validate packaged files and version
         id: version
         shell: bash
@@ -54,11 +47,12 @@ jobs:
           import fs from 'node:fs';
           const root=JSON.parse(fs.readFileSync('manifest.json','utf8'));
           const plugin=JSON.parse(fs.readFileSync('obsidian/manifest.json','utf8'));
-          if(root.version!==plugin.version || root.id!==plugin.id)throw Error('Manifest mismatch');
+          if(root.version!==plugin.version || root.id!==plugin.id || root.minAppVersion!==plugin.minAppVersion)throw Error('Manifest mismatch');
           if(!/^\d+\.\d+\.\d+$/.test(plugin.version))throw Error('Expected stable semver');
           const versions=JSON.parse(fs.readFileSync('versions.json','utf8'));
           if(versions[plugin.version]!==plugin.minAppVersion)throw Error('Version index mismatch');
-          for(const file of ['obsidian/dist/main.js','obsidian/styles.css','obsidian/manifest.json']){
+          if(process.env.GITHUB_REF_NAME!=='obsidian-release/'+plugin.version)throw Error('Release branch and version mismatch');
+          for(const file of ['obsidian/dist/main.js','obsidian/dist/styles.css','obsidian/dist/manifest.json']){
             if(!fs.existsSync(file)||!fs.statSync(file).size)throw Error('Missing '+file);
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+plugin.version+'\n');
@@ -66,7 +60,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ratio-plugin
-          path: obsidian/dist/
+          path: |
+            obsidian/dist/main.js
+            obsidian/dist/manifest.json
+            obsidian/dist/styles.css
+          if-no-files-found: error
   publish-plugin:
     needs: verify
     runs-on: ubuntu-latest
@@ -92,4 +90,4 @@ jobs:
             obsidian/dist/styles.css#styles.css \
             --target "${{ github.sha }}" \
             --title "TEMPVS $VERSION" \
-            --notes-file CHANGELOG.md
+            --notes-file RELEASE-NOTES.md

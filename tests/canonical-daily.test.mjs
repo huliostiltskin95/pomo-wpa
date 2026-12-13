@@ -4,14 +4,14 @@ import {canonicalRow,canonicalSlots,isCanonicalDaily} from '../obsidian/canonica
 import {isAreaRegister,parseAreaRegister,freeBudgetSessions} from '../obsidian/area-register.js';
 
 const areas=[{id:'study',name:'Studio'},{id:'work',name:'Lavoro'}];
-test('canonical budget, implicit area, fixed gross cycle, compound duration and optional note',()=>{
- const source='@Studio = 5h\n+09:00 2h [[Ovidio#I|Ovidio]]\n+11:00 1h30m (40m) [[Seneca]]\n+ 1h\n@Lavoro = 0h';
+test('canonical budget, implicit area, fixed gross cycle and compound duration without preventive links',()=>{
+ const source='@Studio = 5h\n+09:00 2h\n+11:00 1h30m (40m)\n+ 1h\n@Lavoro = 0h';
  assert.ok(isAreaRegister(source,areas));
  const {budgets,slots}=parseAreaRegister(source,areas);
  assert.deepEqual(slots.map(s=>s.minutes),[30,30,30,30,40,40,10,30,30]);
  assert.deepEqual(slots.map(s=>s.start),['09:00','09:30','10:00','10:30','11:00','11:40','12:20',null,null]);
- assert.equal(slots[0].linkedNotes[0].path,'Ovidio#I');
- assert.equal(slots[0].linkedNotes[0].label,'Ovidio');
+ assert.ok(slots.every(s=>s.linkedNotes.length===0));
+ assert.throws(()=>parseAreaRegister('@Studio = 5h\n+09:00 30m [[Ovidio]]',areas));
  assert.ok(slots.every(s=>s.areaId==='study'&&s.planned&&s.singleCycle));
  assert.equal(budgets[0].assigned,16200);
  assert.deepEqual(freeBudgetSessions(budgets[0]),[{count:1,seconds:1800}]);
@@ -41,7 +41,7 @@ import {formatCanonicalRow} from '../obsidian/canonical-daily.js';
 import {appendUnifiedAllocation,canonicalPlannerRows} from '../obsidian/daily-allocations.js';
 test('canonical write-back preserves gross duration and next-day offsets',()=>{
  const line=formatCanonicalRow({minutes:40,cycleMinutes:40,start:'01:00',dayOffset:true,notes:[{path:'Ovidio#I',label:'Ovidio'}],id:'slot-a'});
- assert.equal(line,'+25:00 40m (40m) [[Ovidio#I|Ovidio]] <!-- tempvs-allocation:slot-a -->');
+ assert.equal(line,'+25:00 40m (40m) <!-- tempvs-allocation:slot-a -->');
  const {slots}=parseAreaRegister('@Studio = 5h\n'+line,areas);
  assert.equal(slots.length,1);
  assert.equal(slots[0].minutes,40);
@@ -54,9 +54,9 @@ test('canonical write-back preserves gross duration and next-day offsets',()=>{
 test('allocation writer uses an existing canonical area section',()=>{
  const original='~~~tempus\n@Studio = 5h\n@Lavoro = 0h\n~~~\n';
  const next=appendUnifiedAllocation(original,{area:'Studio',minutes:60,start:'09:00',note:{path:'Ovidio'}},areas);
- assert.match(next,/\+09:00 1h \[\[Ovidio\]\]\n@Lavoro/);
+ assert.match(next,/\+09:00 1h\n@Lavoro/);
  assert.throws(()=>appendUnifiedAllocation(original,{area:'Personale',minutes:30},areas),/già presente/);
- const planned=canonicalPlannerRows('09:00 2x40m [[Ovidio]]','Studio',areas);
+ const planned=canonicalPlannerRows('09:00 2x40m','Studio',areas);
  const {slots}=parseAreaRegister('@Studio = 5h\n'+planned,areas);
  assert.deepEqual(slots.map(s=>[s.start,s.minutes]),[['09:00',40],['09:40',40]]);
 });

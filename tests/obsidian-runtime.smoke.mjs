@@ -165,93 +165,13 @@ test('a plugin change during note write cannot be overwritten by the prepared da
  await assert.rejects(p.daily.apply(plan),/sessioni sono cambiate durante il salvataggio/);
  assert.equal(p.state.defaults.workMinutes,50);assert.equal(p.state.sessions.length,0);assert.equal(vault.text(),original);await p.onunload();
 });
-test('unlinking a daily note preserves all sessions and removes only the local association',async()=>{
- const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p);await p.onload();
- await p.daily.apply(await p.daily.preview(vault.child()));const ids=p.state.sessions.map(s=>s.id),text=vault.text();
- await p.daily.detach(vault.file.path);
- assert.deepEqual(p.state.sessions.map(s=>s.id),ids);assert(p.state.sessions.every(s=>!s.noteBlockId));assert.equal(Object.keys(p.dailyNotes).length,0);assert.equal(vault.text(),text);await p.onunload();
-});
 
 
-test('starting from an estimate writes the daily and derives gross minutes once',async()=>{
- const {PluginClass}=mockPlugin(true),p=new PluginClass();await p.onload();
- const area=p.config.areas.find(a=>a.name==='Studio');
- await p.estimates.start({path:'Tacito.md',title:'Tacito'},{area:'Studio',areaId:area.id,minutes:30});
- const file=p.app.vault.getMarkdownFiles()[0];
- assert.match(file.text,/Tacito.md/);
- await p.daily.syncFile(file.path);assert.equal(p.state.sessions.length,1);
- assert.equal(p.estimates.totals().get('Tacito.md'),1800);
- await p.onunload();
-});
-test('assigned study time is editable in the daily note and becomes one linked timer session',async()=>{
- const {PluginClass}=mockPlugin(false),p=new PluginClass();
- const date='2099-11-08',note={path:'Letture/Libro.md',label:'Libro'},files=new Map();
- const vault={
-  getAbstractFileByPath:path=>files.get(path),
-  read:async file=>file.text,
-  process:async(file,edit)=>{file.text=edit(file.text);},
-  create:async(path,text)=>{
-   const file={path,text,basename:date,extension:'md'};
-   files.set(path,file);
-   return file;
-  }
- };
- p.app.vault=vault;
- await p.onload();
- await p.assignTime({area:'Studio',minutes:30},date,note);
- const file=files.get(date+'.md');
- assert.match(file.text,/- \[\[Letture\/Libro.md\|Libro\]\] @30m @Studio/);
- file.text=file.text.replace('```TEMPVS\n','```TEMPVS\nStudio = 8h\n').replace(' @Studio','');
- assert.equal(p.state.sessions.length,0);
- assert.equal(p.active(),null);
- await p.onunload();
- file.text=file.text.replace('@30m','@40m');
- const next=new PluginClass();next.app.vault=vault;await next.onload();
- await next.daily.syncFile(file.path);
- const [allocation]=next.allocatedOn(date);
- assert.equal(allocation.minutes,40);
- assert.equal(allocation.note.path,note.path);
- const save=next.saveData.bind(next);
- next.saveData=()=>Promise.reject(Error('disk full'));
- await assert.rejects(next.scheduleAllocation(allocation,'13:00'),/disk full/);
- assert.match(file.text,/@40m/);
- assert.equal(next.state.sessions.length,0);
- next.saveData=save;
- await next.schedule('Studio @30m +15:00',date);
- await assert.rejects(next.scheduleAllocation(allocation,'15:15'),/sovrappongono/);
- assert.match(file.text,/@40m/);
- await next.scheduleAllocation(allocation,'13:00');
- assert.equal(next.allocatedOn(date).length,0);
- assert.match(file.text,/Studio = 8h\n- .* @40m \+13:00/);
- const session=next.state.sessions.find(item=>item.start==='13:00');
- assert.equal(session.date,date);
- assert.equal(session.end,'13:40');
- assert.equal(session.linkedNotes[0].path,note.path);
- await assert.rejects(next.scheduleAllocation(allocation,'14:00'),/cambiata/);
- await next.onunload();
-});
 
-test('migration adds each previous allocation once and preserves the existing daily block',async()=>{
- const {PluginClass,getSaved}=mockPlugin(false),p=new PluginClass();
- const date='2099-11-08',path='Daily/'+date+'.md';
- const original='# Sabato\n\n```TEMPVS\nStudio +16:00-17:00 -60m\n```\n';
- const file={path,basename:date,extension:'md',text:original};
- p.app.internalPlugins={getPluginById:()=>({instance:{options:{folder:'Daily'}}})};
- p.app.vault={
-  getAbstractFileByPath:p=>p===path?file:null,
-  read:async()=>file.text,
-  process:async(_file,edit)=>{file.text=edit(file.text);}
- };
- await p.onload();
- file.text+='\n```tempvs-assegnazioni\nStudio @25m [[Lettura]]\n```\n';
- await p.daily.migrateAllocationBlock(file);
- await p.daily.syncFile(file.path);
- assert.doesNotMatch(file.text,/tempvs-assegnazioni/);
- assert.match(file.text,/- \[\[Lettura\]\] @25m @Studio/);
- assert.equal(p.allocatedOn(date).length,1);
- assert.equal(getSaved().allocations,undefined);
- await p.onunload();
-});
+
+
+
+
 
 test('e-ink uses one boundary alarm and no hidden countdown, retains focus and restores the device preference',async()=>{
  const {PluginClass,intervals,notices,context}=mockPlugin(true);
@@ -293,30 +213,7 @@ test('e-ink uses one boundary alarm and no hidden countdown, retains focus and r
  await next.onunload();assert.equal(intervals.size,0);
 });
 
-test('daily authority survives interrupted edits, ignores orphan history, and supersedes stored ledgers',async()=>{
- const {PluginClass,getSaved}=mockPlugin(false),p=new PluginClass();await p.onload();
- const vault=p.app.vault,day=await vault.create('2099-12-01.md','```TEMPVS\nStudio = 2h\n14:00 30m Studio [[Libro]]\n```');
- const book=await vault.create('Libro.md','```TEMPVS\nT: 9h @Studio\n```');
- await p.daily.syncFile(day.path);
- const session=p.state.sessions[0];session.finished=true;session.actualSeconds=720;
- const valid=day.text;day.text=valid.slice(0,-1);
- await assert.rejects(p.daily.syncFile(day.path),/Chiudi il blocco/);
- assert.equal(p.state.sessions[0].actualSeconds,720);
- day.text=valid.replace('[[Libro]]','[[Libro]]\n[[Promemoria]]');await p.daily.syncFile(day.path);
- assert.equal(p.state.sessions[0].finished,true);
- day.text=day.text.replace('30m Studio','30m @Studio');await p.daily.syncFile(day.path);
- assert.equal(p.estimates.totals().get(book.path),1800);
- assert.equal(Object.values(p.dailyNotes)[0].budgets[0].assigned,1800);
- assert.match(book.text,/T: 30m @Studio/);
- p.state.history.push({sessionId:'orphan',area:'Studio',minutes:60,linkedNotes:[{path:'Libro'}]});
- assert.equal(p.estimates.totals().get(book.path),1800);
- day.text='# Daily';await p.daily.syncFile(day.path);assert.match(book.text,/T: 0h @Studio/);
- await p.onunload();
- book.text=book.text.replace('0h','7h');
- const next=new PluginClass();await next.onload();await next.daily.initialize();
- assert.match(book.text,/T: 0h @Studio/);assert.equal(next.state.sessions.length,0);
- assert.equal(getSaved().archive,undefined);await next.onunload();
-});
+
 
 test('upgrade excludes archive-only sessions, allocations and Dropbox data even when the old ledger says otherwise',async()=>{
  const {PluginClass,getSaved}=mockPlugin(false),p=new PluginClass();
@@ -346,85 +243,14 @@ test('a dated project note outside the configured daily location cannot contribu
  await p.onunload();
 });
 
-test('a malformed daily row does not block valid credits in the same or other days',async()=>{
- const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
- const book=await vault.create('Libro.md','```TEMPVS\n@Studio 4 -30m\n```\n\n```TEMPVS\nT: 8h @Studio\n```');
- const bad=await vault.create('2099-12-01.md','```TEMPVS\nStudio = 4h\n- [[Altra]] @1h = +08:00\n- [[Libro#Capitolo|Leggi]] @1h = 2 +14:00\n```');
- await vault.create('2099-12-02.md','```TEMPVS\nStudio = 1h\n- [[Libro]] @30m = 2 +21:00-21:30\n```');
- await p.onload();await p.daily.initialize();
- assert.match(book.text,/T: 90m @Studio/);
- assert.equal(p.estimates.totals().get(book.path),5400);
- assert.ok(p.daily.errors.has(bad.path));
- bad.text=bad.text.replace('= +08:00','= 1 +08:00');
- await p.daily.syncFile(bad.path);
- assert.match(book.text,/T: 90m @Studio/);
- assert.equal(p.daily.errors.has(bad.path),false);
- await p.onunload();
-});
 
 
-test('a unique bibliographic title or alias credits the existing reading note',async()=>{
- const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
- const book=await vault.create('letture/capitolo.md','Testo');
- const title='Manuale (2024): capitolo 1';
- p.app.metadataCache={getFileCache:file=>file===book?{frontmatter:{title,aliases:[title,'Capitolo primo']}}:null};
- await vault.create('2099-12-01.md','```TEMPVS\nStudio = 2h\n- [['+title+']] @90m = 3\n- [[Capitolo primo#Pagina]] @30m = 1\n```');
- await p.onload();await p.daily.initialize();
- assert.match(book.text,/T: 2h @Studio/);
- assert.equal(p.estimates.totals().get(book.path),7200);
- await p.onunload();
-});
 
-test('task ↔ daily: anchored dates, persistent task links, totals, rename, restart and history',async()=>{
- const {PluginClass,context}=mockPlugin(false);
- // Simulate crossing midnight between two Obsidian launches.
- let clock='2090-10-10T08:00:00';
- context.Date=class extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return +new Date(clock);}};
- const p=new PluginClass();await p.onload();
- const vault=p.app.vault,source='~~~TEMPVS\n- [ ] @Studio 2h\n~~~\n';
- const file=await vault.create('Libro.md',source+'- [ ] Prima ⌚️3x30m +12:09 🔼 ^lettura');
- await p.daily.syncFile(file.path);await p.taskSync.reconcile(file.path);
- const daily=vault.getAbstractFileByPath('2090-10-10.md');
- assert.ok(daily,p.taskSync.errors.get(file.path));
- const times=()=>Array.from(p.state.sessions,s=>s.start).sort();
- assert.deepEqual(times(),['12:09','12:39','13:09']);assert.equal(p.taskSync.stats({path:file.path,id:'lettura'}).done,0);
- assert.equal(p.estimates.totals().get(file.path),5400);
- assert.equal(p.taskSync.totals(file.path),0);assert.equal(p.taskSync.totals(null,'Studio','2090-10-10'),0);
- assert.match(daily.text,/Libro.md#\^lettura\|⌚ Prima/);
- file.text=file.text.replace('- [ ] Prima','\n\n- [ ] Titolo cambiato');
- await p.taskSync.reconcile(file.path);assert.equal(p.state.sessions.length,3);
- const second=p.state.sessions.find(s=>s.start==='12:39');
- await p.daily.moveTimes(new Map([[second.id,+new Date('2090-10-10T15:00:00')]]));
- await p.taskSync.reconcile(file.path);
- assert.match(file.text,/3x30m \+12:09 \+13:09 \+15:00/);
- await p.daily.undoOrder();await p.taskSync.reconcile(file.path);
- assert.deepEqual(times(),['12:09','12:39','13:09']);
- file.text=file.text.replace(/⌚️3x30m(?: \+[\d:]+)+/,'⌚️3x30m +10:00');
- await p.taskSync.reconcile(file.path);assert.deepEqual(times(),['10:00','10:30','11:00']);
- const other=await vault.create('Cartella/Nuovo.md',file.text);file.text='';
- await p.daily.moveReferences('Libro.md',other.path);
- assert.ok(daily.text.includes('Cartella/Nuovo.md#^lettura'));
- await p.onunload();clock='2090-10-11T08:00:00';
- const next=new PluginClass();await next.onload();await next.daily.initialize();await next.taskSync.reconcile(other.path);
- assert.equal(vault.getAbstractFileByPath('2090-10-11.md'),undefined);
- assert.equal(next.state.sessions.length,3);assert.equal(next.taskSync.stats({path:other.path,id:'lettura'}).seconds,5400);
- assert.equal(next.taskSync.totals(other.path),5400);assert.equal(next.taskSync.totals(null,'Studio','2090-10-10'),5400);
- other.text=other.text.replace('- [ ] Titolo','- [x] Titolo');
- await next.taskSync.reconcile(other.path);assert.match(other.text,/- \[x\] Titolo/);
- other.text=source;await next.taskSync.reconcile(other.path);assert.equal(next.state.sessions.length,3);
- assert.ok(daily.text.includes('⌚ '));await next.onunload();
-});
 
-test('multi-day and partial assignments keep estimate and daily ownership',async()=>{
- const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
- const file=await p.app.vault.create('Note.md','- [ ] Task ⌚2x30m ^id');
- const note={path:'Note.md#^id',label:'⌚ Task'};
- await p.daily.writeAllocation({date:'2090-10-10',area:'Studio',minutes:30,start:'08:00',note});
- await p.daily.writeAllocation({date:'2090-10-11',area:'Studio',minutes:30,start:'10:00',note});
- await p.taskSync.reconcile(file.path);
- assert.match(file.text,/⌚2x30m \^id/);assert.equal(p.taskSync.stats({path:file.path,id:'id'}).scheduled,2);
- await p.onunload();
-});
+
+
+
+
 
 test('legacy timed ranges retain duration and can be reordered without converting their register',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
@@ -440,39 +266,7 @@ test('legacy timed ranges retain duration and can be reordered without convertin
  await p.onunload();
 });
 
-test('shared task estimates follow future daily rows, preserve elapsed shares, rename and reload',async()=>{
- const {PluginClass,context}=mockPlugin(false);
- let clock='2090-10-10T08:00:00';
- context.Date=class extends Date{constructor(...args){super(...(args.length?args:[clock]));}static now(){return +new Date(clock);}};
- const plugin=new PluginClass();await plugin.onload();
- const v=plugin.app.vault,note=await v.create('Libro.md','- [ ] Breve ⌚2x30m=5m +12:00 @Studio ^a');
- await plugin.taskSync.reconcile(note.path);
- const daily=v.getAbstractFileByPath('2090-10-10.md');
- assert.ok(daily,plugin.taskSync.errors.get(note.path));
- assert.equal(plugin.estimates.totals().get(note.path),600);
- const other=await v.create('Commento.md','- [ ] Collegamenti ⌚1x30m @Studio ^b');
- plugin.taskSync.index(other.path,other.text);
- const ids=plugin.state.sessions.map(s=>s.id);
- await plugin.setSessionNote([ids[0]],'[[Commento.md#^b|⌚ Collegamenti]]');
- assert.equal(plugin.estimates.totals().get(other.path),1500);
- clock='2090-10-10T12:31:00';note.text=note.text.replace('=5m','=7m');
- await plugin.taskSync.reconcile(note.path);
- // The second session is already running. Neither reservation can change.
- assert.equal(plugin.estimates.totals().get(note.path),600);
- assert.equal(plugin.taskSync.totals(note.path),300);
- assert.equal(plugin.taskSync.totals(null,'Studio','2090-10-10'),1800);
- other.text=other.text.replace('[ ]','[x]');await plugin.taskSync.reconcile(other.path);
- assert.ok(!plugin.state.sessions[0].finished);
- const renamed=await v.create('Rinominata.md',other.text);other.text='';
- await plugin.daily.moveReferences(other.path,renamed.path);
- assert.ok(daily.text.includes('Rinominata.md#^b'));
- await plugin.onunload();clock='2090-10-11T08:00:00';
- const next=new PluginClass();await next.onload();await next.daily.initialize();
- assert.deepEqual(Array.from(next.state.sessions,s=>s.id),Array.from(ids));
- assert.equal(next.taskSync.totals(renamed.path),1500);assert.equal(next.taskSync.totals(note.path),600);
- assert.equal(next.taskSync.totals(null,'Studio','2090-10-10'),3600);
- await next.onunload();
-});
+
 
 test('retrospective runtime 1.0: daily expansion, editing, reload and deletion',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;

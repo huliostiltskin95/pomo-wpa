@@ -44,14 +44,14 @@ test('historic task association is readable from the daily alone',()=>{
 });
 const day='2090-10-10', state=normalizeArchive({sessions:[]});
 function plan(source){return prepareDailyPlan({source,date:day,blockId:'day',state});}
-test('single and multiple drag preserve durations, links and gaps',()=>{
- const src='Studio\n09:00 1x30m [[A]]\n09:30 1x60m [[B#^t|⌚ Task]]\n10:30 1x30m\n13:00 1x30m\nGoogle Calendar · 09:00–12:00 · Viaggio';
+test('single and multiple drag preserve area durations and gaps',()=>{
+ const src='Studio\n09:00 1x30m\n09:30 1x60m\n10:30 1x30m\n13:00 1x30m\nGoogle Calendar · 09:00–12:00 · Viaggio';
  const p=plan(src),[a,b,c,d]=p.sessions;
  const changes=reorderTimes(p.sessions,new Set([a.id,c.id]),b.id);
  const next=rewriteTimes({source:src,date:day},p.records,p.sessions,changes);
  const out=plan(next);assert.equal(out.sessions.length,4);assert.ok(next.includes('Google Calendar · 09:00–12:00 · Viaggio'));
  assert.deepEqual(out.sessions.map(s=>s.start),['10:00','09:00','10:30','13:00']);
- assert.equal(out.sessions[1].linkedNotes[0].path,'B#^t');
+ assert.ok(out.sessions.every(s=>!s.linkedNotes?.length));
  assert.throws(()=>reorderTimes(p.sessions,new Set([b.id]),d.id),/intervallo libero/);
  assert.throws(()=>reorderTimes([{...a,finished:true},b,c,d],new Set([a.id]),c.id),/svolta/);
  assert.ok(reorderTimes(p.sessions,new Set([a.id]),b.id).size);

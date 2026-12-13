@@ -1,4 +1,4 @@
-name: Verify TEMPVS retrospective development
+name: Verify TEMPVS development
 on:
   push:
     branches: ['feature/tempvs-1.1-retrospective']
@@ -8,26 +8,22 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --no-package-lock
-      - name: Targeted acceptance and 1.0 release regression suite
-        run: node --test tests/retrospective-v1.test.mjs tests/immersive-break.test.mjs tests/area-only.test.mjs tests/gross-ratio.test.mjs tests/google-calendar.test.mjs tests/tempo-core.test.js tests/tempo-audio.test.js tests/tempo-chime.test.mjs tests/ambient-prearm.test.mjs
-      - name: Build plugin
-        run: npm run build:obsidian
-      - name: Validate BRAT package
-        run: node --test tests/release-packaging.test.mjs
-      - name: Type check
-        run: npm run typecheck
-      - name: Runtime integration
-        run: node --test --test-name-pattern='retrospective runtime 1.0|immersive settings runtime' tests/obsidian-runtime.smoke.mjs
-      - name: Immersive browser integration
+      - run: npm test
+      - run: npm run build:obsidian
+      - run: npm run typecheck
+      - run: node --test tests/obsidian-runtime.smoke.mjs
+      - name: Obsidian browser integration
         run: |
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
+          node tests/obsidian-ui.e2e.mjs
           node tests/immersive-break.e2e.mjs
       - uses: actions/upload-artifact@v4
         with:
@@ -37,24 +33,3 @@ jobs:
             obsidian/dist/manifest.json
             obsidian/dist/styles.css
           if-no-files-found: error
-  historical:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-package-lock
-      - run: npm test
-
-  baseline:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: d66f7e110823d2cf7ff09b3bdb24d4fa66b33911
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-package-lock
-      - run: npm test
