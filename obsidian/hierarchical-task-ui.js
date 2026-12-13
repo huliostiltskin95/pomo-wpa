@@ -42,6 +42,7 @@ async function identify(p,loaded,selected){
   if(!n.id){const id=newId();lines[n.line]=lines[n.line].trimEnd()+' ^'+id;result.push({...n,id,key:key(n.path,id)});changed=true;}
   else result.push(n);
  }
+ if(!changed&&await p.daily.readMarkdown(loaded.file)!==loaded.text)throw Error('Nota modificata: riapri la programmazione.');
  if(changed){
   const next=lines.join(loaded.text.includes('\r\n')?'\r\n':'\n');
   await p.app.vault.process(loaded.file,current=>{
@@ -155,7 +156,25 @@ class TaskPlanningModal extends Modal{
    }catch(e){new Notice(e.message);apply.disabled=false;}};
   }
   const auto=panel.createEl('button',{text:'Anteprima distribuzione automatica del giorno'});
-  auto.onclick=()=>{output.empty();const candidates=rows.filter(r=>r.planned&&!r.locked&&!r.members?.length&&(!r.start||p.state.sessions.some(s=>s.id===r.sessionId&&+sessionBounds(s).start>Date.now())));const plan=proposeTaskPlan(nodes,candidates.map(r=>({key:r.sessionId,area:r.area,seconds:Math.round(r.minutes*60),start:r.start})),{day:this.day});for(const slot of plan){output.createEl('strong',{text:slot.area+' · '+(slot.start||'Senza orario')});for(const a of slot.assignments)output.createEl('div',{text:nodes.find(n=>n.key===a.key)?.title+' · '+readableDuration(a.seconds)});if(slot.residual)output.createEl('small',{text:'Residuo: '+readableDuration(slot.residual)});}if(!plan.length)output.createEl('p',{text:'Nessuna sessione futura libera.'});};
+  auto.onclick=()=>{output.empty();const candidates=rows.filter(r=>r.planned&&!r.locked&&!r.members?.length&&(!r.start||p.state.sessions.some(s=>s.id===r.sessionId&&+sessionBounds(s).start>Date.now())));const plan=proposeTaskPlan(nodes,candidates.map(r=>({key:r.sessionId,area:r.area,seconds:Math.round(r.minutes*60),start:r.start})),{day:this.day});for(const slot of plan){output.createEl('strong',{text:slot.area+' · '+(slot.start||'Senza orario')});for(const a of slot.assignments)output.createEl('div',{text:nodes.find(n=>n.key===a.key)?.title+' · '+readableDuration(a.seconds)});if(slot.residual)output.createEl('small',{text:'Residuo: '+readableDuration(slot.residual)});}if(!plan.length)output.createEl('p',{text:'Nessuna sessione futura libera.'});
+   const used=plan.flatMap(slot=>slot.assignments.map(a=>a.key));
+   if(used.length){
+    const confirm=output.createEl('button',{text:'Applica distribuzione proposta'});
+    confirm.onclick=async()=>{confirm.disabled=true;let saved=0;try{
+     const chosen=nodes.filter(n=>used.includes(n.key));
+     const identified=await identify(p,loaded,chosen);
+     const byKey=new Map(chosen.map((n,i)=>[n.key,identified[i]]));
+     // Each individual daily transaction is validated; a concurrent edit stops
+     // subsequent writes and reports the number already committed.
+     for(const slot of plan.filter(s=>s.assignments.length)){
+      const r=availableRows(p,this.day).find(r=>r.sessionId===slot.key);
+      if(!r||!r.planned||r.members?.length||r.locked||r.start&&!p.state.sessions.some(s=>s.id===r.sessionId&&+sessionBounds(s).start>Date.now()))throw Error('Sessione non più libera.');
+      const members=slot.assignments.map(a=>({path:byKey.get(a.key).key,label:'⌚ '+byKey.get(a.key).title,seconds:a.seconds}));
+      await saveTaskMembers(p,{block:r.registerBlock,source:p.daily.bindings[r.registerBlock]?.source},r.sessionId,members);saved++;
+     }
+     new Notice('Distribuzione salvata: '+saved+' sessioni.');this.close();p.refresh(true);
+    }catch(e){new Notice('Sessioni salvate: '+saved+'. '+e.message);confirm.disabled=false;p.refresh(true);}};
+   }};
  }
 }
 export function openTaskPlanning(plugin,options={}){const file=options.file||plugin.app.workspace.getActiveFile();new TaskPlanningModal(plugin,{...options,file:fileIsNote(plugin,file)?file:null}).open();}
