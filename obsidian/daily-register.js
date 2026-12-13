@@ -82,6 +82,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   if(slot.planned)for(const key of ['focusMinutes','customBreakMinutes','cycleMinutes'])if(slot[key]!=null)record[key]=slot[key];
   if(slot.singleCycle)record.cycleMinutes=slot.minutes;
   if(slot.canonical)record.canonical=true;
+  if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+Math.round(slot.minutes*60000))):null});
   if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked});
   if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
@@ -98,7 +99,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
     {workMinutes:slot.focusMinutes??state.defaults.workMinutes,breakEnabled:state.defaults.breakEnabled,
      ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})}):null;
    sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime.slice(0,5),end:preciseClock(end).slice(0,5),
-    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes})});
+    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {})});
   }
  }
  const other=state.sessions.filter(s=>!claimed.has(s.id)&&s.noteBlockId!==blockId&&!s.dailyRetired&&!s.manualSuperseded);
@@ -124,8 +125,9 @@ export function applyRegister(state,plan){
  state.sessions=state.sessions.filter(s=>!replaced.has(s.id)).concat(plan.sessions.map(s=>{
   const old=existing.get(s.id);
   const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
-  return {...s,actualSeconds:old?.actualSeconds||0,
-   ...(sameTime?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.phaseSchedule}: {})};
+  if(s.completed)return {...s,actualSeconds:old?.actualSeconds||0,finished:true,paused:false};
+  return {...s,actualSeconds:old?.completed?0:old?.actualSeconds||0,
+   ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.phaseSchedule}: {})};
  }));
  const obsolete=state.history.filter(h=>(h.registerBlock===plan.blockId||replaced.has(h.sessionId))&&!plan.records.some(r=>r.sessionId===h.sessionId)).map(h=>h.sessionId);
  state.history=state.history.filter(h=>h.registerBlock!==plan.blockId&&!replaced.has(h.sessionId)).concat(plan.records);

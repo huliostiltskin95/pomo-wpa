@@ -1,3 +1,5 @@
+import {expandCompletedRows,retrospectiveTotals} from './retrospective.js';
+import {movedTarget,moveBlockLinks} from './moved-links.js';
 import {bareSessionRow,membersOf,withMembers,distributeParts} from './shared-sessions.js';
 import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
 import {canonicalSessionLine} from './canonical-session.js';
@@ -9,7 +11,7 @@ import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlo
 import {DailyPlannerModal} from './daily-planner-modal.js';
 import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
 import {renderManualEstimates} from './manual-estimates.js';
-import {isLedger} from './note-ledger.js';
+import {isLedger,isAutomaticLedger,updateAutomaticLedger} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
 import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-estimates.js';
 import {MarkdownRenderChild,Notice,moment} from 'obsidian';
@@ -90,6 +92,10 @@ export class DailyBlocks {
   }
   // Daily Markdown owns each session; detaching would leave an orphan.
 
+  this.plugin.addCommand({id:'rebuild-note-ledgers',name:'Ricalcola consuntivi delle note',callback:async()=>{
+   if(this.rebuildingLedgers)return;this.rebuildingLedgers=true;
+   try{await this.ready;await this.initialize();new Notice('TEMPVS: consuntivi ricalcolati.');}catch(e){new Notice(e.message);}finally{this.rebuildingLedgers=false;}
+  }});
   this.plugin.addCommand({id:'plan-daily-note',name:'Pianifica la giornata',callback:async()=>{
    try{new DailyPlannerModal(this,await this.plannerTarget()).open();}
    catch(error){new Notice(error.message);}
@@ -363,12 +369,21 @@ export class DailyBlocks {
   for(const path of [...this.partialDays.keys()])if(relocated(path)!==path){this.partialDays.delete(path);this.schedule(relocated(path));}
   const notes=(plugin.estimates?.notes||[]).filter(n=>relocated(n.path)!==n.path);
   const bindings=Object.values(this.bindings).filter(b=>relocated(b.path)!==b.path);
-  if(!notes.length&&!bindings.length)return;
+  const changed=Object.entries(this.bindings).filter(([,b])=>moveBlockLinks(b.source,target=>movedTarget(target,oldPath,newPath,b.path,(p,s)=>plugin.app.metadataCache?.getFirstLinkpathDest?.(p,s)))!==b.source);
+  if(this.ledgerVersions.has(oldPath)){this.ledgerVersions.delete(oldPath);this.ledgerVersions.set(newPath,null);}
+  if(!notes.length&&!bindings.length&&!changed.length){await this.syncLedgers();return;}
   this.applying=true;
   try{await plugin.change(()=>{
    for(const n of notes){n.path=relocated(n.path);n.title=n.path.split('/').pop().replace(/\.md$/i,'');}
    for(const b of bindings)b.path=relocated(b.path);
-  });}finally{this.applying=false;this.refresh();}
+  });
+   for(const [id,b] of changed){const ctx=await this.context(b.path);if(!ctx||ctx.kind)continue;
+    const source=moveBlockLinks(ctx.block.source,target=>movedTarget(target,oldPath,newPath,b.path,(p,s)=>plugin.app.metadataCache?.getFirstLinkpathDest?.(p,s)));
+    if(source!==ctx.block.source)await this.writeSource(ctx.file,id,ctx.block.source,source,ctx.block.lineStart);
+    this.schedule(b.path);
+   }
+  }finally{this.applying=false;this.refresh();}
+  await this.syncLedgers();
  }
  queue(work){const result=this.chain.catch(()=>{}).then(()=>{if(this.destroyed)throw Error('TEMPVS non è attivo.');return work();});this.chain=result;return result;}
  refresh(path){for(const child of this.children)if(!path||child.ctx.sourcePath===path)child.refresh();}
@@ -398,8 +413,39 @@ export class DailyBlocks {
   }
   return this.creditAliases.get(path.trim().normalize().toLowerCase());
  }
- // T: entries are manual. Never rewrite a note from a daily session.
- async syncLedgers(){}
+ // T: entries remain manual; only generated C: rows are replaced.
+ async syncLedgers(forcePath){
+  const {app,state}=this.plugin,vault=app.vault;
+  if(!vault?.process||this.indexing||this.unreadDays?.size)return;
+  const totals=retrospectiveTotals(state,id=>this.bindings[id]?.path,(target,source)=>this.resolveCreditPath(target,source));
+  const paths=forcePath?[forcePath]:new Set([...totals.keys(),...this.ledgerVersions.keys()]);
+  for(const path of paths){
+   const areas=totals.get(path)||new Map(),version=JSON.stringify([...areas].sort());
+   if(!forcePath&&version===this.ledgerVersions.get(path))continue;
+   const file=vault.getAbstractFileByPath(path);
+   if(file?.extension!=='md'||file.path!==path||this.panelDay(file)){this.ledgerVersions.delete(path);continue;}
+   try{
+    const before=await this.readMarkdown(file),after=updateAutomaticLedger(before,areas);
+    if(before!==after)await vault.process(file,current=>{if(current!==before)throw Error('Modifica in corso: consuntivo non aggiornato.');return after;});
+    if(areas.size)this.ledgerVersions.set(path,version);else this.ledgerVersions.delete(path);
+   }catch(error){this.errors.set(path,error.message);this.ledgerVersions.delete(path);}
+  }
+ }
+ completeSessions(completed){
+  return this.queue(async()=>{
+   if(this.indexing||this.destroyed)return;
+   for(const [id,binding] of Object.entries(this.bindings)){
+    const records=this.plugin.state.history.filter(r=>r.registerBlock===id),selected=new Map([...completed].filter(([key])=>records.some(r=>r.sessionId===key&&r.planned)));
+    if(!selected.size)continue;
+    const context=await this.context(binding.path);
+    if(context?.block.source!==binding.source)throw Error('La daily è cambiata; sincronizza prima di registrare.');
+    const source=expandCompletedRows(binding,records,this.plugin.state.sessions,selected);
+    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+    if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante la registrazione.');
+    await this.commit({...context,...plan,originalSource:binding.source,preserveSource:true});
+   }
+  });
+ }
  async initialize(){
   this.indexing=true;
   this.unreadDays=new Set();
@@ -410,7 +456,7 @@ export class DailyBlocks {
    try{markdown=await this.readMarkdown(file);}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);continue;}
    
    if(!/tempvs|tempus/i.test(markdown))continue;
-   if(findDailyBlocks(markdown).some(block=>isLedger(block.source)))this.ledgerVersions.set(file.path,null);
+   if(findDailyBlocks(markdown).some(block=>isAutomaticLedger(block.source)))this.ledgerVersions.set(file.path,null);
    try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.partialDays.has(file.path)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
   }
   this.indexing=false;
@@ -539,15 +585,15 @@ export class DailyBlocks {
      delete this.bindings[id];
     });}finally{this.applying=false;}
    }
-   await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();return;
+   await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();else if(!this.indexing)await this.syncLedgers(path);return;
   }
   if(context.kind==='ledger'){
    await this.syncEstimate(null,path);
-   if(this.indexing)this.ledgerVersions.set(path,null);
+   if(this.indexing&&isAutomaticLedger(context.block.source))this.ledgerVersions.set(path,null);
    this.errors.delete(path);await this.syncLedgers(path);this.refresh(path);return;
   }
   if(context.kind==="estimate-empty"){await this.syncEstimate(null,path);this.errors.delete(path);this.refresh(path);return;}
-  if(context.kind==="estimate"){await this.syncEstimate(context,path);this.errors.delete(path);this.refresh(path);return;}
+  if(context.kind==="estimate"){await this.syncEstimate(context,path);if(!this.indexing)await this.syncLedgers(path);this.errors.delete(path);this.refresh(path);return;}
   await this.syncEstimate(null,path);
   const blockId=this.bindingId(path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,path,context.date);

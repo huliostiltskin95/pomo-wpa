@@ -26,7 +26,12 @@ export function parseManualEstimates(source,areas){
  return entries;
 }
 export function renderManualEstimates(parent,source,areas,format){
- const entries=parseManualEstimates(source,areas);
+ const manual=source.split(/\r?\n/).filter(line=>!/^\s*C:/i.test(line)).join('\n');
+ const entries=manual.trim()?parseManualEstimates(manual,areas):[];
+ for(const line of source.split(/\r?\n/).filter(line=>/^\s*C:/i.test(line))){
+  const m=/^\s*C:\s*(\d+)([hms])\s+@(.+?)\s*$/i.exec(line);
+  if(m)parent.createDiv({cls:'tempvs-estimate'}).createEl('strong',{text:m[3]+' · Consuntivo automatico '+format(Number(m[1])*scale[m[2].toLowerCase()])});
+ }
  for(const entry of entries){
   const box=parent.createDiv({cls:'tempvs-estimate'});
   box.createEl('strong',{text:entry.area+' · Stima '+format(entry.estimated)});

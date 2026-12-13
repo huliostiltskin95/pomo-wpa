@@ -904,15 +904,26 @@ export default class TempvsPlugin extends Plugin {
   record() {
     const now = Date.now();
     if ((this.eink && this.einkHidden) || now <= this.lastTick) { this.lastTick = now; return; }
+    const completed=new Map();
     for (const s of this.state.sessions) {
       const elapsed = measuredFocus(s, this.lastTick, now, this.eink ? Infinity : 15000);
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
+      const bounds=sessionBounds(s);
+      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end)completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
     this.lastTick = now;
+    if(completed.size)this.queueCompleted(completed);
+  }
+  queueCompleted(completed){
+    this.pendingCompletions??=new Map();for(const [id,seconds] of completed)this.pendingCompletions.set(id,seconds);
+    if(this.completing||!this.daily||this.daily.indexing)return;
+    const batch=new Map(this.pendingCompletions);this.completing=true;
+    this.daily.completeSessions(batch).then(()=>{for(const id of batch.keys())this.pendingCompletions.delete(id);}).catch(e=>new Notice('TEMPVS: '+e.message)).finally(()=>{this.completing=false;});
   }
   tick() {
     this.notifyPhaseTransition();
     this.record();
+    if(this.pendingCompletions?.size&&!this.completing&&Date.now()-(this.completionRetry||0)>15000){this.completionRetry=Date.now();this.queueCompleted(new Map());}
     const now = Date.now();
     if (this.dirty && now - this.lastSave >= 15000) {
       this.persist().catch(e => new Notice("TEMPVS: salvataggio fallito: " + e.message));
@@ -924,7 +935,7 @@ export default class TempvsPlugin extends Plugin {
   timerKey(s){const b=sessionBounds(s);return JSON.stringify([s.date,s.area,+b.start,+b.end]);}
   restoreTimerFlags(sessions,existing){
     for(const s of sessions){
-      if(existing.has(s.id))continue;
+      if(existing.has(s.id)||s.completed)continue;
       const flags=this.timerFlags[this.timerKey(s)];
       if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:flags.actualSeconds,phaseSchedule:flags.phaseSchedule});
     }
@@ -1067,7 +1078,9 @@ export default class TempvsPlugin extends Plugin {
   async finish() {
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
+    const bounds=sessionBounds(s),seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),Math.round((Date.now()-bounds.start)/1000)));
     await this.change(() => { s.finished = true; s.paused = false; });
+    if(s.registerPlanned)this.queueCompleted(new Map([[s.id,seconds]]));
     this.lastNoticeCheck = Date.now();
     this.lastNotifiedPhase = this.currentNoticePhase(new Date(this.lastNoticeCheck));
   }

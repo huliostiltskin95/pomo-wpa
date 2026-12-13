@@ -1,3 +1,4 @@
+import {completionSuffix,completedSlot} from './retrospective.js';
 import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
 import {DEFAULTS} from '../core/tempo-core.js';
@@ -90,7 +91,7 @@ const possibleArea=new RegExp('^(.+?)\\s+[@*]?'+quantity+'$','i');
 export const isAreaRegister=(source,areas)=>isCanonicalDaily(source)||source?.split(/\r?\n/).some(line=>{
  if(isReminder(line))return false;
  const text=expandDailyLine(bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
- return isCompactAreaRow(text)||timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
+ return isCompactAreaRow(text)||(/^\s*-/.test(text)&&/\s+done(?:=\d+s)?(?=\s|$)/i.test(text))||timeFirstRow(text)||dailyInterval(text)||matchBudgetHeading(text,areas)||plannedTask.test(text)||/^\s*-?\s*\[\[.*\]\]\s+[@*\d]/.test(text)||
   (!/[+=]/.test(text)&&!text.startsWith('@')&&possibleArea.test(text));
 });
 export function readableDuration(seconds){
@@ -147,28 +148,32 @@ function parseCanonicalAreaRegister(source,areas){
     budgets.push(budget);continue;
    }
    if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
-   const compactArea=compactAreaSlots(line,areas,index);
+   const completion=completionSuffix(line);
+   const planning=completion?.base??line;
+   const compactArea=compactAreaSlots(planning,areas,index);
    if(compactArea){
     if(compactArea.some(slot=>slot.areaId!==budget.areaId))throw Error('L’area della riga deve coincidere con il budget soprastante.');
     if(precision)throw Error('Usa una riga canonica per un orario con precisione in secondi.');
     const meta=readMembers(raw);
     if(meta.members?.length)throw Error('Rimuovi le task associate.');
     if(meta.locked&&compactArea.length!==1)throw Error('Blocca una singola sessione alla volta.');
-    for(const slot of compactArea)slots.push({...slot,...meta,canonical:true});
+    if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
+    for(const slot of compactArea)slots.push({...completion?completedSlot(slot,completion):slot,...meta,canonical:true});
     budget.assigned+=compactArea.reduce((n,slot)=>n+slot.minutes*60,0);
     continue;
    }
-   const parsed=canonicalRow(line);
+   const parsed=canonicalRow(planning);
    if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
    const linkedNotes=[];
    const cycles=canonicalSlots(parsed);
+   if(completion&&cycles.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
    const meta=readMembers(raw);
    if(meta.members?.length)throw Error('Le sessioni appartengono soltanto alle aree: rimuovi le task associate.');
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
     splitCredit(cycles[0].minutes*60,meta.members);
    }
-   for(const cycle of cycles)slots.push({...cycle,...meta,offset:offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes});
+   for(const cycle of cycles){const slot={...cycle,...meta,offset:offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
    budget.assigned+=parsed.minutes*60;
   }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
  }
@@ -190,8 +195,10 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
   parent=null;
   const firstSlot=slots.length;
   try{
-   const compactArea=compactAreaSlots(line,areas,index);
-   if(compactArea){slots.push(...compactArea);continue;}
+   const completion=completionSuffix(line);
+   const compactArea=compactAreaSlots(completion?.base??line,areas,index);
+   if(completion&&!compactArea)throw Error('Usa la forma compatta o canonica per una sessione conclusa.');
+   if(compactArea){if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');slots.push(...(completion?compactArea.map(slot=>completedSlot(slot,completion)):compactArea));continue;}
    const interval=dailyInterval(line);
    if(interval){
     if(!budget)throw Error('Indica un’area sopra la fascia oraria.');

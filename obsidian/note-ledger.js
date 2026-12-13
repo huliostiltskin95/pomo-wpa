@@ -1,7 +1,7 @@
 import {isActivitySource} from '../core/tempo-estimates.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 
-export const isLedger=source=>/^\s*T:/im.test(source);
+export const isLedger=source=>/^\s*[TC]:/im.test(source);
 const row=/^\s*T:\s*(\d+(?:[.,]\d+)?)([hms]?)(?:\s*\/\s*(\d+(?:[.,]\d+)?)([hms]))?\s+@(.+?)\s*$/i;
 const scale={h:3600,m:60,s:1};
 
@@ -122,4 +122,28 @@ export function updateSectionLedgers(markdown,totals,sections=new Map()){
   result=edit.block?replaceDailyBlock(result,edit.block,edit.source):result.slice(0,edit.at)+edit.text+result.slice(edit.at);
  }
  return result;
+}
+
+export const isAutomaticLedger=source=>/^\s*C:/im.test(source);
+// C: rows are derived; T: rows (including manual actuals) remain untouched.
+export function updateAutomaticLedger(markdown,areas){
+ const blocks=findDailyBlocks(markdown,true);
+ if(blocks.length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiornare il consuntivo.');
+ const derived=blocks.filter(b=>isAutomaticLedger(b.source));
+ if(derived.length>1)throw Error('Mantieni un solo consuntivo C: per nota.');
+ const block=derived[0]||blocks.find(b=>isLedger(b.source));
+ const lines=(block?.source.split(/\r?\n/)||[]).filter(line=>!/^\s*C:/i.test(line));
+ const credits=[...areas].filter(([,seconds])=>seconds>0).sort(([a],[b])=>a.localeCompare(b)).map(([area,seconds])=>{const d=duration(seconds);return 'C: '+d.value+d.unit+' @'+area;});
+ if(block){
+  const source=[...lines,...credits].join('\n');
+  if(source===block.source.replace(/\r\n/g,'\n'))return markdown;
+  if(!source.trim()){
+   // Remove only a generated-only block; leave other text intact.
+   return markdown.slice(0,block.start)+markdown.slice(block.end);
+  }
+  return replaceDailyBlock(markdown,block,source);
+ }
+ if(!credits.length)return markdown;
+ const nl=markdown.includes('\r\n')?'\r\n':'\n',fence=String.fromCharCode(96).repeat(3);
+ return markdown+(markdown.endsWith(nl)?nl:nl+nl)+fence+'TEMPVS'+nl+credits.join(nl)+nl+fence+nl;
 }

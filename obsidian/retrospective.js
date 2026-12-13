@@ -1,0 +1,93 @@
+import {noteLinks} from './notes-integration.js';
+import {canonicalDuration,formatCanonicalRow,isCanonicalDaily} from './canonical-daily.js';
+import {localDateString,sessionBounds,formatTime} from '../core/tempo-core.js';
+
+const metadata=/\s+<!-- tempvs-(?:start|allocation|tasks):[^]*? -->/g;
+export function completionSuffix(text){
+ const m=/\s+done(?:=(\d+)s)?(?=\s|$)(.*)$/i.exec(text);
+ if(!m)return null;
+ const links=m[2].trim();
+ if(links&&!/^(?:\[\[[^\[\]\n]+\]\](?:\s+|$))+$/.test(links))throw Error('Dopo done inserisci soltanto wikilink.');
+ const seconds=m[1]===undefined?null:Number(m[1]);
+ if(seconds!==null&&!Number.isSafeInteger(seconds))throw Error('Durata consuntiva non valida.');
+ return {base:text.slice(0,m.index).trim(),linkedNotes:noteLinks(links),seconds};
+}
+export function completionOfLine(line){
+ return /^\s*[+-]/.test(line)?completionSuffix(line.replace(metadata,'').trim()):null;
+}
+export function completedSlot(slot,completion){
+ if(!slot.start)throw Error('Una sessione conclusa richiede un orario.');
+ const gross=Math.round(slot.minutes*60),seconds=completion.seconds??gross;
+ if(seconds<0||seconds>gross)throw Error('Il consuntivo non può superare la durata della sessione.');
+ return {...slot,planned:false,completed:true,completedSeconds:seconds,linkedNotes:completion.linkedNotes};
+}
+export function decorateCompletion(line,row){
+ if(!row.completed)return line;
+ const marker=line.indexOf(' <!--');
+ const base=marker<0?line:line.slice(0,marker),suffix=marker<0?'':line.slice(marker);
+ const done=row.completedSeconds==null||row.completedSeconds===Math.round(row.minutes*60)?'done':'done='+row.completedSeconds+'s';
+ const links=(row.linkedNotes||[]).map(n=>' [['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join('');
+ return base+' '+done+links+suffix;
+}
+function clockOf(session,date){
+ if(!session)return {start:null};
+ const start=sessionBounds(session).start;
+ return {start:formatTime(start),dayOffset:localDateString(start)!==date,
+  offsetMs:start.getSeconds()*1000+start.getMilliseconds()};
+}
+function compactLine(r,clock,count=1){
+ if(clock.offsetMs)throw Error('Per orari al secondo usa la sintassi canonica.');
+ const at=clock.start&&(clock.dayOffset?String(Number(clock.start.slice(0,2))+24)+clock.start.slice(2):clock.start);
+ return '- '+canonicalDuration(r.minutes)+(count===1?'':' = '+count)+(at?' +'+at:'')+' @'+r.area;
+}
+function individual(r,s,date,canonical,seconds){
+ const clock=clockOf(s,date);
+ const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,...clock,id:'slot-'+r.sessionId}):
+  compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
+ return decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
+}
+export function expandCompletedRows(binding,records,sessions,completed){
+ const lines=binding.source.split(/\r?\n/),byId=new Map(sessions.map(s=>[s.id,s])),groups=new Map();
+ const canonical=isCanonicalDaily(binding.source);
+ for(const r of records){if(!groups.has(r.sourceRow))groups.set(r.sourceRow,[]);groups.get(r.sourceRow).push(r);}
+ for(const [index,group] of [...groups].sort((a,b)=>b[0]-a[0])){
+  if(!group.some(r=>completed.has(r.sessionId)))continue;
+  if(!Number.isInteger(index)||group.some(r=>r.conflict||r.sessionNumber||r.members?.length||r.locked))throw Error('Riga non compatibile con l’espansione automatica.');
+  const core=lines[index].replace(metadata,'').trim();
+  const compact=/^-\s*[\d.,]+[hm](?:\s*=\s*\d+)?(?:\s+\+\d{2}:\d{2})*\s+@[^@\[\]+]+$/i.test(core);
+  if(!compact&&(!canonical||!core.startsWith('+')))throw Error('Per la registrazione automatica usa la sintassi canonica o compatta della 1.0.');
+  const output=[];
+  for(let i=0;i<group.length;){
+   const r=group[i],s=byId.get(r.sessionId);
+   if(completed.has(r.sessionId)||r.completed){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId)));i++;continue;}
+   let j=i+1;
+   while(j<group.length){
+    const p=group[j-1],n=group[j],a=byId.get(p.sessionId),b=byId.get(n.sessionId);
+    if(completed.has(n.sessionId)||n.completed||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
+    j++;
+   }
+   const rest=group.slice(i,j),clock=clockOf(s,binding.date);
+   if(rest.length===1)output.push(individual(r,s,binding.date,canonical));
+   else if(canonical)output.push(formatCanonicalRow({minutes:rest.reduce((n,x)=>n+x.minutes,0),cycleMinutes:r.minutes,...clock}));
+   else if(!clock.offsetMs&&rest.every(x=>x.minutes===r.minutes))output.push(compactLine(r,clock,rest.length));
+   else for(const item of rest)output.push(individual(item,byId.get(item.sessionId),binding.date,canonical));
+   i=j;
+  }
+  lines.splice(index,1,...output);
+ }
+ return lines.join('\n');
+}
+// Only explicit completed daily rows contribute to this derived ledger.
+export function retrospectiveTotals(state,bindingPath,resolve){
+ const totals=new Map();
+ for(const r of state.history){
+  if(!r.completed||!r.registerBlock||!bindingPath(r.registerBlock))continue;
+  const source=bindingPath(r.registerBlock),gross=r.completedSeconds??Math.round(r.minutes*60);
+  // Unresolved destinations still occupy their share; never credit it to another note.
+  const keys=[...new Set((r.linkedNotes||[]).map(n=>{const target=n.path.split('#')[0];return resolve(target,source)||target.replace(/\.md$/i,'')+'.md';}))].sort();
+  if(!keys.length)continue;
+  const each=Math.floor(gross/keys.length),remainder=gross%keys.length;
+  keys.forEach((key,i)=>{const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+each+Number(i<remainder));totals.set(key,a);});
+ }
+ return totals;
+}

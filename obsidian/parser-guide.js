@@ -6,6 +6,8 @@ const sections=[
  ['Ripetizioni esplicite','- 30m = 3 +09:00 @Studio','Tre sessioni da 30 minuti. Puoi indicare più inizi distinti oppure ometterli.'],
  ['Ciclo personalizzato','+11:00 1h30m (40m)','Due cicli di 40 minuti e uno di 10, sempre in rapporto 5:1.'],
  ['Dopo mezzanotte','+23:30 2h\n+25:30 30m','25:30 indica l’01:30 del giorno seguente.'],
+ ['Sessione conclusa','+09:00 30m done [[Nota A]] [[Nota B]]','Le note sono facoltative e il tempo lordo viene suddiviso in parti uguali.'],
+ ['Consuntivo automatico','C: 15m @Studio','Calcolato dalle sole sessioni concluse; non modificare a mano.'],
  ['Stima in una nota','T: 7h @Studio','Non riserva né contabilizza sessioni.'],
  ['Consuntivo facoltativo','T: 8/7h @Studio','8 ore effettive registrate manualmente su 7 stimate.']
 ];
@@ -13,7 +15,7 @@ export class ParserGuide extends Modal {
  onOpen(){
   const root=this.contentEl;root.addClass('tempvs-parser-guide');
   root.createEl('h2',{text:'Guida TEMPVS · tempo per area'});
-  root.createEl('p',{text:'La daily è l’unica fonte del tempo giornaliero. Nessuna sessione è associata a una nota o task.'});
+  root.createEl('p',{text:'La daily è l’unica fonte del tempo giornaliero. Le note si possono associare soltanto a sessioni concluse.'});
   root.createEl('pre').createEl('code',{text:'@Studio = 5h\n+10:00 1h\n+ 1h\n+15:00 1h30m\n\n@Personale = 2h\n+18:00 30m'});
   for(const [title,syntax,effect] of sections){
    const details=root.createEl('details');details.createEl('summary',{text:title});

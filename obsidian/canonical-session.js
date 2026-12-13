@@ -1,3 +1,4 @@
+import {decorateCompletion} from './retrospective.js';
 import {formatCanonicalRow} from './canonical-daily.js';
 import {withMembers} from './shared-sessions.js';
 import {formatTime,localDateString,sessionBounds} from '../core/tempo-core.js';
@@ -12,5 +13,6 @@ export function canonicalSessionLine(row,session,date,override){
   notes:row.linkedNotes||[],id:'slot-'+(row.sessionId||row.id),
   start:start&&formatTime(start),dayOffset:start&&localDateString(start)!==date,
   offsetMs:start&&start.getSeconds()*1000+start.getMilliseconds()});
- return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked);
+ const decorated=decorateCompletion(line,row);
+ return row.members===undefined?decorated:withMembers(decorated,row.sessionId||row.id,row.members,row.locked);
 }
