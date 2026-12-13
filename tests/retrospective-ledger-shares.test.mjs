@@ -37,3 +37,12 @@ test('editing or removing links rebuilds totals without changing the estimate',(
  assert.match(updateLedger(updated,new Map()),/T: 0\/7h @Studio/);
  assert.equal(ledger([row(30,[])]).totals.size,0);
 });
+
+test('a standalone estimate remains untouched when a derived ledger is added',()=>{
+ const markdown='Testo\n\n```TEMPVS\n@Studio 4 -30m\n```\n';
+ const areas=ledger([row(30,links('A'))]).areas.get('A.md');
+ const updated=updateLedger(markdown,areas);
+ assert.ok(updated.startsWith(markdown));
+ assert.match(updated,/T: 30m @Studio/);
+ assert.equal(updateLedger(updated,areas),updated);
+});

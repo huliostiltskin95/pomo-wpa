@@ -89,6 +89,17 @@ export class DailyBlocks {
    catch(error){new Notice(error.message);}
   }});
   this.plugin.addCommand({id:'insert-daily-plan',name:'Inserisci blocco TEMPVS nella nota',editorCallback:editor=>editor.replaceSelection('```TEMPVS\n\n```\n')});
+  this.plugin.addCommand({id:'rebuild-note-ledgers',name:'Ricalcola consuntivi delle note',callback:async()=>{
+   if(this.rebuildingLedgers)return;
+   this.rebuildingLedgers=true;
+   try{
+    await this.ready;
+    await this.initialize();
+    if(this.unreadDays?.size)throw Error('Alcune note quotidiane non sono leggibili; correggile e riprova.');
+    new Notice('TEMPVS: consuntivi ricalcolati.');
+   }catch(error){new Notice('TEMPVS: '+error.message);}
+   finally{this.rebuildingLedgers=false;}
+  }});
   this.plugin.app.workspace.onLayoutReady?.(()=>{
    this.ready=this.initialize().catch(error=>{new Notice('TEMPVS: '+error.message);throw error;});
    this.ready.catch(()=>{});
