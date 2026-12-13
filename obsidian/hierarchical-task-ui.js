@@ -161,6 +161,24 @@ class TaskPlanningModal extends Modal{
   const updatePreview=()=>{output.empty();if(!row)return;try{for(const m of proposal().shares)output.createEl('div',{text:nodes.find(n=>n.key===m.key).title+' · '+readableDuration(m.share)});}catch(e){output.createEl('p',{text:e.message});}};
   section.onchange=()=>{render();};
   render();
+  if(row){
+   const headingButton=panel.createEl('button',{text:'Associa heading come unità autonoma'});
+   headingButton.onclick=async()=>{headingButton.disabled=true;try{
+    if(!section.value)throw Error('Seleziona una sezione.');
+    const matches=nodes.filter(n=>n.headingPath.join(' / ')===section.value);
+    const lines=loaded.text.split(/\r?\n/);
+    const title=section.value.split(' / ').at(-1);
+    const candidates=lines.map((line,i)=>({line,i})).filter(x=>/^#{1,6}\s+/.test(x.line)&&x.line.replace(/^#{1,6}\s+/,'').replace(/\s+\^[\w-]+\s*$/,'').trim()===title);
+    if(candidates.length!==1)throw Error('Heading ambiguo o non trovato.');
+    const h=candidates[0];
+    const existing=/\s+\^([\w-]+)\s*$/.exec(h.line)?.[1];
+    const id=existing||newId();
+    if(!existing){lines[h.i]=h.line.trimEnd()+' ^'+id;await p.app.vault.process(loaded.file,current=>{if(current!==loaded.text)throw Error('Nota modificata.');return lines.join(loaded.text.includes('\r\n')?'\r\n':'\n');});}
+    if(row.members?.length&&!window.confirm('Sostituire le associazioni della sessione con questo heading?'))return;
+    await saveTaskMembers(p,{block:row.registerBlock,source:p.daily.bindings[row.registerBlock]?.source},row.sessionId,[{path:key(loaded.file.path,id),label:title,seconds:Math.round(row.minutes*60)}]);
+    new Notice('Heading associato.');this.close();p.refresh(true);
+   }catch(e){new Notice(e.message);}finally{headingButton.disabled=false;}};
+  }
   const selectAll=panel.createEl('button',{text:'Seleziona task della sezione'});
   selectAll.onclick=()=>{for(const n of nodes)if(!n.children.length&&!n.duplicate&&(!n.done||row?.completed)&&(!row||normalize(n.area)===normalize(row.area))&&(!section.value||n.headingPath.join(' / ')===section.value||n.headingPath.join(' / ').startsWith(section.value+' / ')))selected.add(n.key);render();updatePreview();};
   if(row){
