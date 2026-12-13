@@ -28,7 +28,7 @@ export function parseHierarchy(markdown,{areas=[],defaultArea=null}={}){
   const seconds=Number.isSafeInteger(amount)&&amount>0?amount:null;
   const block=/\s+\^([\w-]+)\s*$/.exec(line)?.[1]||null;
   const parent=stack.at(-1)||null;
-  const n={line:i,indent:depth,parent:parent?.line??null,children:[],heading:headings.at(-1)?.line??null,headingPath:headings.map(h=>h.title),title:visible.replace(watch,'').replace(/\s+\^[\w-]+\s*$/,'').trim(),id:block,explicitArea:areaOf(visible)||null,area:null,ownSeconds:seconds,estimateSeconds:0,done:/[xX-]/.test(m[2]),status:m[2],priority:priorities.indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||''),taskId:/🆔\s*([\w-]+)/u.exec(visible)?.[1]||null,depends:(/⛔\s*([\w,-]+)/u.exec(visible)?.[1]||'').split(',').filter(Boolean),start:/🛫\s*(\d{4}-\d\d-\d\d)/u.exec(visible)?.[1]||null,scheduled:/⏳\s*(\d{4}-\d\d-\d\d)/u.exec(visible)?.[1]||null,due:/📅\s*(\d{4}-\d\d-\d\d)/u.exec(visible)?.[1]||null};
+  const n={line:i,indent:depth,parent:parent?.line??null,children:[],heading:headings.at(-1)?.line??null,headingPath:headings.map(h=>h.title),title:visible.replace(watch,'').replace(/\s+\^[\w-]+\s*$/,'').trim(),id:block,explicitArea:areaOf(visible)||null,area:null,ownSeconds:seconds,estimateSeconds:0,done:/[xX-]/.test(m[2]),status:m[2],priority:priorities.indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||''),taskId:/🆔\s*([\w-]+)/u.exec(visible)?.[1]||null,depends:(/⛔\s*([\w-]+(?:\s*,\s*[\w-]+)*)/u.exec(visible)?.[1]||'').split(',').map(s=>s.trim()).filter(Boolean),start:/🛫\s*(\d{4}-\d\d-\d\d)/u.exec(visible)?.[1]||null,scheduled:/⏳\s*(\d{4}-\d\d-\d\d)/u.exec(visible)?.[1]||null,due:/📅\s*(\d{4}-\d\d-\d\d)/u.exec(visible)?.[1]||null};
   if(parent)parent.children.push(n.line);nodes.push(n);stack.push(n);
  }
  if(declared.size===1&&!noteArea)noteArea=[...declared][0];
@@ -66,4 +66,17 @@ export function proposeTaskPlan(tasks,slots,{day=null}={}){
   for(const t of ordered){if(!free||norm(t.area)!==norm(slot.area))continue;const seconds=Math.min(free,remaining.get(t.key));if(!seconds)continue;assignments.push({key:t.key,seconds});remaining.set(t.key,remaining.get(t.key)-seconds);free-=seconds;}
   return {...slot,assignments,residual:free};
  });
+}
+
+// Distribute parent overrides across descendants without double counting.
+export function effectiveLeafEstimates(nodes){
+ const byLine=new Map(nodes.map(n=>[n.line,n])), result=new Map();
+ function visit(n,budget){
+  if(!n.children.length){result.set(n.line,budget);return;}
+  const children=n.children.map(id=>byLine.get(id));
+  const {shares}=proportionalShares(budget,children.map(c=>({key:String(c.line),remaining:c.estimateSeconds})));
+  children.forEach((c,i)=>visit(c,shares[i].share));
+ }
+ for(const n of nodes.filter(n=>n.parent===null))visit(n,n.estimateSeconds);
+ return result;
 }
