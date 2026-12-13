@@ -473,3 +473,28 @@ test('shared task estimates follow future daily rows, preserve elapsed shares, r
  assert.equal(next.taskSync.totals(null,'Studio','2090-10-10'),3600);
  await next.onunload();
 });
+
+test('retrospective runtime 1.0: daily expansion, editing, reload and deletion',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const day=await vault.create('2026-12-10.md','~~~TEMPVS\n@Studio = 2h\n+09:00 2h\n~~~');
+ const a=await vault.create('A.md','~~~TEMPVS\nT: 7h @Studio\n~~~'),b=await vault.create('B.md','Testo B');
+ p.app.metadataCache={getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
+ await p.onload();await p.daily.initialize();
+ const first=p.state.history[0].sessionId;
+ await p.daily.completeSessions(new Map([[first,1800]]));
+ assert.match(day.text,/\+09:00 30m done/);assert.match(day.text,/\+09:30 1h30m/);
+ day.text=day.text.replace('done','done [[A]] [[B]]');
+ await p.daily.syncFile(day.path);
+ assert.match(a.text,/T: 7h @Studio\nC: 15m @Studio/);
+ assert.match(b.text,/C: 15m @Studio/);
+ await p.onunload();
+ const next=new PluginClass();next.app.metadataCache=p.app.metadataCache;
+ await next.onload();await next.daily.initialize();
+ assert.equal(next.state.history.filter(r=>r.completed).length,1);
+ assert.match(a.text,/C: 15m @Studio/);
+ day.text=day.text.replace(' [[B]]','');await next.daily.syncFile(day.path);
+ assert.match(a.text,/C: 30m @Studio/);assert.doesNotMatch(b.text,/C:/);
+ day.text=day.text.split('\n').filter(l=>!l.includes(' done')).join('\n');await next.daily.syncFile(day.path);
+ assert.doesNotMatch(a.text,/C:/);assert.match(a.text,/T: 7h @Studio/);
+ await next.onunload();
+});

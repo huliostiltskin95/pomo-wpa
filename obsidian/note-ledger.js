@@ -131,7 +131,8 @@ export function updateAutomaticLedger(markdown,areas){
  if(blocks.length!==findDailyBlocks(markdown).length)throw Error('Chiudi il blocco TEMPVS prima di aggiornare il consuntivo.');
  const derived=blocks.filter(b=>isAutomaticLedger(b.source));
  if(derived.length>1)throw Error('Mantieni un solo consuntivo C: per nota.');
- const block=derived[0]||blocks.find(b=>isLedger(b.source));
+ const manual=blocks.filter(b=>isLedger(b.source)&&!isAutomaticLedger(b.source));
+ const block=derived[0]||(manual.length===1?manual[0]:undefined);
  const lines=(block?.source.split(/\r?\n/)||[]).filter(line=>!/^\s*C:/i.test(line));
  const credits=[...areas].filter(([,seconds])=>seconds>0).sort(([a],[b])=>a.localeCompare(b)).map(([area,seconds])=>{const d=duration(seconds);return 'C: '+d.value+d.unit+' @'+area;});
  if(block){

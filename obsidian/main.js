@@ -917,9 +917,12 @@ export default class TempvsPlugin extends Plugin {
   }
   queueCompleted(completed){
     this.pendingCompletions??=new Map();for(const [id,seconds] of completed)this.pendingCompletions.set(id,seconds);
-    if(this.completing||!this.daily||this.daily.indexing||this.clockStopped)return;
+    if(this.completing)return this.completionWrite;
+    if(!this.daily||this.daily.indexing||this.clockStopped)return Promise.resolve();
     const batch=new Map(this.pendingCompletions);this.completing=true;
-    this.daily.completeSessions(batch).then(()=>{for(const id of batch.keys())this.pendingCompletions.delete(id);}).catch(e=>new Notice('TEMPVS: '+e.message)).finally(()=>{this.completing=false;});
+    this.completionWrite=this.daily.completeSessions(batch).then(()=>{for(const id of batch.keys())this.pendingCompletions.delete(id);}).finally(()=>{this.completing=false;});
+    this.completionWrite.catch(e=>new Notice('TEMPVS: '+e.message));
+    return this.completionWrite;
   }
   tick() {
     this.notifyPhaseTransition();
@@ -1081,7 +1084,7 @@ export default class TempvsPlugin extends Plugin {
     if (!s) throw Error("Nessuna sessione attiva.");
     const bounds=sessionBounds(s),seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),Math.round((Date.now()-bounds.start)/1000)));
     await this.change(() => { s.finished = true; s.paused = false; });
-    if(s.registerPlanned)this.queueCompleted(new Map([[s.id,seconds]]));
+    if(s.registerPlanned){await this.queueCompleted(new Map([[s.id,seconds]]));if(this.pendingCompletions?.has(s.id))await this.queueCompleted(new Map());}
     this.lastNoticeCheck = Date.now();
     this.lastNotifiedPhase = this.currentNoticePhase(new Date(this.lastNoticeCheck));
   }
@@ -1096,6 +1099,7 @@ export default class TempvsPlugin extends Plugin {
     if(this.calendarInterval)window.clearInterval(this.calendarInterval);
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
     window.clearTimeout(this.boundaryHandle);
+    await this.completionWrite?.catch(()=>{});
     this.daily?.destroy();
     await this.daily?.chain.catch(()=>{});
     this.chime?.destroy();

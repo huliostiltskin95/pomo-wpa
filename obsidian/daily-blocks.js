@@ -383,7 +383,7 @@ export class DailyBlocks {
     this.schedule(b.path);
    }
   }finally{this.applying=false;this.refresh();}
-  await this.syncLedgers();
+  if(!changed.length)await this.syncLedgers();
  }
  queue(work){const result=this.chain.catch(()=>{}).then(()=>{if(this.destroyed)throw Error('TEMPVS non è attivo.');return work();});this.chain=result;return result;}
  refresh(path){for(const child of this.children)if(!path||child.ctx.sourcePath===path)child.refresh();}

@@ -20,10 +20,24 @@ jobs:
         run: npm run build:obsidian
       - name: Type check
         run: npm run typecheck
+      - name: Retrospective runtime integration
+        run: node --test --test-name-pattern='retrospective runtime 1.0' tests/obsidian-runtime.smoke.mjs
   historical:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: npm test
+
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d66f7e110823d2cf7ff09b3bdb24d4fa66b33911
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
