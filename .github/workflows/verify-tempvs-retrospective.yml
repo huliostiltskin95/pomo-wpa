@@ -1,0 +1,31 @@
+name: Verify TEMPVS retrospective development
+on:
+  push:
+    branches: ['feature/tempvs-1.1-retrospective']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - name: Targeted acceptance and 1.0 release regression suite
+        run: node --test tests/retrospective-v1.test.mjs tests/area-only.test.mjs tests/gross-ratio.test.mjs tests/google-calendar.test.mjs tests/tempo-core.test.js tests/tempo-audio.test.js tests/tempo-chime.test.mjs tests/ambient-prearm.test.mjs
+      - name: Build plugin
+        run: npm run build:obsidian
+      - name: Type check
+        run: npm run typecheck
+  historical:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: npm test

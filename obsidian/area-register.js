@@ -158,7 +158,7 @@ function parseCanonicalAreaRegister(source,areas){
     if(meta.members?.length)throw Error('Rimuovi le task associate.');
     if(meta.locked&&compactArea.length!==1)throw Error('Blocca una singola sessione alla volta.');
     if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
-    for(const slot of compactArea)slots.push({...completion?completedSlot(slot,completion):slot,...meta,canonical:true});
+    for(const slot of compactArea)slots.push({... (completion?completedSlot(slot,completion):slot),...meta,canonical:true});
     budget.assigned+=compactArea.reduce((n,slot)=>n+slot.minutes*60,0);
     continue;
    }

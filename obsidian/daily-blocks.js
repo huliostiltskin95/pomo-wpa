@@ -417,6 +417,7 @@ export class DailyBlocks {
  async syncLedgers(forcePath){
   const {app,state}=this.plugin,vault=app.vault;
   if(!vault?.process||this.indexing||this.unreadDays?.size)return;
+  if(forcePath&&!this.ledgerVersions.has(forcePath)&&!state.history.some(r=>r.completed))return;
   const totals=retrospectiveTotals(state,id=>this.bindings[id]?.path,(target,source)=>this.resolveCreditPath(target,source));
   const paths=forcePath?[forcePath]:new Set([...totals.keys(),...this.ledgerVersions.keys()]);
   for(const path of paths){
@@ -428,7 +429,7 @@ export class DailyBlocks {
     const before=await this.readMarkdown(file),after=updateAutomaticLedger(before,areas);
     if(before!==after)await vault.process(file,current=>{if(current!==before)throw Error('Modifica in corso: consuntivo non aggiornato.');return after;});
     if(areas.size)this.ledgerVersions.set(path,version);else this.ledgerVersions.delete(path);
-   }catch(error){this.errors.set(path,error.message);this.ledgerVersions.delete(path);}
+   }catch(error){this.errors.set(path,error.message);this.ledgerVersions.set(path,null);}
   }
  }
  completeSessions(completed){

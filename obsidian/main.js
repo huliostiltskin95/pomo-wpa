@@ -890,6 +890,7 @@ export default class TempvsPlugin extends Plugin {
   refresh(full = false) {
     this.updateClock();
     this.scheduleBoundary();
+    if(this.pendingCompletions?.size&&!this.completing&&Date.now()-(this.completionRetry||0)>15000){this.completionRetry=Date.now();this.queueCompleted(new Map());}
     this.syncAmbient();
     const session = this.active();
     const phase = session ? getPhase(session) : null;
@@ -909,14 +910,14 @@ export default class TempvsPlugin extends Plugin {
       const elapsed = measuredFocus(s, this.lastTick, now, this.eink ? Infinity : 15000);
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
       const bounds=sessionBounds(s);
-      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end)completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
+      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
     this.lastTick = now;
     if(completed.size)this.queueCompleted(completed);
   }
   queueCompleted(completed){
     this.pendingCompletions??=new Map();for(const [id,seconds] of completed)this.pendingCompletions.set(id,seconds);
-    if(this.completing||!this.daily||this.daily.indexing)return;
+    if(this.completing||!this.daily||this.daily.indexing||this.clockStopped)return;
     const batch=new Map(this.pendingCompletions);this.completing=true;
     this.daily.completeSessions(batch).then(()=>{for(const id of batch.keys())this.pendingCompletions.delete(id);}).catch(e=>new Notice('TEMPVS: '+e.message)).finally(()=>{this.completing=false;});
   }

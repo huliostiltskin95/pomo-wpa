@@ -138,8 +138,11 @@ export function updateAutomaticLedger(markdown,areas){
   const source=[...lines,...credits].join('\n');
   if(source===block.source.replace(/\r\n/g,'\n'))return markdown;
   if(!source.trim()){
-   // Remove only a generated-only block; leave other text intact.
-   return markdown.slice(0,block.start)+markdown.slice(block.end);
+   // A generated-only block is identified by its C: rows. Remove the entire
+   // physical fence, not just its contents, preserving surrounding prose.
+   const opening=markdown.lastIndexOf('\n',Math.max(0,block.start-2))+1;
+   const closing=markdown.indexOf('\n',block.end);
+   return markdown.slice(0,opening)+markdown.slice(closing<0?markdown.length:closing+1);
   }
   return replaceDailyBlock(markdown,block,source);
  }
