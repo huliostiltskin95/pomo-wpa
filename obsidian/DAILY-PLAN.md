@@ -352,3 +352,5 @@ La pianificazione per area è invariata. Quando un ciclo effettivamente seguito 
 ## Pausa immersiva
 
 Quando la funzione è attiva, PAVSA copre la finestra di Obsidian all'inizio della pausa. Il conto alla rovescia rappresenta il timer esistente. Per tornare alle note, tieni premuto il pulsante per 3 secondi (configurabile tra 1 e 10), anche con Spazio o Invio tenuti premuti. La pausa prosegue e PAVSA non riappare fino alla pausa successiva. Le nuove installazioni hanno la funzione attiva; nelle installazioni esistenti si abilita da Impostazioni → Pausa immersiva. La modalità e-ink riduce gli aggiornamenti della barra e non usa animazioni. La schermata copre l'area della finestra, non il sistema operativo.
+
+I timer avviati direttamente dal pannello in una daily ancora non canonica conservano anche i secondi/millisecondi e le impostazioni del ciclo nella riga esplicita `- @... @Area done`; non è necessario convertire preventivamente la daily.

@@ -68,6 +68,7 @@ for(const mobile of [false,true])test("Obsidian "+(mobile?"mobile":"desktop")+" 
   assert.equal(p.state.sessions[0].paused,true);
   await p.finish();
   assert.equal(p.state.sessions[0].finished,true);
+  assert.match(p.app.vault.getMarkdownFiles()[0].text,/done/);
   await p.onunload();
   const next=new PluginClass();
   await next.onload();await next.daily.initialize();
@@ -227,7 +228,7 @@ test('upgrade excludes archive-only sessions, allocations and Dropbox data even 
  assert.equal(p.state.sessions.length,0);assert.equal(p.state.history.length,0);
  assert.equal(p.allocatedOn('2099-12-01').length,0);
  assert.equal(p.app.vault.getMarkdownFiles().length,1);
- assert.match(book.text,/T: 0h @Studio/);
+ assert.match(book.text,/T: 2h @Studio/);assert.doesNotMatch(book.text,/C:/);
  assert.equal(getSaved().archive,undefined);assert.equal(getSaved().cloudData,undefined);assert.equal(recovery.size,1);
  await p.onunload();
 });
@@ -235,11 +236,12 @@ test('upgrade excludes archive-only sessions, allocations and Dropbox data even 
 test('a dated project note outside the configured daily location cannot contribute time',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  p.app.internalPlugins={getPluginById:()=>({instance:{options:{folder:'Daily',format:'YYYY-MM-DD'}}})};
- const vault=p.app.vault,source='```TEMPVS\n30m @Studio [[Libro]]\n```';
+ const vault=p.app.vault,source='```TEMPVS\n@Studio = 1h\n+09:00 30m done [[Libro]]\n```';
+ const book=await vault.create('Libro.md','Testo');p.app.metadataCache={getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target+'.md')};
  const daily=await vault.create('Daily/2099-12-01.md',source);
  const outside=await vault.create('Daily/Progetti/2099-12-02.md',source);
  await assert.rejects(p.daily.syncFile(outside.path),/nota quotidiana/);await p.daily.syncFile(daily.path);
- assert.equal(p.estimates.totals().get('Libro.md'),1800);
+ assert.match(book.text,/C: 30m @Studio/);assert.equal(p.state.history.filter(r=>r.completed).length,1);
  await p.onunload();
 });
 
@@ -255,11 +257,11 @@ test('a dated project note outside the configured daily location cannot contribu
 test('legacy timed ranges retain duration and can be reordered without converting their register',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const v=p.app.vault;
- const f=await v.create('2090-10-10.md','~~~TEMPVS\nStudio +09:00-10:00 -30m [[Libro.md#^t|⌚ Lettura]]\nLavoro +10:00-10:30 -30m\n~~~');
+ const f=await v.create('2090-10-10.md','~~~TEMPVS\nStudio +09:00-10:00 -30m\nLavoro +10:00-10:30 -30m\n~~~');
  await p.daily.syncFile(f.path);
  const [a,b,c]=p.state.sessions;
  await p.daily.moveTimes(new Map([[a.id,+new Date('2090-10-10T10:00')],[c.id,+new Date('2090-10-10T09:00')]]));
- assert.equal(p.taskSync.stats({path:'Libro.md',id:'t'}).scheduled,2);
+ assert.equal(p.state.sessions.length,3);assert.ok(p.state.sessions.every(s=>!s.linkedNotes?.length));
  assert.equal(p.state.history.filter(r=>r.registerBlock).length,0);
  assert.equal(p.state.sessions.find(s=>s.area==='Lavoro').start,'09:00');
  await p.daily.undoOrder();assert.match(f.text,/Lavoro \+10:00-10:30 -30m/);

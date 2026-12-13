@@ -69,3 +69,15 @@ test('second progressive expansion preserves one completed row per cycle and com
  applyDailyPlan(state,plan(state,text));assert.equal(state.history.filter(r=>r.completed).length,2);
  assert.equal(state.history.filter(r=>r.planned).length,1);assert.match(text,/\+24:10 40m \(40m\) done/);
 });
+
+test('panel-started timer preserves exact timestamp and custom pause on completion',()=>{
+ const state=normalizeArchive({sessions:[]});
+ const source='- @30m +09:00:12.345 ~25m !5m @Studio';
+ applyDailyPlan(state,plan(state,source));const first=state.history[0].sessionId;
+ const updated=expandCompletedRows({source,date},state.history,state.sessions,new Map([[first,450]]));
+ assert.match(updated,/\+09:00:12\.345 ~25m !5m @Studio done=450s/);
+ applyDailyPlan(state,plan(state,updated.replace('done=450s','done=450s [[A]]'),source));
+ assert.equal(state.history[0].completedSeconds,450);assert.equal(totals(state).get('A.md').get('Studio'),450);
+ assert.equal(state.sessions[0].finished,true);
+ assert.match(state.sessions[0].timerStartedAt,/12\.345/);
+});

@@ -57,7 +57,17 @@ export function expandCompletedRows(binding,records,sessions,completed){
   if(!Number.isInteger(index)||group.some(r=>r.conflict||r.sessionNumber||r.members?.length))throw Error('Riga non compatibile con l’espansione automatica.');
   const core=lines[index].replace(metadata,'').trim();
   const compact=/^-\s*[\d.,]+[hm](?:\s*=\s*\d+)?(?:\s+\+\d{2}:\d{2})*\s+@[^@\[\]+]+$/i.test(core);
-  if(!compact&&(!canonical||!core.startsWith('+')))throw Error('Per la registrazione automatica usa la sintassi canonica o compatta della 1.0.');
+  // Timers started from the panel in an empty daily use the pre-canonical
+  // explicit @duration row, including exact start seconds and custom pause.
+  // Keep the entire original row and its options instead of lossy conversion.
+  if(!canonical&&!compact&&group.length===1&&/^-\s*@\d/.test(core)){
+   const r=group[0],seconds=completed.get(r.sessionId);
+   if(seconds===undefined)continue;
+   const line=lines[index].replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'');
+   const decorated=decorateCompletion(line+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->',{...r,completed:true,completedSeconds:seconds});
+   lines.splice(index,1,decorated);continue;
+  }
+  if(!compact&&(!canonical||!core.startsWith('+')))throw Error('Per la registrazione automatica usa la sintassi canonica, compatta o il timer avviato dal pannello.');
   const output=[];
   for(let i=0;i<group.length;){
    const r=group[i],s=byId.get(r.sessionId);

@@ -184,7 +184,8 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
  if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas);
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
-  const line=expandDailyLine(bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim());
+  const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
+  const line=expandDailyLine(clean);
   const sub=/^([ \t]+)-\s*(\d+)(?:\s*[-–]\s*(\d+))?(?:\s+\+((?:[01]\d|2[0-3]):[0-5]\d))?\s*$/.exec(raw);
   if(sub){
    if(parent===null){warnings.push('Riga '+(index+1)+': sottoriga senza attività superiore.');continue;}
@@ -195,9 +196,10 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
   parent=null;
   const firstSlot=slots.length;
   try{
-   const completion=completionSuffix(line);
-   const compactArea=compactAreaSlots(completion?.base??line,areas,index);
-   if(completion&&!compactArea)throw Error('Usa la forma compatta o canonica per una sessione conclusa.');
+   const completion=completionSuffix(clean);
+   const planning=completion?expandDailyLine(completion.base):line;
+   const compactArea=compactAreaSlots(planning,areas,index);
+   if(completion&&!compactArea&&!plannedTask.test(planning))throw Error('Usa una singola sessione canonica, compatta o con orario preciso.');
    if(compactArea){if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');slots.push(...(completion?compactArea.map(slot=>completedSlot(slot,completion)):compactArea));continue;}
    const interval=dailyInterval(line);
    if(interval){
@@ -236,7 +238,7 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
    }
    const timed=line.match(timedTask);
    if(timed){appendTimedSlots(slots,timed,budget,areas,index);parent=index;const group=slots.filter(s=>s.sourceRow===index);const missing=group.filter(s=>!s.start).length;if(missing)warnings.push('Riga '+(index+1)+': '+missing+' sessioni senza orario.');continue;}
-   const planned=line.match(plannedTask);
+   const planned=planning.match(plannedTask);
    if(planned){
     const [,link,value,unit,start,secondsPart,cycle,focus,pause,nextDay,explicitArea]=planned;
     const area=explicitArea?areas.find(item=>item.name.toLowerCase()===explicitArea.trim().toLowerCase()):budget;
@@ -247,9 +249,10 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS){
 
     const linkedNotes=noteLinks(link);
     if(link&&!linkedNotes.length)throw Error('Wikilink non valido.');
-    slots.push({area:area.name||area.area,areaId:area.id||area.areaId,minutes,linkedNotes,start:start||null,
+    const slot={area:area.name||area.area,areaId:area.id||area.areaId,minutes,linkedNotes,start:start||null,
      planned:true,sourceRow:index,offset:Number(secondsPart||0),dayOffset:nextDay?1:0,
-     ...(focus?{focusMinutes:Number(focus)}:{}),...(pause?{customBreakMinutes:Number(pause)}:{}),...(cycle?(cycle.endsWith('s')&&seconds===Number(cycle.slice(0,-1))?{singleCycle:true}:{cycleMinutes:Number(cycle.slice(0,-1))/(cycle.endsWith('s')?60:1)}):{})});
+     ...(focus?{focusMinutes:Number(focus)}:{}),...(pause?{customBreakMinutes:Number(pause)}:{}),...(cycle?(cycle.endsWith('s')&&seconds===Number(cycle.slice(0,-1))?{singleCycle:true}:{cycleMinutes:Number(cycle.slice(0,-1))/(cycle.endsWith('s')?60:1)}):{})};
+    slots.push(completion?completedSlot(slot,completion):slot);
     continue;
    }
    if(/^[^-].*?\s+\+\s*\d\d:\d\d\s*-/.test(line)){

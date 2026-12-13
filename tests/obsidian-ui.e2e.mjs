@@ -78,7 +78,8 @@ try {
   await page.getByRole('button',{name:'Riprendi',exact:true}).click();
   await page.waitForFunction(()=>!plugin.active()?.paused);
   await page.getByRole('button',{name:'Concludi',exact:true}).click();
-  await page.waitForFunction(()=>plugin.state.sessions.some(s=>s.finished));
+  await page.waitForFunction(()=>plugin.state.sessions.some(s=>s.completed));
+  assert.ok(await page.evaluate(()=>plugin.app.vault.getMarkdownFiles().some(f=>f.text.includes('done'))));
   await page.evaluate(async()=>{
     const vault=plugin.app.vault;
     const daily=await vault.create('2099-11-06.md','~~~TEMPVS\n@Studio = 3h\n+10:00 1h\n+ 30m\n@Lavoro = 1h\n+14:00 30m\n~~~');
