@@ -77,3 +77,18 @@ export function distributeParts(row,lengths){
   });
  });
 }
+
+// Scale the established planned shares to a recorded gross duration, including
+// unassigned residual, without exceeding it or inventing credited seconds.
+export function recordedShares(row,gross){
+ const planned=Math.round(row.minutes*60),members=membersOf(row);
+ if(!Number.isSafeInteger(gross)||gross<0||gross>planned)throw Error('Consuntivo non valido.');
+ const {shares,residual}=splitCredit(planned,members);
+ let cumulative=0,credited=0;
+ const actual=shares.map(m=>{
+  cumulative+=m.share;
+  const next=planned?Math.round(gross*cumulative/planned):0;
+  const share=next-credited;credited=next;return {...m,share};
+ });
+ return {shares:actual,residual:gross-credited};
+}

@@ -34,7 +34,7 @@ export function parseTask(line){
  const areaMatch=/^[ \t]+@([^\s@]+)(?=\s|$)/u.exec(afterParameter);
  const area=areaMatch?.[1];
  const taskId=/🆔\s*([\w-]+)/u.exec(visible)?.[1];
- const depends=(/⛔\s*([\w,-]+)/u.exec(visible)?.[1]||'').split(',').filter(Boolean);
+ const depends=(/⛔\s*([\w-]+(?:\s*,\s*[\w-]+)*)/u.exec(visible)?.[1]||'').split(/\s*,\s*/).filter(Boolean);
  const priority=['⏬','🔽','','🔼','⏫','🔺'].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||'');
  if(times.some(t=>!clock.test(t))||times.length>1&&times.length!==count)return fail('Indica un solo +HH:MM oppure un orario per ciascuna sessione.');
  const start=match.index,end=start+match[0].trimEnd().length;

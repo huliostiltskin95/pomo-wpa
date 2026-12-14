@@ -1,4 +1,4 @@
-import {membersOf,splitCredit,fileCredits} from './shared-sessions.js';
+import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
@@ -63,7 +63,7 @@ export class TaskSync {
  }
  async identify(task){
   const current=(await this.refreshTask(task)).task;
-  if(current.done)throw Error('La task è già completata.');
+  if(current.done&&!task.actionable)throw Error('La task è già completata.');
   return current.id?current:this.edit(current,line=>markTask(line,makeId()));
  }
  areas(task){
@@ -122,7 +122,7 @@ export class TaskSync {
     const binding=this.daily.bindings[id];if(!binding||isRegister(binding.source,this.plugin.config.areas))continue;
     records.push(...legacyRecords(binding,this.plugin.config.areas,this.lastState.sessions.filter(s=>s.noteBlockId===id)));
    }
-   for(const r of records)for(const m of splitCredit(Math.round(r.minutes*60),membersOf(r)).shares){
+   for(const r of records)for(const m of (r.completed?recordedShares(r,r.completedSeconds??Math.round(r.minutes*60)):splitCredit(Math.round(r.minutes*60),membersOf(r))).shares){
     const ref=this.resolve(m,this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
     const key=ref.path+'#'+ref.id;
     if(!this.byTask.has(key))this.byTask.set(key,[]);

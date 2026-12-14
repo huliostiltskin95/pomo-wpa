@@ -1,3 +1,5 @@
+import {TaskSync} from './task-sync.js';
+import {sessionTasks} from './shared-ui.js';
 import {mountBreakTaskPicker} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
@@ -292,9 +294,7 @@ class TempvsView extends ItemView {
       : (eligible?"Pronto":"Attiva ora per sentire il sottofondo all’inizio delle sessioni");
   }
   renderSessionControls(parent,row,session,block){
-    if(row&&block&&editable(row,session)){
-      button(parent,row.locked?'Sblocca sessione':'Blocca sessione',()=>memberEdit(this.plugin.daily,block,this.plugin.dailyNotes[block]?.source,update=>update(row.sessionId,d=>{d.locked=!d.locked;d.members=[];})));
-    }
+    if(row&&block&&this.plugin.taskSync)sessionTasks(parent,this.plugin,row,block,session,this);
     if(session?.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000)
       button(parent,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
   }
@@ -705,6 +705,7 @@ export default class TempvsPlugin extends Plugin {
     this.writeChain = Promise.resolve();
     this.estimates=new NoteEstimates(this);
     this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
+    this.taskSync=new TaskSync(this);
     this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};

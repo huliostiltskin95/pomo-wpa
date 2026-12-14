@@ -1,4 +1,4 @@
-import {withMembers} from './shared-sessions.js';
+import {withMembers,recordedShares} from './shared-sessions.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalDuration,formatCanonicalRow,isCanonicalDaily} from './canonical-daily.js';
 import {localDateString,sessionBounds,formatTime} from '../core/tempo-core.js';
@@ -54,7 +54,7 @@ export function expandCompletedRows(binding,records,sessions,completed){
  for(const r of records){if(!groups.has(r.sourceRow))groups.set(r.sourceRow,[]);groups.get(r.sourceRow).push(r);}
  for(const [index,group] of [...groups].sort((a,b)=>b[0]-a[0])){
   if(!group.some(r=>completed.has(r.sessionId)))continue;
-  if(!Number.isInteger(index)||group.some(r=>r.conflict||r.sessionNumber||r.members?.length))throw Error('Riga non compatibile con l’espansione automatica.');
+  if(!Number.isInteger(index)||group.some(r=>r.conflict||r.sessionNumber))throw Error('Riga non compatibile con l’espansione automatica.');
   const core=lines[index].replace(metadata,'').trim();
   const compact=/^-\s*[\d.,]+[hm](?:\s*=\s*\d+)?(?:\s+\+\d{2}:\d{2})*\s+@[^@\[\]+]+$/i.test(core);
   // Timers started from the panel in an empty daily use the pre-canonical
@@ -71,11 +71,11 @@ export function expandCompletedRows(binding,records,sessions,completed){
   const output=[];
   for(let i=0;i<group.length;){
    const r=group[i],s=byId.get(r.sessionId);
-   if(completed.has(r.sessionId)||r.completed||r.locked){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId)));i++;continue;}
+   if(completed.has(r.sessionId)||r.completed||r.locked||r.members!==undefined){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId)));i++;continue;}
    let j=i+1;
    while(j<group.length){
     const p=group[j-1],n=group[j],a=byId.get(p.sessionId),b=byId.get(n.sessionId);
-    if(completed.has(n.sessionId)||n.completed||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
+    if(completed.has(n.sessionId)||n.completed||n.members!==undefined||n.locked||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
     j++;
    }
    const rest=group.slice(i,j),clock=clockOf(s,binding.date);
@@ -96,6 +96,14 @@ export function retrospectiveTotals(state,bindingPath,resolve){
   if(!r.completed||!r.registerBlock||!bindingPath(r.registerBlock))continue;
   const source=bindingPath(r.registerBlock),gross=r.completedSeconds??Math.round(r.minutes*60);
   // Unresolved destinations still occupy their share; never credit it to another note.
+  if(r.members!==undefined){
+   const {shares,residual}=recordedShares(r,gross);
+   const add=(path,seconds)=>{if(!path||!seconds)return;const target=path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
+    const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+seconds);totals.set(key,a);};
+   for(const m of shares)add(m.path,m.share);
+   const notes=r.linkedNotes||[];if(notes.length===1)add(notes[0].path,residual);
+   continue;
+  }
   const keys=[...new Set((r.linkedNotes||[]).map(n=>{const target=n.path.split('#')[0];return resolve(target,source)||target.replace(/\.md$/i,'')+'.md';}))].sort();
   if(!keys.length)continue;
   const each=Math.floor(gross/keys.length),remainder=gross%keys.length;
