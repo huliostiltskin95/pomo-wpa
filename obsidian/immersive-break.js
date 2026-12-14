@@ -6,7 +6,8 @@ export function normalizeBreakSettings(saved,newInstallation=false){
  return {enabled:typeof saved?.enabled==='boolean'?saved.enabled:newInstallation,
   holdSeconds:Number.isInteger(seconds)&&seconds>=1&&seconds<=10?seconds:3,
   showProgress:saved?.showProgress!==false,
-  dismissed:typeof saved?.dismissed==='string'?saved.dismissed:null};
+  dismissed:typeof saved?.dismissed==='string'?saved.dismissed:null,
+  ...(saved?.taskPicker===true?{taskPicker:true}:{}),...(saved?.includeUndated===true?{includeUndated:true}:{})};
 }
 // IDs may be regenerated from Markdown on restart. Clock bounds are durable.
 export function breakKey(session,phase){
@@ -25,7 +26,7 @@ export class ImmersiveBreak{
      !doc?.body||!doc.createElement||+phase.end<=now){
    this.close();return;
   }
-  if(this.key!==key){this.close();this.open(key);}
+  if(this.key!==key){this.close();this.open(key,session,phase);}
   if(!this.root)return;
   this.eink=eink;
   this.root.classList.toggle('tempvs-immersive-eink',eink);
@@ -40,7 +41,7 @@ export class ImmersiveBreak{
   const instruction='Tieni premuto per '+this.settings.holdSeconds+' s';
   if(this.instruction.textContent!==instruction)this.instruction.textContent=instruction;
  }
- open(key){
+ open(key,session,phase){
   const doc=this.doc,win=doc.defaultView||globalThis;
   const root=doc.createElement('div');root.className='tempvs-immersive-break';
   root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-label','PAVSA');
@@ -54,6 +55,17 @@ export class ImmersiveBreak{
   const progress=append(main,'progress','tempvs-immersive-progress');progress.max=1;progress.value=0;progress.setAttribute('aria-label','Avanzamento della pausa');
   append(main,'p','tempvs-immersive-prompt','Alzati dalla postazione e distogli lo sguardo dallo schermo.');
   append(main,'p','tempvs-immersive-hint','La schermata si chiuderà automaticamente al termine della pausa.');
+  if(this.settings.taskPicker&&this.mountTaskPicker){
+   const details=append(main,'details','tempvs-break-task-picker');
+   append(details,'summary',null,'Prepara la prossima sessione');
+   const panel=append(details,'div','tempvs-break-task-panel');
+   details.addEventListener('toggle',()=>{
+    panel.replaceChildren();
+    if(details.open){const generation={};this.pickerGeneration=generation;
+     this.mountTaskPicker(panel,session,phase,()=>this.root===root&&details.open&&this.pickerGeneration===generation);}
+    else this.pickerGeneration=null;
+   });
+  }
   const button=append(main,'button','tempvs-immersive-exit','Torna alle note');button.type='button';
   const instruction=append(main,'span','tempvs-immersive-instruction','Tieni premuto per '+this.settings.holdSeconds+' s');
   instruction.id='tempvs-immersive-instructions';button.setAttribute('aria-describedby',instruction.id);
@@ -86,7 +98,13 @@ export class ImmersiveBreak{
   on(button,'click',e=>e.preventDefault());
   on(root,'keydown',e=>{
    // Only the dialog handles its own keyboard navigation, never global keys.
-   if(e.key==='Tab'){e.preventDefault();button.focus();}
+   if(e.key==='Tab'){
+    e.preventDefault();
+    const focusable=[...root.querySelectorAll('summary,button,input')].filter(el=>!el.disabled&&el.getClientRects().length);
+    const index=focusable.indexOf(doc.activeElement);
+    (focusable[(index+(e.shiftKey?-1:1)+focusable.length)%focusable.length]||button).focus();
+   }
+   e.stopPropagation();
   });
   doc.body.appendChild(root);
   button.focus({preventScroll:true});

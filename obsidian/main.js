@@ -1,3 +1,4 @@
+import {mountBreakTaskPicker} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
 import {dayRecords,memberEdit,editable} from './session-edit.js';
@@ -559,6 +560,14 @@ class TempvsSettings extends PluginSettingTab {
     new Setting(immersive).setName("Mostra barra di avanzamento").addToggle(t=>t.setValue(this.plugin.breakSettings.showProgress).onChange(async value=>{
       this.plugin.breakSettings.showProgress=value;this.plugin.refresh();await this.plugin.persist();
     }));
+    new Setting(immersive).setName("Prepara la prossima sessione durante la pausa")
+      .addToggle(t=>t.setValue(this.plugin.breakSettings.taskPicker===true).onChange(async value=>{
+        this.plugin.breakSettings.taskPicker=value;this.plugin.breakOverlay.close();this.plugin.refresh();await this.plugin.persist();
+      }));
+    new Setting(immersive).setName("Includi task senza date")
+      .addToggle(t=>t.setValue(this.plugin.breakSettings.includeUndated===true).onChange(async value=>{
+        this.plugin.breakSettings.includeUndated=value;await this.plugin.persist();
+      }));
     const calendars=section("Google Calendar");
     calendars.createEl("p",{text:"Aggiungi l’indirizzo iCal di ogni calendario da leggere su questo dispositivo. TEMPVS aggiorna le daily esistenti dal "+this.plugin.calendar.since+" ogni 15 minuti con Obsidian aperto."});
     for(const raw of this.plugin.calendar.urls){
@@ -686,6 +695,7 @@ export default class TempvsPlugin extends Plugin {
     this.breakOverlay=new ImmersiveBreak(this.breakSettings,()=>{
       this.updateClock();this.persist().catch(e=>new Notice('TEMPVS: '+e.message));
     });
+    this.breakOverlay.mountTaskPicker=(container,session,phase,stillOpen)=>mountBreakTaskPicker(this,container,session,phase,this.breakSettings,stillOpen);
     this.lastTick = Date.now();
     this.lastSave = Date.now();
     // Establish the starting phase without issuing a notification on plugin reload.
@@ -1127,6 +1137,7 @@ export default class TempvsPlugin extends Plugin {
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
     window.clearTimeout(this.boundaryHandle);
     await this.completionWrite?.catch(()=>{});
+    this.taskSync?.destroy();
     this.daily?.destroy();
     await this.daily?.chain.catch(()=>{});
     this.chime?.destroy();

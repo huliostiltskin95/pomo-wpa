@@ -1,0 +1,111 @@
+import {nextBreakTarget,breakTaskCandidates,dependencyIndex} from './break-task-policy.js';
+import {TaskSync} from './task-sync.js';
+import {taskNote} from './task-syntax.js';
+import {dayRecords,editable,assertCompatible,memberEdit} from './session-edit.js';
+import {membersOf,splitCredit} from './shared-sessions.js';
+import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
+
+const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
+function target(plugin,active,phase){
+ const session=nextBreakTarget(plugin.state.sessions,phase,active);
+ if(!session)return null;
+ const id=session.noteBlockId,b=plugin.daily.bindings[id],row=dayRecords(plugin,id).find(r=>r.sessionId===session.id);
+ return b&&row&&!row.locked&&editable(row,session)?{session,id,row,source:b.source}:null;
+}
+async function snapshot(plugin,active,phase,settings){
+ await plugin.daily.ready;
+ const dest=target(plugin,active,phase);
+ if(!dest)throw Error('Nessuna sessione futura modificabile nella daily.');
+ const sync=plugin.taskSync??=new TaskSync(plugin);
+ const texts=[],tasks=[];
+ // Use a fresh snapshot at opening and confirmation, not on every timer tick.
+ sync.files.clear();sync.ledgerAreas.clear();
+ for(const file of plugin.app.vault.getMarkdownFiles()){
+  const markdown=await plugin.daily.readMarkdown(file);
+  texts.push(markdown);tasks.push(...sync.index(file.path,markdown));
+ }
+ const members=membersOf(dest.row),gross=Math.round(dest.row.minutes*60);
+ const deps=dependencyIndex(texts);
+ const candidates=breakTaskCandidates(tasks,dest.session,deps,{
+  includeUndated:settings.includeUndated===true,
+  capacity:splitCredit(gross,members).capacity,
+  remaining:t=>t.count*(t.seconds??t.minutes*60)-sync.stats(t).seconds,
+  compatible:t=>{try{assertCompatible(plugin,dest.row,members,t);return true;}catch{return false;}}
+ });
+ return {...dest,candidates,members,sync};
+}
+const el=(parent,tag,text)=>{const node=parent.ownerDocument.createElement(tag);if(text!==undefined)node.textContent=text;parent.appendChild(node);return node;};
+const minutes=seconds=>Math.ceil(seconds/60)+' min';
+const title=(plugin,t)=>{
+ const file=plugin.app.vault.getAbstractFileByPath(t.path);
+ const value=file&&plugin.app.metadataCache?.getFileCache(file)?.frontmatter?.title;
+ return typeof value==='string'&&value.trim()?value:t.path;
+};
+export function mountBreakTaskPicker(plugin,container,active,phase,settings,stillOpen){
+ const status=el(container,'p',''),items=el(container,'div'),save=el(container,'button','Conferma associazioni');
+ save.type='button';save.disabled=true;
+ let initial=null,selected=new Set();
+ const alive=()=>stillOpen()&&container.isConnected;
+ const load=async()=>{
+  status.textContent='Verifica delle task…';items.replaceChildren();save.disabled=true;
+  try{
+   initial=await snapshot(plugin,active,phase,settings);
+   if(!alive())return;
+   const {session,candidates,members}=initial;
+   status.textContent=localDateString(sessionBounds(session).start)+' · '+formatTime(sessionBounds(session).start)+' · '+session.area;
+   selected=new Set(members.map(m=>m.path));
+   const candidatesByKey=new Map(candidates.map(t=>[key(t),t]));
+   function checkbox(k,label,detail){
+    const row=el(items,'label');row.className='tempvs-break-task-row';
+    const input=el(row,'input');input.type='checkbox';input.checked=selected.has(k);
+    input.addEventListener('change',()=>input.checked?selected.add(k):selected.delete(k));
+    const text=el(row,'span',label);if(detail)el(text,'small',detail);
+   }
+   for(const m of members)if(!candidatesByKey.has(m.path))checkbox(m.path,m.label,'Già associata · non più idonea oppure non indicizzata');
+   for(const t of candidates)checkbox(key(t),t.title,
+    title(plugin,t)+' · '+(t.area||session.area)+' · '+minutes(t.residual)+' residui · priorità '+(t.priority??2)+
+    (t.fits?' · entro la sessione':'')+(t.dates.due?' · scadenza '+t.dates.due:'')+
+    (t.depends?.length?' · dipendenze '+t.depends.join(', '):''));
+   if(!candidates.length&&!members.length)el(items,'p','Nessuna task idonea.');
+   save.disabled=false;
+  }catch(e){if(alive())status.textContent=e.message;}
+ };
+ save.addEventListener('click',async()=>{
+  if(!initial||!alive()||save.disabled)return;
+  save.disabled=true;
+  try{
+   const fresh=await snapshot(plugin,active,phase,settings);
+   if(!alive())return;
+   if(fresh.session.id!==initial.session.id||fresh.source!==initial.source)throw Error('La pianificazione è cambiata. Chiudi e riapri il pannello.');
+   const old=new Map(initial.members.map(m=>[m.path,m]));
+   const keep=fresh.members.filter(m=>selected.has(m.path));
+   const candidates=new Map(fresh.candidates.map(t=>[key(t),t]));
+   const additions=[];
+   for(const k of selected){
+    if(old.has(k))continue;
+    const t=candidates.get(k);if(!t)throw Error('Una task è cambiata o non è più idonea.');
+    const previous=initial.candidates.find(c=>key(c)===k);
+    if(!previous||previous.line!==t.line)throw Error('Una task è stata modificata. Riapri il pannello.');
+    assertCompatible(plugin,fresh.row,keep,t);
+    additions.push(t);
+   }
+   // Validate shares before generating block IDs, then persist in the existing daily transaction.
+   splitCredit(Math.round(fresh.row.minutes*60),[...keep,...additions.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);
+   const identified=[];
+   for(const t of additions){
+    if(!alive())return;
+    identified.push(await fresh.sync.identify(t));
+   }
+   if(!alive())return;
+   await memberEdit(plugin.daily,fresh.id,fresh.source,update=>update(fresh.session.id,draft=>{
+    draft.members=draft.members.filter(m=>selected.has(m.path));
+    for(const t of identified){
+     assertCompatible(plugin,draft,draft.members,t);
+     draft.members.push({...taskNote(t),seconds:t.seconds});
+    }
+   }));
+   if(alive()){await load();if(alive())status.textContent+=' · Associazioni salvate';}
+  }catch(e){if(alive()){status.textContent=e.message;save.disabled=false;}}
+ });
+ void load();
+}
