@@ -7,7 +7,8 @@ import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
 
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
 function target(plugin,active,phase){
- const live=plugin.state.sessions.find(s=>s.id===active?.id)||active;
+ const live=active?plugin.state.sessions.find(s=>s.id===active.id):null;
+ if(active&&!live)return null;
  const session=phase.kind==='work'&&phase.editBoundary?{...live,timerStartedAt:new Date(phase.editBoundary).toISOString(),timerEndsAt:sessionBounds(live).end.toISOString(),internalBoundary:phase.editBoundary}:
   nextBreakTarget(plugin.state.sessions,phase,live);
  if(!session)return null;
@@ -27,13 +28,14 @@ export async function snapshot(plugin,active,phase,settings){
  const sync=plugin.taskSync??=new TaskSync(plugin);
  const texts=new Map();let tasks=[];
  // Use a fresh snapshot at opening and confirmation, not on every timer tick.
- sync.files.clear();sync.ledgerAreas.clear();
+ const native=tasksSnapshot(plugin);
+ const relevant=native?new Set(native.map(t=>t.path)):null;
  for(const file of plugin.app.vault.getMarkdownFiles()){
+  if(relevant&&!relevant.has(file.path))continue;
   const markdown=await plugin.daily.readMarkdown(file);
   texts.set(file.path,markdown.split(/\r?\n/));tasks.push(...sync.index(file.path,markdown));
  }
  const members=membersOf(dest.row),gross=Math.round(dest.row.minutes*60);
- const native=tasksSnapshot(plugin);
  let deps;
  if(native){const parsed=semanticTasks(native,texts,tasks);tasks=parsed.tasks;deps=parsed.deps;}
  else deps=dependencyIndex([...texts.values()].map(lines=>lines.join('\n')));
@@ -54,12 +56,13 @@ const title=(plugin,t)=>{
  return typeof value==='string'&&value.trim()?value:t.path;
 };
 export function mountBreakTaskPicker(plugin,container,active,phase,settings,stillOpen){
- const status=el(container,'p',''),items=el(container,'div'),save=el(container,'button','Conferma associazioni');
+ const status=el(container,'p',''),items=el(container,'div'),suggest=el(container,'button','Suggerisci una task'),save=el(container,'button','Conferma associazioni');
+ suggest.type='button';suggest.disabled=true;
  save.type='button';save.disabled=true;
  let initial=null,selected=new Set();
  const alive=()=>stillOpen()&&container.isConnected;
  const load=async()=>{
-  status.textContent='Verifica delle task…';items.replaceChildren();save.disabled=true;
+  status.textContent='Verifica delle task…';items.replaceChildren();save.disabled=true;suggest.disabled=true;
   try{
    initial=await snapshot(plugin,active,phase,settings);
    if(!alive())return;
@@ -69,19 +72,26 @@ export function mountBreakTaskPicker(plugin,container,active,phase,settings,stil
    const candidatesByKey=new Map(candidates.map(t=>[key(t),t]));
    function checkbox(k,label,detail){
     const row=el(items,'label');row.className='tempvs-break-task-row';
-    const input=el(row,'input');input.type='checkbox';input.checked=selected.has(k);
+    const input=el(row,'input');input.type='checkbox';input.checked=selected.has(k);input.dataset.taskKey=k;
     input.addEventListener('change',()=>input.checked?selected.add(k):selected.delete(k));
     const text=el(row,'span',label);if(detail)el(text,'small',detail);
    }
    for(const m of members)if(!candidatesByKey.has(m.path))checkbox(m.path,m.label,'Già associata · non più idonea oppure non indicizzata');
    for(const t of candidates)checkbox(key(t),t.title,
-    title(plugin,t)+' · '+(t.area||session.area)+' · '+minutes(t.residual)+' residui · priorità '+(t.priority??2)+
+    title(plugin,t)+' · '+(t.area||session.area)+' · '+(t.residual===null?'stima non definita':minutes(t.residual)+' residui')+' · priorità '+(priorities[t.priority??2]||'Normale')+
     (t.fits?' · entro la sessione':'')+(t.dates.due?' · scadenza '+t.dates.due:'')+
     (t.depends?.length?' · dipendenze '+t.depends.join(', '):''));
    if(!candidates.length&&!members.length)el(items,'p','Nessuna task idonea.');
-   save.disabled=false;
+   save.disabled=false;suggest.disabled=!candidates.length;
   }catch(e){if(alive())status.textContent=e.message;}
  };
+ suggest.addEventListener('click',()=>{
+  if(!initial||!alive())return;
+  const t=initial.candidates.find(t=>!selected.has(key(t))&&t.fits)||initial.candidates.find(t=>!selected.has(key(t)));
+  if(!t)return;
+  selected.add(key(t));
+  for(const input of items.querySelectorAll('input'))if(input.dataset.taskKey===key(t))input.checked=true;
+ });
  save.addEventListener('click',async()=>{
   if(!initial||!alive()||save.disabled)return;
   save.disabled=true;
@@ -119,7 +129,16 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  // A task larger than this cycle is still assignable. Explicit per-cycle quotas
  // are capped to available seconds; ordinary estimates use the existing split.
  const remaining=splitCredit(gross,keep).capacity;
- const pending=additions.map(t=>({...t,seconds:t.seconds==null?null:Math.min(t.seconds,remaining)}));
+ if(additions.length&&remaining<=0)throw Error('Nessuna capacità residua: rimuovi una quota esistente oppure scegli un’altra sessione.');
+ const explicit=additions.reduce((n,t)=>n+(t.seconds||0),0);
+ let cumulative=0,allocated=0;
+ const pending=additions.map(t=>{
+  if(t.seconds==null)return {...t,seconds:null};
+  cumulative+=t.seconds;
+  const next=explicit>remaining?Math.round(remaining*cumulative/explicit):cumulative;
+  const seconds=next-allocated;allocated=next;
+  return {...t,seconds};
+ });
  splitCredit(gross,[...keep,...pending.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);
  const identified=[];
  for(const t of pending){guard();const result=await fresh.sync.identify(t);identified.push({...result,seconds:t.seconds});}

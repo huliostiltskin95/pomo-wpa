@@ -16,7 +16,7 @@ export class TaskSync {
  }
  get daily(){return this.plugin.daily;}
  index(path,text){
-  const tasks=text.includes('⌚')?fileTasks(text).map(t=>({...t,path})):[];
+  const tasks=fileTasks(text,true).map(t=>({...t,path}));
   if(tasks.length){
    const names=new Set(findDailyBlocks(text).flatMap(b=>b.source.split(/\r?\n/)).map(l=>/^\s*T:.*?\s+@(.+?)\s*$/i.exec(l)?.[1]).filter(Boolean));
    this.ledgerAreas.set(path,names);
@@ -142,7 +142,7 @@ export class TaskSync {
    try{
     if('error' in task)throw Error(task.error);
     if(task.id)await this.daily.syncMemberEstimate?.(task);
-    if(task.done)continue;
+    if(task.done||task.unestimated)continue;
     if(task.token===task.signature){await this.reflect(task);continue;}
     if(task.times.length||task.day&&task.signature?.includes(','))await this.apply(task);
     else if(task.day){

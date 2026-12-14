@@ -33,9 +33,9 @@ export function eligibleBreakTask(task,day,dependencies,{includeUndated=false}={
 export function breakTaskCandidates(tasks,session,dependencies,options={}){
  const day=localDateString(sessionBounds(session).start),capacity=options.capacity??Math.round((+sessionBounds(session).end-+sessionBounds(session).start)/1000);
  return tasks.filter(t=>eligibleBreakTask(t,day,dependencies,options)&&(!options.compatible||options.compatible(t)))
-  .map(t=>{const residual=Math.max(0,Number(options.remaining?.(t)??t.count*(t.seconds??t.minutes*60))||0);
-   return {...t,residual,fits:residual>0&&residual<=capacity,dates:t.dates||tasksDates(t.line)};})
-  .sort((a,b)=>(b.priority??2)-(a.priority??2)||(a.dates.due||'9999').localeCompare(b.dates.due||'9999')||Number(b.fits)-Number(a.fits)||a.residual-b.residual||a.path.localeCompare(b.path)||a.index-b.index);
+  .map(t=>{const residual=t.unestimated?null:Math.max(0,Number(options.remaining?.(t)??t.count*(t.seconds??t.minutes*60))||0);
+   return {...t,residual,fits:residual!==null&&residual>0&&residual<=capacity,dates:t.dates||tasksDates(t.line)};})
+  .sort((a,b)=>(b.priority??2)-(a.priority??2)||(a.dates.due||'9999').localeCompare(b.dates.due||'9999')||Number(b.fits)-Number(a.fits)||(a.residual??Infinity)-(b.residual??Infinity)||a.path.localeCompare(b.path)||a.index-b.index);
 }
 // Include dependencies from ordinary Markdown tasks, not just estimated tasks.
 export function dependencyIndex(documents){
@@ -50,7 +50,7 @@ export function dependencyIndex(documents){
    if(marker){fence=marker[1];continue;}
    const match=/^\s*(?:[-*+]|\d+[.)])\s+\[([^\]])\]\s+/.exec(line);
    if(!match)continue;
-   const id=/🆔\s*([\w-]+)/u.exec(visible(line))?.[1];
+   const id=/🆔\s*([\w-]+)/u.exec(visible(line))?.[1]||/(?:\[|\()id::\s*([\w-]+)/iu.exec(visible(line))?.[1];
    if(!id)continue;
    if(result.has(id))duplicates.add(id);
    // Default Tasks DONE and CANCELLED statuses do not block dependent tasks.
@@ -71,9 +71,9 @@ export function tasksSnapshot(plugin){
  try{
   // getTasks is read-only here and includes dependencies hidden by Global Query.
   const list=typeof tasksPlugin.getTasks==='function'?tasksPlugin.getTasks():tasksPlugin.apiV1?.queryTasks?.('');
-  if(!Array.isArray(list))return null;
+  if(!Array.isArray(list))return [];
   return list;
- }catch{return null;}
+ }catch{return [];}
 }
 export function semanticTasks(list,documents,tasks){
  const byLine=new Map(),deps=new Map(),duplicates=new Set();

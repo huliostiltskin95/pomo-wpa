@@ -362,3 +362,31 @@ test('a sync change during selection rejects stale task data and retains existin
  assert.ok(!p.state.history.some(r=>r.members?.length));
  await p.onunload();
 });
+
+test('internal pause splits only the next cycle, preserves cadence and records task credit',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2026-12-14T09:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();await p.start('Studio',90,25);
+ const note=await p.app.vault.create('A.md','- [ ] Lettura ⌚️3x30m 📅 2026-12-14 ^read');
+ const original=p.state.sessions[0];
+ time=+new Date('2026-12-14T09:26:00');original.actualSeconds=1500;p.lastTick=time;
+ const phase={kind:'break',end:new Date('2026-12-14T09:30:00')},settings={includeUndated:false};
+ const initial=await p.prepareBreakTasks(original,phase,settings);
+ assert.equal(initial.row.minutes,30);
+ await p.confirmBreakTasks(original,phase,settings,initial,new Set(['A.md#^read']));
+ const sessions=p.state.sessions.slice().sort((a,b)=>a.start.localeCompare(b.start));
+ assert.equal(sessions.length,3);
+ assert.deepEqual(Array.from(sessions,s=>s.start),['09:00','09:30','10:00']);
+ assert.deepEqual(Array.from(sessions,s=>s.end),['09:30','10:00','10:30']);
+ assert.equal(sessions[0].actualSeconds,1500);
+ assert.equal(sessions[1].members[0].path,'A.md#^read');
+ assert.equal(sessions[2].members.length,0);
+ assert.equal(sessions[1].phaseSchedule.timerEndsAt,original.timerEndsAt);
+ time=+new Date('2026-12-14T10:00:00');
+ await p.daily.completeSessions(new Map([[sessions[1].id,1800]]));
+ const row=p.state.history.find(r=>r.sessionId===sessions[1].id);
+ assert.equal(row.completed,true);assert.equal(row.members.length,1);
+ assert.match(note.text,/C: 30m @Studio/);assert.match(note.text,/- \[ \]/);
+ await p.onunload();
+});

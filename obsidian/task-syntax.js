@@ -33,8 +33,8 @@ export function parseTask(line){
  const afterParameter=visible.slice(match.index+match[0].trimEnd().length);
  const areaMatch=/^[ \t]+@([^\s@]+)(?=\s|$)/u.exec(afterParameter);
  const area=areaMatch?.[1];
- const taskId=/🆔\s*([\w-]+)/u.exec(visible)?.[1];
- const depends=(/⛔\s*([\w-]+(?:\s*,\s*[\w-]+)*)/u.exec(visible)?.[1]||'').split(/\s*,\s*/).filter(Boolean);
+ const taskId=/🆔\s*([\w-]+)/u.exec(visible)?.[1]||/(?:\[|\()id::\s*([\w-]+)/iu.exec(visible)?.[1];
+ const depends=(/⛔\s*([\w-]+(?:\s*,\s*[\w-]+)*)/u.exec(visible)?.[1]||/(?:\[|\()dependsOn::\s*([\w-]+(?:\s*,\s*[\w-]+)*)/iu.exec(visible)?.[1]||'').split(/\s*,\s*/).filter(Boolean);
  const priority=['⏬','🔽','','🔼','⏫','🔺'].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||'');
  if(times.some(t=>!clock.test(t))||times.length>1&&times.length!==count)return fail('Indica un solo +HH:MM oppure un orario per ciascuna sessione.');
  const start=match.index,end=start+match[0].trimEnd().length;
@@ -44,7 +44,20 @@ export function parseTask(line){
  return {count,minutes,seconds,quota,area,taskId,depends,priority,times:times.map(t=>t.slice(1)),start,end,title,id:block.exec(line)?.[1],
   done:/[xX-]/.test(prefix[1]),day:metadata?.[1],signature:metadata?.[2],token:[count+'x'+minutes+'m',...times].join(','),line};
 }
-export function fileTasks(markdown){
+// Plain Tasks entries may be associated without imposing a TEMPVS estimate.
+export function parsePlainTask(line){
+ const prefix=taskPrefix.exec(line);if(!prefix)return null;
+ const visible=line.replace(/<!--.*?-->|(\x60+).*?\1/g,' ');
+ const taskId=/🆔\s*([\w-]+)/u.exec(visible)?.[1]||/(?:\[|\()id::\s*([\w-]+)/iu.exec(visible)?.[1];
+ const depends=(/⛔\s*([\w-]+(?:\s*,\s*[\w-]+)*)/u.exec(visible)?.[1]||
+  /(?:\[|\()dependsOn::\s*([\w-]+(?:\s*,\s*[\w-]+)*)/iu.exec(visible)?.[1]||'').split(/\s*,\s*/).filter(Boolean);
+ const priority=['⏬','🔽','','🔼','⏫','🔺'].indexOf(visible.match(/🔺|⏫|🔼|🔽|⏬/u)?.[0]||'');
+ const title=line.slice(prefix[0].length).replace(block,'')
+  .replace(/(?:📅|🛫|⏳|✅|➕|❌)\s*\d{4}-\d\d-\d\d|[🔺⏫🔼🔽⏬]|(?:🆔|⛔)\s*[\w-]+(?:\s*,\s*[\w-]+)*/gu,'')
+  .replace(/(?:\[|\()(?:start|scheduled|due|done|created|cancelled|priority|id|dependsOn)::[^\])]+(?:\]|\))/giu,'').trim()||'Task';
+ return {count:0,minutes:0,seconds:null,unestimated:true,priority,taskId,depends,times:[],title,id:block.exec(line)?.[1],done:/[xX-]/.test(prefix[1]),line};
+}
+export function fileTasks(markdown,includeUnestimated=false){
  const result=[];let fence=null,frontmatter=false;
  for(const [index,line] of markdown.split(/\r?\n/).entries()){
   if(index===0&&line.trim()==='---'){frontmatter=true;continue;}
@@ -52,7 +65,7 @@ export function fileTasks(markdown){
   const marker=/^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
   if(fence){if(marker&&marker[1][0]===fence[0]&&marker[1].length>=fence.length&&!marker[2].trim())fence=null;continue;}
   if(marker){fence=marker[1];continue;}
-  const task=parseTask(line);if(task)result.push({...task,index,line});
+  const task=parseTask(line)||(includeUnestimated?parsePlainTask(line):null);if(task)result.push({...task,index,line});
  }
  return result;
 }

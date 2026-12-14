@@ -1,8 +1,9 @@
-## TEMPVS 1.1.0
+## TEMPVS 1.1.1
 
-- Registrazione retrospettiva: una riga per ciclo concluso, note facoltative e divisione del tempo lordo.
-- Consuntivo automatico `C:` indipendente dalle stime e dai consuntivi manuali `T:`; comando di ricalcolo.
-- Pausa immersiva PAVSA, pressione prolungata configurabile, ripristino e modalità e-ink.
-- Test e workflow riallineati al modello per aree; verifica obbligatoria di compilazione, TypeScript, unit test, runtime e browser.
+- PAVSA: selettore facoltativo delle task per il prossimo ciclo, attivabile in Impostazioni → Pausa immersiva.
+- Date, dipendenze, aree, priorità, stime residue; associazioni multiple e suggerimento facoltativo. Supporto delle task senza stima e opzione per quelle senza date.
+- Conservazione della daily come fonte autorevole e della cadenza originale quando la fascia è suddivisa.
+- Consuntivi dei cicli conclusi con ripartizione delle quote; completamento delle task sempre manuale.
+- Compatibilità con gli stati e le date interpretati da Obsidian Tasks quando la cache è disponibile; fallback prudente per i vault senza Tasks.
 
-La pausa immersiva va attivata nelle impostazioni se provieni da una versione precedente. Nessuna migrazione delle vecchie associazioni preventive.
+Attiva «Prepara la prossima sessione durante la pausa» nelle impostazioni di TEMPVS. Il selettore non modifica il timer. Le task senza date sono escluse per default. Le modifiche durante il lavoro si applicano solo a una porzione futura; la divisione deve essere rappresentabile nella grammatica della daily.

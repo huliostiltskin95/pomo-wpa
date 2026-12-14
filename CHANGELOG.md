@@ -1,3 +1,10 @@
+## 1.1.1 — Task durante la pausa
+
+- Selettore facoltativo PAVSA e associazioni multiple nella daily; filtri temporali e dipendenze, stima residua e titolo delle note.
+- Suddivisione prospettica del prossimo ciclo senza riavviare il timer; associazioni modificabili nel lavoro restante.
+- Consuntivo delle task derivato dai cicli conclusi, senza completamento automatico delle checkbox.
+- Integrazione in sola lettura con la cache di Obsidian Tasks quando disponibile; verifica di testo e pianificazione prima di salvare.
+
 ## 1.1.0
 
 - Espansione progressiva delle sessioni concluse nelle daily canoniche e compatte.
