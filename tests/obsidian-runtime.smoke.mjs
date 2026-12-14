@@ -350,3 +350,15 @@ test('break selection persists task membership in daily and reloads without comp
  assert.ok(!q.state.history.some(r=>r.members?.length));
  assert.match(note.text,/- \[ \]/);await q.onunload();
 });
+
+test('a sync change during selection rejects stale task data and retains existing plan',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15';await p.schedule('Studio +09:00-10:00 -30m',date);
+ const note=await p.app.vault.create('Studio.md','- [ ] Leggere ⌚️2x30m 📅 2099-12-14 ^read');
+ const phase={kind:'break',end:new Date(date+'T09:00:00')},settings={includeUndated:false};
+ const initial=await p.prepareBreakTasks(null,phase,settings);
+ note.text=note.text.replace('[ ]','[x]');
+ await assert.rejects(p.confirmBreakTasks(null,phase,settings,initial,new Set(['Studio.md#^read'])),/non è più idonea/);
+ assert.ok(!p.state.history.some(r=>r.members?.length));
+ await p.onunload();
+});

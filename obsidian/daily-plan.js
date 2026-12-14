@@ -1,3 +1,4 @@
+import {bareSessionRow} from './shared-sessions.js';
 import {completionOfLine} from './retrospective.js';
 import {isLedger as isLedgerSource} from './note-ledger.js';
 import {isReminder} from './plain-syntax.js';
@@ -179,7 +180,7 @@ function correctNoteWork(previous,seconds){
 export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  if(!validDay(date))throw Error('Data non valida.');
  for(const [index,line] of source.split(/\r?\n/).entries()){
-  if(!isReminder(line)&&/\[\[/.test(line)&&!completionOfLine(line))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
+  if(!isReminder(line)&&/\[\[/.test(bareSessionRow(line))&&!completionOfLine(line))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
  }
  const areas=state.defaults.simple.areas;
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));

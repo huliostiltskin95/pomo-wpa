@@ -88,7 +88,7 @@ export function taskStats(records,sessions,now=Date.now()){
   if(seen.has(r.sessionId))continue;
   seen.add(r.sessionId);
   const s=byId.get(r.sessionId),bounds=s&&sessionBounds(s);
-  const done=!r.planned||Boolean(s?.finished||bounds&&+bounds.end<=now);
+  const done=!r.planned||Boolean(!r.registerBlock&&(s?.finished||bounds&&+bounds.end<=now));
   rows.push({...r,done,locked:done||Boolean(bounds&&+bounds.start<=now)});
  }
  return {rows,done:rows.filter(r=>r.done).length,seconds:rows.reduce((v,r)=>v+(r.done?r.minutes*60:0),0),

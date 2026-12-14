@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nextBreakTarget,eligibleBreakTask,dependencyIndex,breakTaskCandidates} from '../obsidian/break-task-policy.js';
+import {nextBreakTarget,eligibleBreakTask,dependencyIndex,breakTaskCandidates,semanticTasks,tasksDates} from '../obsidian/break-task-policy.js';
 const session={id:'next',date:'2026-12-15',start:'00:05',end:'00:35',noteBlockId:'daily',area:'Studio'};
 const t=(suffix='',extra={})=>({line:'- [ ] Leggere ⌚️2x30m '+suffix,path:'nota.md',index:0,count:2,minutes:30,priority:2,...extra});
 test('date of next session, including after midnight; overdue allowed',()=>{
@@ -32,4 +32,18 @@ test('internal pause targets only the next work cycle',()=>{
 test('only default actionable checkbox statuses are eligible',()=>{
  for(const status of [' ','/'])assert.equal(eligibleBreakTask(t('',{line:'- ['+status+'] Task'}),session.date,new Map(),{includeUndated:true}),true);
  for(const status of ['x','-','>','?'])assert.equal(eligibleBreakTask(t('',{line:'- ['+status+'] Task'}),session.date,new Map(),{includeUndated:true}),false);
+});
+
+test('native Tasks metadata respects custom status, inferred date and fresh text',()=>{
+ const line='- [?] Leggere ⌚️2x30m';
+ const native=[{path:'nota.md',lineNumber:0,originalMarkdown:line,status:{type:'IN_PROGRESS'},scheduled:{formatAsDate:()=>session.date},dependsOn:['a']},
+  {path:'dep.md',lineNumber:0,originalMarkdown:'- [z] A',status:{type:'NON_TASK'},id:'a'}];
+ const docs=new Map([['nota.md',[line]],['dep.md',['- [z] A']]]);
+ const parsed=semanticTasks(native,docs,[t('',{line})]);
+ assert.equal(eligibleBreakTask(parsed.tasks[0],session.date,parsed.deps),true);
+ assert.equal(eligibleBreakTask(parsed.tasks[0],'2026-12-14',parsed.deps),false);
+ docs.set('dep.md',['- [ ] A']);
+ const changed=semanticTasks(native,docs,[t('',{line})]);
+ assert.equal(eligibleBreakTask(changed.tasks[0],session.date,changed.deps),false);
+ assert.deepEqual(tasksDates('- [ ] T [start:: 2026-12-15] (due:: 2026-12-18)'),{start:'2026-12-15',scheduled:undefined,due:'2026-12-18'});
 });
