@@ -69,7 +69,10 @@ export class TaskSync {
  areas(task){
   if(task.area)return this.plugin.config.areas.filter(a=>a.name.toLowerCase()===task.area.toLowerCase());
   const note=this.plugin.estimates.find(task.path);
-  if(note&&!note.archived)return this.plugin.estimates.availableAreas(note);
+  if(note&&!note.archived){
+   const areas=new Set(note.entries?.map(entry=>entry.area?.trim().toLowerCase()).filter(Boolean)||[]);
+   if(areas.size)return this.plugin.config.areas.filter(a=>areas.has(a.name.toLowerCase()));
+  }
   const names=this.ledgerAreas.get(task.path);
   return names?.size?this.plugin.config.areas.filter(a=>names.has(a.name)):this.plugin.config.areas;
  }

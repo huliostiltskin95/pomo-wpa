@@ -31,6 +31,7 @@ export class ImmersiveBreak{
   this.eink=eink;
   this.root.classList.toggle('tempvs-immersive-eink',eink);
   const remaining=Math.max(0,Math.ceil((+phase.end-now)/1000));
+  this.clock.setAttribute('aria-description','Durata pausa: '+mmss(Math.ceil((+phase.end-+phase.start)/1000)));
   const digits=mmss(remaining);
   if(this.clock.textContent!==digits)this.clock.textContent=digits;
   const total=Math.max(1,+phase.end-+phase.start);

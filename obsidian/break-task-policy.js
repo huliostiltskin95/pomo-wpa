@@ -15,7 +15,7 @@ export function tasksDates(line){
  return {start:date('🛫'),scheduled:date('⏳'),due:date('📅')};
 }
 export function eligibleBreakTask(task,day,dependencies,{includeUndated=false}={}){
- if(!task||task.error||task.done||!/^ *(?:[-*+]|\d+[.)])\s+\[[ >\/]\]\s+/u.test(task.line?.replace(/^\t+/,' ')||''))return false;
+ if(!task||task.error||task.done||!/^\s*(?:[-*+]|\d+[.)])\s+\[[ \/]\]\s+/u.test(task.line||''))return false;
  const {start,scheduled,due}=tasksDates(task.line);
  if(start&&start>day||scheduled&&scheduled>day)return false;
  if(!includeUndated&&!start&&!scheduled&&!due)return false;

@@ -26,3 +26,8 @@ test('never target active row during an internal pause',()=>{
  const active={...session,date:'2026-12-14',start:'23:00',end:'00:05'};
  assert.equal(nextBreakTarget([session],{kind:'break',end:new Date('2026-12-14T23:30')},active),null);
 });
+
+test('only default actionable checkbox statuses are eligible',()=>{
+ for(const status of [' ','/'])assert.equal(eligibleBreakTask(t('',{line:'- ['+status+'] Task'}),session.date,new Map(),{includeUndated:true}),true);
+ for(const status of ['x','-','>','?'])assert.equal(eligibleBreakTask(t('',{line:'- ['+status+'] Task'}),session.date,new Map(),{includeUndated:true}),false);
+});

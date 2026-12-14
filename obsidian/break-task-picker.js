@@ -36,6 +36,7 @@ async function snapshot(plugin,active,phase,settings){
 }
 const el=(parent,tag,text)=>{const node=parent.ownerDocument.createElement(tag);if(text!==undefined)node.textContent=text;parent.appendChild(node);return node;};
 const minutes=seconds=>Math.ceil(seconds/60)+' min';
+const priorities=['Minima','Bassa','Normale','Media','Alta','Massima'];
 const title=(plugin,t)=>{
  const file=plugin.app.vault.getAbstractFileByPath(t.path);
  const value=file&&plugin.app.metadataCache?.getFileCache(file)?.frontmatter?.title;
