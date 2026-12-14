@@ -12,8 +12,7 @@ export function normalizeBreakSettings(saved,newInstallation=false){
 // IDs may be regenerated from Markdown on restart. Clock bounds are durable.
 export function breakKey(session,phase){
  if(!session||session.paused||session.finished||phase?.kind!=='break')return null;
- const bounds=sessionBounds(session);
- return JSON.stringify([session.area||session.title,+bounds.start,+bounds.end,+phase.start,+phase.end]);
+ return JSON.stringify([session.area||session.title,+phase.start,+phase.end]);
 }
 export class ImmersiveBreak{
  constructor(settings,onDismiss,doc=globalThis.document){
@@ -31,7 +30,8 @@ export class ImmersiveBreak{
   this.eink=eink;
   this.root.classList.toggle('tempvs-immersive-eink',eink);
   const remaining=Math.max(0,Math.ceil((+phase.end-now)/1000));
-  this.clock.setAttribute('aria-description','Durata pausa: '+mmss(Math.ceil((+phase.end-+phase.start)/1000)));
+  const duration='Durata pausa: '+mmss(Math.ceil((+phase.end-+phase.start)/1000));
+  if(this.duration.textContent!==duration)this.duration.textContent=duration;
   const digits=mmss(remaining);
   if(this.clock.textContent!==digits)this.clock.textContent=digits;
   const total=Math.max(1,+phase.end-+phase.start);
@@ -53,6 +53,7 @@ export class ImmersiveBreak{
   append(main,'h1','tempvs-immersive-title','PAVSA');
   const clock=append(main,'div','tempvs-immersive-clock','--:--');
   clock.setAttribute('role','timer');clock.setAttribute('aria-live','off');clock.setAttribute('aria-label','Tempo residuo della pausa');
+  this.duration=append(main,'small','tempvs-immersive-duration','');
   const progress=append(main,'progress','tempvs-immersive-progress');progress.max=1;progress.value=0;progress.setAttribute('aria-label','Avanzamento della pausa');
   append(main,'p','tempvs-immersive-prompt','Alzati dalla postazione e distogli lo sguardo dallo schermo.');
   append(main,'p','tempvs-immersive-hint','La schermata si chiuderà automaticamente al termine della pausa.');
@@ -73,7 +74,7 @@ export class ImmersiveBreak{
   const hold=append(main,'progress','tempvs-immersive-hold');hold.max=1;hold.value=0;hold.setAttribute('aria-label','Avanzamento della pressione prolungata');
   this.root=root;this.key=key;this.win=win;this.clock=clock;this.progress=progress;this.button=button;this.hold=hold;this.instruction=instruction;
   this.previousFocus=doc.activeElement;this.listeners=[];
-  const on=(el,event,handler)=>{el.addEventListener(event,handler);this.listeners.push([el,event,handler]);};
+  const on=(el,event,handler,capture=false)=>{el.addEventListener(event,handler,capture);this.listeners.push([el,event,handler,capture]);};
   on(button,'pointerdown',e=>{
    if(e.button!==0||this.holding)return;
    e.preventDefault();button.focus();
@@ -108,6 +109,13 @@ export class ImmersiveBreak{
    e.stopPropagation();
   });
   doc.body.appendChild(root);
+  this.inertSiblings=[...doc.body.children].filter(el=>el!==root).map(el=>[el,el.inert]);
+  for(const [el] of this.inertSiblings)el.inert=true;
+  on(doc,'focusin',e=>{if(!root.contains(e.target))button.focus({preventScroll:true});},true);
+  on(doc,'keydown',e=>{if(!root.contains(e.target)||e.metaKey||e.ctrlKey||e.altKey||e.key==='Escape'){
+   e.preventDefault();e.stopImmediatePropagation();
+  }},true);
+  on(root,'keyup',e=>e.stopPropagation());
   button.focus({preventScroll:true});
  }
  begin(kind){
@@ -138,7 +146,9 @@ export class ImmersiveBreak{
  close(){
   if(!this.root)return;
   this.cancel();
-  for(const [el,event,handler] of this.listeners||[])el.removeEventListener(event,handler);
+  for(const [el,event,handler,capture] of this.listeners||[])el.removeEventListener(event,handler,capture);
+  for(const [el,previous] of this.inertSiblings||[])el.inert=previous;
+  this.inertSiblings=[];
   const focused=this.root.contains(this.doc.activeElement);
   this.root.remove();this.root=null;this.key=null;this.listeners=[];
   if(focused&&this.previousFocus?.isConnected)this.previousFocus.focus?.({preventScroll:true});

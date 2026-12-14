@@ -1,6 +1,6 @@
 import {TaskSync} from './task-sync.js';
 import {sessionTasks} from './shared-ui.js';
-import {mountBreakTaskPicker} from './break-task-picker.js';
+import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
 import {dayRecords,memberEdit,editable} from './session-edit.js';
@@ -17,7 +17,7 @@ import {freeBudgetSessions,readableDuration} from './area-register.js';
 import {groupSessions} from './session-notes.js';
 import {NoteEstimates} from './note-estimates.js';
 import {DailyBlocks} from './daily-blocks.js';
-import { Plugin, ItemView, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
+import { Plugin, ItemView, Notice, Platform, PluginSettingTab, Setting, setIcon, Modal } from "obsidian";
 import { getActiveSession, getNextSession, getPhase, sessionBounds, hasSessionOverlaps, localDateString, formatTime, durationLabel, mmss } from "../core/tempo-core.js";
 import { normalizeArchive, manualSessionEnd, measuredFocus, parseQuick, planSessions, grossCycle } from "../core/tempo-simple.js";
 import { confirmTempvs } from "./cloud-adapter.js";
@@ -295,6 +295,16 @@ class TempvsView extends ItemView {
   }
   renderSessionControls(parent,row,session,block){
     if(row&&block&&this.plugin.taskSync)sessionTasks(parent,this.plugin,row,block,session,this);
+    if(row?.planned&&!row.locked&&session&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
+      const {start,end}=sessionBounds(session),now=Date.now();
+      const cut=+start+(Math.ceil((now-+start)/60000)+1)*60000;
+      if(cut<+end)button(parent,'Modifica task rimanenti',()=>{
+        const modal=new Modal(this.plugin.app);modal.onOpen=()=>{
+          modal.contentEl.createEl('h3',{text:'Task dal '+formatTime(new Date(cut))});
+          mountBreakTaskPicker(this.plugin,modal.contentEl,session,{kind:'work',editBoundary:cut,end:new Date(cut)},this.plugin.breakSettings,()=>modal.contentEl.isConnected);
+        };modal.open();
+      });
+    }
     if(session?.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000)
       button(parent,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
   }
@@ -695,6 +705,8 @@ export default class TempvsPlugin extends Plugin {
     this.breakOverlay=new ImmersiveBreak(this.breakSettings,()=>{
       this.updateClock();this.persist().catch(e=>new Notice('TEMPVS: '+e.message));
     });
+    this.prepareBreakTasks=(session,phase,settings=this.breakSettings)=>snapshot(this,session,phase,settings);
+    this.confirmBreakTasks=(session,phase,settings,initial,selected)=>confirmBreakSelection(this,session,phase,settings,initial,selected);
     this.breakOverlay.mountTaskPicker=(container,session,phase,stillOpen)=>mountBreakTaskPicker(this,container,session,phase,this.breakSettings,stillOpen);
     this.lastTick = Date.now();
     this.lastSave = Date.now();

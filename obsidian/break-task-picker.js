@@ -1,31 +1,42 @@
-import {nextBreakTarget,breakTaskCandidates,dependencyIndex} from './break-task-policy.js';
+import {nextBreakTarget,breakTaskCandidates,dependencyIndex,tasksSnapshot,semanticTasks} from './break-task-policy.js';
 import {TaskSync} from './task-sync.js';
 import {taskNote} from './task-syntax.js';
-import {dayRecords,editable,assertCompatible,memberEdit} from './session-edit.js';
+import {dayRecords,editable,assertCompatible,memberEdit,prospectiveParts,editProspectiveMembers} from './session-edit.js';
 import {membersOf,splitCredit} from './shared-sessions.js';
 import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
 
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
 function target(plugin,active,phase){
- const session=nextBreakTarget(plugin.state.sessions,phase,active);
+ const live=plugin.state.sessions.find(s=>s.id===active?.id)||active;
+ const session=phase.kind==='work'&&phase.editBoundary?{...live,timerStartedAt:new Date(phase.editBoundary).toISOString(),timerEndsAt:sessionBounds(live).end.toISOString(),internalBoundary:phase.editBoundary}:
+  nextBreakTarget(plugin.state.sessions,phase,live);
  if(!session)return null;
  const id=session.noteBlockId,b=plugin.daily.bindings[id],row=dayRecords(plugin,id).find(r=>r.sessionId===session.id);
- return b&&row&&!row.locked&&editable(row,session)?{session,id,row,source:b.source}:null;
+ if(!b||!row||row.locked||row.conflict||!row.planned)return null;
+ if(session.internalBoundary){
+  if(session.internalBoundary<=Date.now()||!live||live.finished||live.paused)return null;
+  const parts=prospectiveParts(row,live,session.internalBoundary,+sessionBounds(session).end);
+  return {session,id,row:{...row,...parts[1]},source:b.source,internal:true};
+ }
+ return editable(row,session)?{session,id,row,source:b.source}:null;
 }
-async function snapshot(plugin,active,phase,settings){
+export async function snapshot(plugin,active,phase,settings){
  await plugin.daily.ready;
  const dest=target(plugin,active,phase);
  if(!dest)throw Error('Nessuna sessione futura modificabile nella daily.');
  const sync=plugin.taskSync??=new TaskSync(plugin);
- const texts=[],tasks=[];
+ const texts=new Map();let tasks=[];
  // Use a fresh snapshot at opening and confirmation, not on every timer tick.
  sync.files.clear();sync.ledgerAreas.clear();
  for(const file of plugin.app.vault.getMarkdownFiles()){
   const markdown=await plugin.daily.readMarkdown(file);
-  texts.push(markdown);tasks.push(...sync.index(file.path,markdown));
+  texts.set(file.path,markdown.split(/\r?\n/));tasks.push(...sync.index(file.path,markdown));
  }
  const members=membersOf(dest.row),gross=Math.round(dest.row.minutes*60);
- const deps=dependencyIndex(texts);
+ const native=tasksSnapshot(plugin);
+ let deps;
+ if(native){const parsed=semanticTasks(native,texts,tasks);tasks=parsed.tasks;deps=parsed.deps;}
+ else deps=dependencyIndex([...texts.values()].map(lines=>lines.join('\n')));
  const candidates=breakTaskCandidates(tasks,dest.session,deps,{
   includeUndated:settings.includeUndated===true,
   capacity:splitCredit(gross,members).capacity,
@@ -75,38 +86,53 @@ export function mountBreakTaskPicker(plugin,container,active,phase,settings,stil
   if(!initial||!alive()||save.disabled)return;
   save.disabled=true;
   try{
-   const fresh=await snapshot(plugin,active,phase,settings);
-   if(!alive())return;
-   if(fresh.session.id!==initial.session.id||fresh.source!==initial.source)throw Error('La pianificazione è cambiata. Chiudi e riapri il pannello.');
-   const old=new Map(initial.members.map(m=>[m.path,m]));
-   const keep=fresh.members.filter(m=>selected.has(m.path));
-   const candidates=new Map(fresh.candidates.map(t=>[key(t),t]));
-   const additions=[];
-   for(const k of selected){
-    if(old.has(k))continue;
-    const t=candidates.get(k);if(!t)throw Error('Una task è cambiata o non è più idonea.');
-    const previous=initial.candidates.find(c=>key(c)===k);
-    if(!previous||previous.line!==t.line)throw Error('Una task è stata modificata. Riapri il pannello.');
-    assertCompatible(plugin,fresh.row,keep,t);
-    additions.push(t);
-   }
-   // Validate shares before generating block IDs, then persist in the existing daily transaction.
-   splitCredit(Math.round(fresh.row.minutes*60),[...keep,...additions.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);
-   const identified=[];
-   for(const t of additions){
-    if(!alive())return;
-    identified.push(await fresh.sync.identify(t));
-   }
-   if(!alive())return;
-   await memberEdit(plugin.daily,fresh.id,fresh.source,update=>update(fresh.session.id,draft=>{
-    draft.members=draft.members.filter(m=>selected.has(m.path));
-    for(const t of identified){
-     assertCompatible(plugin,draft,draft.members,t);
-     draft.members.push({...taskNote(t),seconds:t.seconds});
-    }
-   }));
+   await confirmBreakSelection(plugin,active,phase,settings,initial,selected,alive);
    if(alive()){await load();if(alive())status.textContent+=' · Associazioni salvate';}
   }catch(e){if(alive()){status.textContent=e.message;save.disabled=false;}}
  });
  void load();
+}
+
+export async function confirmBreakSelection(plugin,active,phase,settings,initial,selected,alive=()=>true){
+ const deadline=phase.editBoundary??+phase.end;
+ const guard=()=>{if(!alive()||Date.now()>=deadline)throw Error('La finestra di preparazione è terminata.');};
+ guard();
+ const fresh=await snapshot(plugin,active,phase,settings);guard();
+ if(fresh.session.id!==initial.session.id||fresh.source!==initial.source||
+    +sessionBounds(fresh.session).start!==+sessionBounds(initial.session).start||
+    +sessionBounds(fresh.session).end!==+sessionBounds(initial.session).end)
+  throw Error('La pianificazione è cambiata. Chiudi e riapri il pannello.');
+ const old=new Map(initial.members.map(m=>[m.path,m]));
+ const keep=fresh.members.filter(m=>selected.has(m.path));
+ const candidates=new Map(fresh.candidates.map(t=>[key(t),t]));
+ const additions=[];
+ for(const k of selected){
+  if(old.has(k))continue;
+  const t=candidates.get(k);if(!t)throw Error('Una task è cambiata o non è più idonea.');
+  const previous=initial.candidates.find(c=>key(c)===k);
+  if(!previous||previous.line!==t.line)throw Error('Una task è stata modificata. Riapri il pannello.');
+  assertCompatible(plugin,fresh.row,keep,t);
+  additions.push(t);
+ }
+ if(!additions.length&&keep.length===fresh.members.length)return;
+ const gross=Math.round(fresh.row.minutes*60);
+ // A task larger than this cycle is still assignable. Explicit per-cycle quotas
+ // are capped to available seconds; ordinary estimates use the existing split.
+ const remaining=splitCredit(gross,keep).capacity;
+ const pending=additions.map(t=>({...t,seconds:t.seconds==null?null:Math.min(t.seconds,remaining)}));
+ splitCredit(gross,[...keep,...pending.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);
+ const identified=[];
+ for(const t of pending){guard();const result=await fresh.sync.identify(t);identified.push({...result,seconds:t.seconds});}
+ guard();
+ const mutate=draft=>{
+  guard();
+  draft.members=draft.members.filter(m=>selected.has(m.path));
+  for(const t of identified){
+   assertCompatible(plugin,draft,draft.members,t);
+   draft.members.push({...taskNote(t),seconds:t.seconds});
+  }
+ };
+ if(fresh.internal)await editProspectiveMembers(plugin.daily,fresh.id,fresh.source,fresh.session.id,
+  fresh.session.internalBoundary,+sessionBounds(fresh.session).end,mutate,guard);
+ else await memberEdit(plugin.daily,fresh.id,fresh.source,update=>update(fresh.session.id,mutate),guard);
 }

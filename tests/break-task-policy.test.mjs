@@ -22,9 +22,11 @@ test('multi-session tasks stay visible and ranking respects priority',()=>{
  const candidates=breakTaskCandidates([t('📅 2026-12-14',{priority:5}),t('📅 2026-12-15',{count:1,index:1})],session,new Map());
  assert.equal(candidates.length,2);assert.equal(candidates[0].fits,false);assert.equal(candidates[1].fits,true);
 });
-test('never target active row during an internal pause',()=>{
- const active={...session,date:'2026-12-14',start:'23:00',end:'00:05'};
- assert.equal(nextBreakTarget([session],{kind:'break',end:new Date('2026-12-14T23:30')},active),null);
+test('internal pause targets only the next work cycle',()=>{
+ const active={...session,date:'2026-12-14',start:'23:00',end:'00:30',workMinutes:25,breakEnabled:true};
+ const target=nextBreakTarget([active],{kind:'break',end:new Date('2026-12-14T23:30')},active);
+ assert.equal(target.internalBoundary,+new Date('2026-12-14T23:30'));
+ assert.equal(+new Date(target.timerEndsAt),+new Date('2026-12-15T00:00'));
 });
 
 test('only default actionable checkbox statuses are eligible',()=>{

@@ -1,6 +1,6 @@
 import {formatTime,localDateString,sessionBounds} from '../core/tempo-core.js';
 import {taskTarget} from './task-syntax.js';
-import {withMembers,membersOf,splitCredit} from './shared-sessions.js';
+import {withMembers,membersOf,splitCredit,distributeParts} from './shared-sessions.js';
 import {unifiedAllocationRow} from './daily-allocations.js';
 import {isRegister,prepareDailyPlan} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
@@ -60,8 +60,9 @@ export function assertCompatible(plugin,row,members,task){
  if(!sameFile&&!plugin.taskSync.areas(task).some(a=>norm(a.name)===area))
   throw Error('Le task devono condividere l’area o il file.');
 }
-export function memberEdit(daily,id,expected,mutate){
+export function memberEdit(daily,id,expected,mutate,guard=()=>{}){
  return daily.queue(async()=>{
+  guard();
   const b=daily.bindings[id],p=daily.plugin;
   if(!b||expected!==undefined&&b.source!==expected)throw Error('La daily è cambiata. Riapri la sessione.');
   const ctx=await daily.context(b.path);
@@ -81,6 +82,49 @@ export function memberEdit(daily,id,expected,mutate){
   if(source===b.source)return;
   const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
   if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante l’associazione.');
-  await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
+  guard();await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
+ });
+}
+
+// Atomically split a running interval into past/current and prospective pieces.
+// No timer restart: DailyBlocks preserves the original cadence and actual seconds.
+export function prospectiveParts(row,session,from,to){
+ const {start,end}=sessionBounds(session);
+ if(!(from>+start&&to>from&&to<=+end))throw Error('Limiti della prossima sessione non validi.');
+ const bounds=[+start,from,to,...(to<+end?[+end]:[])];
+ const lengths=bounds.slice(1).map((b,i)=>(b-bounds[i])/1000);
+ if(lengths.some(n=>!Number.isSafeInteger(n)||n<=0||row.canonical&&n%60!==0))
+  throw Error('La fascia non è divisibile con la precisione della daily.');
+ const portions=distributeParts(row,lengths);
+ const links=(row.linkedNotes||[]).filter(n=>!taskTarget(n));
+ return lengths.map((seconds,i)=>({from:bounds[i],to:bounds[i+1],minutes:seconds/60,members:portions[i],linkedNotes:links}));
+}
+const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guard=()=>{}){
+ return daily.queue(async()=>{
+  guard();
+  const p=daily.plugin,b=daily.bindings[id];
+  if(!b||b.source!==expected)throw Error('La daily è cambiata.');
+  const ctx=await daily.context(b.path);
+  if(ctx?.block.source!==b.source)throw Error('La daily è cambiata.');
+  const records=dayRecords(p,id),sessions=p.state.sessions;
+  const row=records.find(r=>r.sessionId===key),session=sessions.find(s=>s.id===key);
+  if(!row?.planned||row.locked||row.conflict||!session||session.finished||session.paused||from<=Date.now())
+   throw Error('La parte successiva non è più modificabile.');
+  const parts=prospectiveParts(row,session,from,to);
+  const ids=parts.map((_,i)=>i?uid():key);
+  const replacements=parts.map((part,i)=>{
+   const draft={...row,sessionId:ids[i],minutes:part.minutes,members:part.members,linkedNotes:part.linkedNotes};
+   if(i===1)mutate(draft);
+   splitCredit(Math.round(part.minutes*60),draft.members);
+   const timing={...session,timerStartedAt:new Date(part.from).toISOString(),timerEndsAt:new Date(part.to).toISOString(),
+    cycleMinutes:part.minutes,workMinutes:part.minutes*5/6,customBreakMinutes:undefined};
+   return sessionLine(draft,timing,b.date);
+  });
+  const source=replaceSessionRows(b,records,sessions,new Map([[key,replacements]]));
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  if(plan.records.length!==records.length+parts.length-1)throw Error('La divisione modificherebbe il numero di sessioni.');
+  guard();
+  await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});
  });
 }

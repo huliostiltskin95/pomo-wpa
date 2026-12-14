@@ -327,3 +327,26 @@ test('immersive settings runtime: new install, existing data and persisted dismi
  const old=mockPlugin(true),existing=new old.PluginClass();await existing.saveData({format:2,defaults:{workMinutes:25}});
  await existing.onload();assert.equal(existing.breakSettings.enabled,false);await existing.onunload();
 });
+
+test('break selection persists task membership in daily and reloads without completing the task',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15';
+ await p.schedule('Studio +09:00-10:00 -30m',date);
+ const note=await p.app.vault.create('Studio.md','- [ ] Leggere ⌚️2x30m 📅 2099-12-14 ^read');
+ const next=p.state.sessions.slice().sort((a,b)=>a.start.localeCompare(b.start))[0];
+ const phase={kind:'break',end:new Date(date+'T09:00:00')},settings={includeUndated:false};
+ const initial=await p.prepareBreakTasks(null,phase,settings);
+ assert.equal(initial.candidates.length,1);
+ await p.confirmBreakTasks(null,phase,settings,initial,new Set(['Studio.md#^read']));
+ const day=p.app.vault.getMarkdownFiles().find(f=>f.path!==note.path);
+ assert.match(day.text,/tempvs-tasks:/);assert.match(day.text,/Studio.md#\^read/);
+ assert.equal(p.state.history.find(r=>r.sessionId===next.id).members[0].path,'Studio.md#^read');
+ assert.match(note.text,/- \[ \]/);
+ await p.onunload();
+ const q=new PluginClass();await q.onload();await q.daily.initialize();
+ assert.ok(q.state.history.some(r=>r.members?.some(m=>m.path==='Studio.md#^read')));
+ const reloaded=await q.prepareBreakTasks(null,phase,settings);
+ await q.confirmBreakTasks(null,phase,settings,reloaded,new Set());
+ assert.ok(!q.state.history.some(r=>r.members?.length));
+ assert.match(note.text,/- \[ \]/);await q.onunload();
+});

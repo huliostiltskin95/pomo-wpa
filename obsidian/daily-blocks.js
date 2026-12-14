@@ -9,7 +9,7 @@ import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlo
 import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
-import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
+import {intervalRow,splitRows,preserveSplitTimer,preserveSplitTimerParts} from './split-session.js';
 import {renderManualEstimates} from './manual-estimates.js';
 import {isLedger,isAutomaticLedger,updateAutomaticLedger} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
@@ -681,10 +681,11 @@ export class DailyBlocks {
      applyDailyPlan(this.plugin.state,checked);
      this.plugin.restoreTimerFlags?.(this.plugin.state.sessions,existing);
      if(prepared.split){
-      const parts=checked.records.filter(r=>r.sourceRow===prepared.split.row||r.sourceRow===prepared.split.row+1)
-       .map(r=>this.plugin.state.sessions.find(s=>s.id===r.sessionId));
-      if(!original||parts.length!==2||parts.some(s=>!s))throw Error('La fascia da dividere è cambiata.');
-      preserveSplitTimer(original,...parts);
+      const partIds=prepared.split.partIds;
+      const parts=partIds?partIds.map(id=>this.plugin.state.sessions.find(s=>s.id===id)):
+       checked.records.filter(r=>r.sourceRow===prepared.split.row||r.sourceRow===prepared.split.row+1).map(r=>this.plugin.state.sessions.find(s=>s.id===r.sessionId));
+      if(!original||parts.length!==(partIds?.length??2)||parts.some(s=>!s))throw Error('La fascia da dividere è cambiata.');
+      preserveSplitTimerParts(original,parts);
      }
      this.plugin.state=normalizeArchive(this.plugin.state);
      this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,defaultWorkMinutes:this.plugin.state.defaults.workMinutes,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,warnings:fresh.warnings,unusedMinutes:fresh.unusedMinutes};

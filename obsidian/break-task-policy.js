@@ -1,10 +1,18 @@
-import {localDateString,sessionBounds} from '../core/tempo-core.js';
+import {localDateString,sessionBounds,getPhase} from '../core/tempo-core.js';
 
-// The selector edits a distinct future daily row, never an active timer.
+// An internal pause targets only the next cycle, not the entire remaining interval.
 export function nextBreakTarget(sessions,phase,active){
  if(phase?.kind!=='break')return null;
  const boundary=+phase.end;
- if(active&&boundary<+sessionBounds(active).end)return null;
+ if(active&&boundary<+sessionBounds(active).end){
+  if(!active.noteBlockId||active.finished||active.paused)return null;
+  const work=getPhase(active,new Date(boundary));
+  if(work.kind!=='work'||+work.end<=boundary)return null;
+  const end=+sessionBounds(active).end;
+  const following=+work.end<end?getPhase(active,work.end):null;
+  const until=following?.kind==='break'?+following.end:+work.end;
+  return {...active,timerStartedAt:new Date(boundary).toISOString(),timerEndsAt:new Date(until).toISOString(),internalBoundary:boundary};
+ }
  return sessions.filter(s=>!s.finished&&!s.paused&&!s.dailyRetired&&!s.manualSuperseded&&s.noteBlockId&&+sessionBounds(s).start>=boundary)
   .sort((a,b)=>+sessionBounds(a).start-+sessionBounds(b).start)[0]||null;
 }
@@ -69,7 +77,7 @@ export function tasksSnapshot(plugin){
 }
 export function semanticTasks(list,documents,tasks){
  const byLine=new Map(),deps=new Map(),duplicates=new Set();
- const date=v=>v?.formatAsDate?.()||v?.format?.('YYYY-MM-DD')||undefined;
+ const date=v=>{const s=v?.formatAsDate?.()||v?.format?.('YYYY-MM-DD');return /^\d{4}-\d{2}-\d{2}$/.test(s||'')?s:undefined;};
  for(const t of list){
   const path=t.path,index=t.lineNumber,line=documents.get(path)?.[index];
   if(line!==t.originalMarkdown)continue;
