@@ -56,3 +56,12 @@ test('single and multiple drag preserve area durations and gaps',()=>{
  assert.throws(()=>reorderTimes([{...a,finished:true},b,c,d],new Set([a.id]),c.id),/svolta/);
  assert.ok(reorderTimes(p.sessions,new Set([a.id]),b.id).size);
 });
+
+test('unestimated ordinary Tasks remain opt-in for task selection only',()=>{
+ const line='- [ ] Leggere [due:: 2099-12-15] [dependsOn:: a, b]';
+ assert.equal(parseTask(line),null);
+ const [task]=fileTasks(line,true);
+ assert.equal(task.unestimated,true);
+ assert.deepEqual(task.depends,['a','b']);
+ assert.equal(task.title,'Leggere');
+});

@@ -1,4 +1,4 @@
-import {membersOf,splitCredit,fileCredits} from './shared-sessions.js';
+import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
@@ -16,7 +16,7 @@ export class TaskSync {
  }
  get daily(){return this.plugin.daily;}
  index(path,text){
-  const tasks=text.includes('⌚')?fileTasks(text).map(t=>({...t,path})):[];
+  const tasks=fileTasks(text,true).map(t=>({...t,path}));
   if(tasks.length){
    const names=new Set(findDailyBlocks(text).flatMap(b=>b.source.split(/\r?\n/)).map(l=>/^\s*T:.*?\s+@(.+?)\s*$/i.exec(l)?.[1]).filter(Boolean));
    this.ledgerAreas.set(path,names);
@@ -63,13 +63,16 @@ export class TaskSync {
  }
  async identify(task){
   const current=(await this.refreshTask(task)).task;
-  if(current.done)throw Error('La task è già completata.');
+  if(current.done&&!task.actionable)throw Error('La task è già completata.');
   return current.id?current:this.edit(current,line=>markTask(line,makeId()));
  }
  areas(task){
   if(task.area)return this.plugin.config.areas.filter(a=>a.name.toLowerCase()===task.area.toLowerCase());
   const note=this.plugin.estimates.find(task.path);
-  if(note&&!note.archived)return this.plugin.estimates.availableAreas(note);
+  if(note&&!note.archived){
+   const areas=new Set(note.entries?.map(entry=>entry.area?.trim().toLowerCase()).filter(Boolean)||[]);
+   if(areas.size)return this.plugin.config.areas.filter(a=>areas.has(a.name.toLowerCase()));
+  }
   const names=this.ledgerAreas.get(task.path);
   return names?.size?this.plugin.config.areas.filter(a=>names.has(a.name)):this.plugin.config.areas;
  }
@@ -119,7 +122,7 @@ export class TaskSync {
     const binding=this.daily.bindings[id];if(!binding||isRegister(binding.source,this.plugin.config.areas))continue;
     records.push(...legacyRecords(binding,this.plugin.config.areas,this.lastState.sessions.filter(s=>s.noteBlockId===id)));
    }
-   for(const r of records)for(const m of splitCredit(Math.round(r.minutes*60),membersOf(r)).shares){
+   for(const r of records)for(const m of (r.completed?recordedShares(r,r.completedSeconds??Math.round(r.minutes*60)):splitCredit(Math.round(r.minutes*60),membersOf(r))).shares){
     const ref=this.resolve(m,this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
     const key=ref.path+'#'+ref.id;
     if(!this.byTask.has(key))this.byTask.set(key,[]);
@@ -139,7 +142,7 @@ export class TaskSync {
    try{
     if('error' in task)throw Error(task.error);
     if(task.id)await this.daily.syncMemberEstimate?.(task);
-    if(task.done)continue;
+    if(task.done||task.unestimated)continue;
     if(task.token===task.signature){await this.reflect(task);continue;}
     if(task.times.length||task.day&&task.signature?.includes(','))await this.apply(task);
     else if(task.day){

@@ -4,7 +4,7 @@ import {normalizeArchive} from '../core/tempo-simple.js';
 import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
 import {creditedWork} from '../obsidian/daily-register.js';
 import {parseTask,taskTarget} from '../obsidian/task-syntax.js';
-import {splitCredit,fileCredits,readMembers,withMembers,distributeParts} from '../obsidian/shared-sessions.js';
+import {splitCredit,fileCredits,readMembers,withMembers,distributeParts,recordedShares} from '../obsidian/shared-sessions.js';
 import {assertCompatible,memberEdit} from '../obsidian/session-edit.js';
 import {alternate,propose,applyOrder} from '../obsidian/alternate.js';
 
@@ -59,4 +59,14 @@ test('area alternation preserves explicit canonical cycle boundaries and reports
  const plan=propose(plugin,day,true);assert.ok(!plan.changes.some(c=>c.split));assert.ok(plan.exceptions.length);if(plan.changes.length)await applyOrder(daily,plan);
  assert.equal(state.history.reduce((n,r)=>n+r.minutes,0),120);
  assert.equal(state.history.filter(r=>r.area==='Studio').reduce((n,r)=>n+r.minutes,0),90);
+});
+
+test('recorded task shares survive daily completion and never exceed recorded gross',()=>{
+ const src=withMembers('@Studio = 1h\n+09:00 30m done=900s','completed',[a,b]);
+ const {state}=fixture(src);
+ const row=state.history[0];
+ assert.equal(row.completedSeconds,900);
+ assert.equal(row.members.length,2);
+ const {shares,residual}=recordedShares(row,900);
+ assert.deepEqual(shares.map(s=>s.share),[150,300]);assert.equal(residual,450);
 });

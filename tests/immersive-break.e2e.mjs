@@ -49,5 +49,25 @@ try{
  await page.evaluate(()=>{settings.enabled=true;settings.showProgress=false;render();});
  await overlay.waitFor();assert.equal(await page.locator('.tempvs-immersive-progress').evaluate(el=>el.hidden),true);
  await page.evaluate(()=>view.destroy());assert.equal(await overlay.count(),0);
+ await page.evaluate(()=>{
+  settings.taskPicker=true;
+  view.mountTaskPicker=(panel,session,phase,alive)=>{
+   const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.setAttribute('aria-label','Task da associare');panel.append(checkbox);
+   const button=document.createElement('button');button.textContent='Conferma associazioni';panel.append(button);
+   button.onclick=()=>{if(alive())window.savedTask=checkbox.checked;};
+  };
+  settings.showProgress=true;render();
+ });
+ await overlay.waitFor();
+ await page.getByText('Prepara la prossima sessione').click();
+ await page.getByRole('checkbox',{name:'Task da associare'}).check();
+ await page.getByRole('button',{name:'Conferma associazioni'}).click();
+ assert.equal(await page.evaluate(()=>window.savedTask),true);
+ assert.equal(await overlay.count(),1);
+ assert.equal(await page.locator('.tempvs-immersive-clock').textContent(),'04:00');
+ await page.keyboard.press('Escape');assert.equal(await overlay.count(),1);
+ await page.getByText('Prepara la prossima sessione').click();
+ assert.equal(await page.getByRole('checkbox',{name:'Task da associare'}).isVisible(),false);
+ await page.evaluate(()=>render(false,+phase.end));assert.equal(await overlay.count(),0);
  console.log('Immersive browser: full viewport, accidental click, Escape, interrupted and completed mouse/keyboard/touch hold, restart, next break, e-ink, expiry, settings and unload passed.');
 }finally{await browser.close();}

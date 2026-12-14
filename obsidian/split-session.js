@@ -30,16 +30,20 @@ export function splitRows(session,day,clock,scoped,single=false){
 }
 
 export function preserveSplitTimer(original,first,second,now=Date.now()){
+ return preserveSplitTimerParts(original,[first,second],now);
+}
+
+export function preserveSplitTimerParts(original,parts,now=Date.now()){
  const {start,end}=sessionBounds(original);
  const schedule=original.phaseSchedule||{timerStartedAt:start.toISOString(),timerEndsAt:end.toISOString(),
    workMinutes:original.workMinutes,cycleMinutes:original.cycleMinutes,breakEnabled:original.breakEnabled,
    customBreakMinutes:original.customBreakMinutes,registerMinutes:original.registerMinutes,registerPlanned:original.registerPlanned};
- const seconds=original.actualSeconds||0;
- // Only a cumulative counter is available. Attribute it to eligible focus time in order.
- const capacity=measuredFocus({...original,paused:false,finished:false},+start,Math.min(+sessionBounds(first).end,now),Infinity);
- first.actualSeconds=Math.min(seconds,capacity);
- second.actualSeconds=seconds-first.actualSeconds;
- for(const session of [first,second]){
+ let remaining=original.actualSeconds||0;
+ for(const [i,session] of parts.entries()){
+   const bounds=sessionBounds(session);
+   const capacity=measuredFocus({...original,paused:false,finished:false},+bounds.start,Math.min(+bounds.end,now),Infinity);
+   session.actualSeconds=i===parts.length-1?remaining:Math.min(remaining,capacity);
+   remaining-=session.actualSeconds;
    session.phaseSchedule=schedule;
    session.paused=original.paused;
    session.finished=original.finished;

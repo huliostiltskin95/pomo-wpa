@@ -9,7 +9,7 @@ import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlo
 import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
-import {intervalRow,splitRows,preserveSplitTimer} from './split-session.js';
+import {intervalRow,splitRows,preserveSplitTimer,preserveSplitTimerParts} from './split-session.js';
 import {renderManualEstimates} from './manual-estimates.js';
 import {isLedger,isAutomaticLedger,updateAutomaticLedger} from './note-ledger.js';
 import {renderSyntaxLine} from './syntax.js';
@@ -70,6 +70,7 @@ export class DailyBlocks {
    this.plugin.registerEvent(vault.on('modify',file=>{if(file.extension==='md'){this.schedule(file.path);}}));
    this.plugin.registerEvent(vault.on('delete',file=>{
     
+    this.plugin.taskSync?.files.delete(file.path);this.plugin.taskSync?.ledgerAreas.delete(file.path);
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
     if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     const id=this.bindingId(file.path);
@@ -79,6 +80,7 @@ export class DailyBlocks {
    this.plugin.registerEvent(vault.on('delete',file=>{this.plugin.estimates?.archive(file.path).catch(e=>new Notice(e.message));}));
    this.plugin.registerEvent(vault.on('rename',(file,oldPath)=>{
     const newPath=file.path;
+    this.plugin.taskSync?.files.delete(oldPath);this.plugin.taskSync?.ledgerAreas.delete(oldPath);this.schedule(newPath);
     this.queue(()=>this.moveReferences(oldPath,newPath)).catch(e=>new Notice('TEMPVS: '+e.message));
    }));
   }
@@ -462,6 +464,7 @@ export class DailyBlocks {
    let markdown;
    try{markdown=await this.readMarkdown(file);}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file))this.unreadDays.add(file.path);continue;}
    
+   this.plugin.taskSync?.index(file.path,markdown);
    if(!/tempvs|tempus/i.test(markdown)&&!this.bindingId(file.path))continue;
    if(findDailyBlocks(markdown).some(block=>isAutomaticLedger(block.source)))this.ledgerVersions.set(file.path,null);
    try{await this.syncFile(file.path,{force:true});}catch(error){this.errors.set(file.path,error.message);if(this.panelDay(file)&&!this.bindingId(file.path))this.unreadDays.add(file.path);}
@@ -523,6 +526,7 @@ export class DailyBlocks {
   const file=this.plugin.app.vault.getAbstractFileByPath(path);
   if(!file||file.extension!=='md')throw Error('La nota Markdown non è più disponibile.');
   const markdown=await this.readMarkdown(file),blocks=findDailyBlocks(markdown);
+  this.plugin.taskSync?.index(file.path,markdown);
   if(findDailyBlocks(markdown,true).length!==blocks.length || !blocks.length && this.bindingId(path) && /^ {0,3}(?:`{1,2}|~{1,2})(?:tempvs|tempus)\s*$/im.test(markdown))
    throw Error('Chiudi il blocco TEMPVS. La giornata valida resta in uso.');
   const ledgers=blocks.filter(b=>isLedger(b.source));
@@ -677,10 +681,11 @@ export class DailyBlocks {
      applyDailyPlan(this.plugin.state,checked);
      this.plugin.restoreTimerFlags?.(this.plugin.state.sessions,existing);
      if(prepared.split){
-      const parts=checked.records.filter(r=>r.sourceRow===prepared.split.row||r.sourceRow===prepared.split.row+1)
-       .map(r=>this.plugin.state.sessions.find(s=>s.id===r.sessionId));
-      if(!original||parts.length!==2||parts.some(s=>!s))throw Error('La fascia da dividere è cambiata.');
-      preserveSplitTimer(original,...parts);
+      const partIds=prepared.split.partIds;
+      const parts=partIds?partIds.map(id=>this.plugin.state.sessions.find(s=>s.id===id)):
+       checked.records.filter(r=>r.sourceRow===prepared.split.row||r.sourceRow===prepared.split.row+1).map(r=>this.plugin.state.sessions.find(s=>s.id===r.sessionId));
+      if(!original||parts.length!==(partIds?.length??2)||parts.some(s=>!s))throw Error('La fascia da dividere è cambiata.');
+      preserveSplitTimerParts(original,parts);
      }
      this.plugin.state=normalizeArchive(this.plugin.state);
      this.bindings[prepared.blockId]={path:prepared.file.path,date:prepared.date,source:canonical,ratioVersion:1,agendaVersion:2,defaultWorkMinutes:this.plugin.state.defaults.workMinutes,hiddenSessionIds:checked.retainedIds,budgets:fresh.budgets,warnings:fresh.warnings,unusedMinutes:fresh.unusedMinutes};

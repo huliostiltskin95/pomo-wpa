@@ -315,3 +315,9 @@
   .tempvs-immersive-clock { font-size: clamp(3rem, 15vh, 5rem); }
   .tempvs-immersive-exit { margin-top: 4px; }
 }
+
+/* Only controls inside the immersive overlay may prepare a future session. */
+.tempvs-break-task-picker { width:min(100%,36rem); text-align:left; }
+.tempvs-break-task-panel { max-height: min(28vh, 15rem); overflow:auto; overscroll-behavior:contain; border:1px solid var(--background-modifier-border); padding:8px; }
+.tempvs-break-task-row { display:flex; align-items:flex-start; gap:8px; padding:6px 0; border-bottom:1px solid var(--background-modifier-border); }
+.tempvs-break-task-row small { display:block; font-size:12px; color:inherit; }

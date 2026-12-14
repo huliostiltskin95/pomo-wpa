@@ -1,3 +1,6 @@
+import {TaskSync} from './task-sync.js';
+import {sessionTasks} from './shared-ui.js';
+import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
 import {dayRecords,memberEdit,editable} from './session-edit.js';
@@ -14,7 +17,7 @@ import {freeBudgetSessions,readableDuration} from './area-register.js';
 import {groupSessions} from './session-notes.js';
 import {NoteEstimates} from './note-estimates.js';
 import {DailyBlocks} from './daily-blocks.js';
-import { Plugin, ItemView, Notice, Platform, PluginSettingTab, Setting, setIcon } from "obsidian";
+import { Plugin, ItemView, Notice, Platform, PluginSettingTab, Setting, setIcon, Modal } from "obsidian";
 import { getActiveSession, getNextSession, getPhase, sessionBounds, hasSessionOverlaps, localDateString, formatTime, durationLabel, mmss } from "../core/tempo-core.js";
 import { normalizeArchive, manualSessionEnd, measuredFocus, parseQuick, planSessions, grossCycle } from "../core/tempo-simple.js";
 import { confirmTempvs } from "./cloud-adapter.js";
@@ -291,8 +294,16 @@ class TempvsView extends ItemView {
       : (eligible?"Pronto":"Attiva ora per sentire il sottofondo all’inizio delle sessioni");
   }
   renderSessionControls(parent,row,session,block){
-    if(row&&block&&editable(row,session)){
-      button(parent,row.locked?'Sblocca sessione':'Blocca sessione',()=>memberEdit(this.plugin.daily,block,this.plugin.dailyNotes[block]?.source,update=>update(row.sessionId,d=>{d.locked=!d.locked;d.members=[];})));
+    if(row&&block&&this.plugin.taskSync)sessionTasks(parent,this.plugin,row,block,session,this);
+    if(row?.planned&&!row.locked&&session&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
+      const {start,end}=sessionBounds(session),now=Date.now();
+      const cut=+start+(Math.ceil((now-+start)/60000)+1)*60000;
+      if(cut<+end)button(parent,'Modifica task rimanenti',()=>{
+        const modal=new Modal(this.plugin.app);modal.onOpen=()=>{
+          modal.contentEl.createEl('h3',{text:'Task dal '+formatTime(new Date(cut))});
+          mountBreakTaskPicker(this.plugin,modal.contentEl,session,{kind:'work',editBoundary:cut,end:new Date(cut)},this.plugin.breakSettings,()=>modal.contentEl.isConnected);
+        };modal.open();
+      });
     }
     if(session?.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000)
       button(parent,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
@@ -559,6 +570,14 @@ class TempvsSettings extends PluginSettingTab {
     new Setting(immersive).setName("Mostra barra di avanzamento").addToggle(t=>t.setValue(this.plugin.breakSettings.showProgress).onChange(async value=>{
       this.plugin.breakSettings.showProgress=value;this.plugin.refresh();await this.plugin.persist();
     }));
+    new Setting(immersive).setName("Prepara la prossima sessione durante la pausa")
+      .addToggle(t=>t.setValue(this.plugin.breakSettings.taskPicker===true).onChange(async value=>{
+        this.plugin.breakSettings.taskPicker=value;this.plugin.breakOverlay.close();this.plugin.refresh();await this.plugin.persist();
+      }));
+    new Setting(immersive).setName("Includi task senza date")
+      .addToggle(t=>t.setValue(this.plugin.breakSettings.includeUndated===true).onChange(async value=>{
+        this.plugin.breakSettings.includeUndated=value;await this.plugin.persist();
+      }));
     const calendars=section("Google Calendar");
     calendars.createEl("p",{text:"Aggiungi l’indirizzo iCal di ogni calendario da leggere su questo dispositivo. TEMPVS aggiorna le daily esistenti dal "+this.plugin.calendar.since+" ogni 15 minuti con Obsidian aperto."});
     for(const raw of this.plugin.calendar.urls){
@@ -686,6 +705,9 @@ export default class TempvsPlugin extends Plugin {
     this.breakOverlay=new ImmersiveBreak(this.breakSettings,()=>{
       this.updateClock();this.persist().catch(e=>new Notice('TEMPVS: '+e.message));
     });
+    this.prepareBreakTasks=(session,phase,settings=this.breakSettings)=>snapshot(this,session,phase,settings);
+    this.confirmBreakTasks=(session,phase,settings,initial,selected)=>confirmBreakSelection(this,session,phase,settings,initial,selected);
+    this.breakOverlay.mountTaskPicker=(container,session,phase,stillOpen)=>mountBreakTaskPicker(this,container,session,phase,this.breakSettings,stillOpen);
     this.lastTick = Date.now();
     this.lastSave = Date.now();
     // Establish the starting phase without issuing a notification on plugin reload.
@@ -695,6 +717,7 @@ export default class TempvsPlugin extends Plugin {
     this.writeChain = Promise.resolve();
     this.estimates=new NoteEstimates(this);
     this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
+    this.taskSync=new TaskSync(this);
     this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};
@@ -1127,6 +1150,7 @@ export default class TempvsPlugin extends Plugin {
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
     window.clearTimeout(this.boundaryHandle);
     await this.completionWrite?.catch(()=>{});
+    this.taskSync?.destroy();
     this.daily?.destroy();
     await this.daily?.chain.catch(()=>{});
     this.chime?.destroy();
