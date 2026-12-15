@@ -477,3 +477,40 @@ test('retrospective final break attribution preserves clock, actual work, checkb
  assert.equal(p.state.history.length,2);assert.match(note.text,/C: 25m @Studio/);
  await p.onunload();
 });
+
+
+test('internal pauses attribute each observed cycle without fragmenting the daily or doubling credits',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2026-12-15T09:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();await p.start('Studio',90,25);
+ const a=await p.app.vault.create('A.md','- [ ] Prima ⌚️1x10m ^a');
+ const b=await p.app.vault.create('B.md','- [x] Seconda ⌚️1x20m ^b');
+ const day=p.app.vault.getMarkdownFiles().find(f=>f.path!==a.path&&f.path!==b.path);
+ const key=p.state.sessions[0].id;
+ const move=until=>{while(time<+until){time=Math.min(time+10000,+until);p.record();}};
+ const phase=(start,end)=>({kind:'break',start:new Date('2026-12-15T'+start+':00'),end:new Date('2026-12-15T'+end+':00')});
+ const current=()=>p.state.sessions.find(s=>s.id===key);
+ move(new Date('2026-12-15T09:26:00'));
+ const first=phase('09:25','09:30');
+ let snap=p.prepareBreakAttribution(current(),first);
+ assert.equal(snap.work,1500);assert.equal(snap.cycleMode,true);
+ await p.confirmBreakAttribution(current(),first,snap,{note:'A',tasks:[{task:p.taskSync.index(a.path,a.text)[0],seconds:600}]});
+ snap=p.prepareBreakAttribution(current(),first);
+ await p.confirmBreakAttribution(current(),first,snap,{note:'A',tasks:[{member:snap.members[0],seconds:900}]});
+ assert.equal(p.state.history.length,1);assert.equal(p.state.history[0].cycleAttributions.length,1);
+ assert.equal(p.state.history[0].cycleAttributions[0].tasks[0].seconds,900);
+ move(new Date('2026-12-15T09:56:00'));
+ const second=phase('09:55','10:00');snap=p.prepareBreakAttribution(current(),second);
+ assert.equal(snap.work,1500);assert.equal(current().actualSeconds,3000);
+ await p.confirmBreakAttribution(current(),second,snap,{note:'B',tasks:[{task:p.taskSync.index(b.path,b.text)[0],seconds:1200}]});
+ move(new Date('2026-12-15T10:26:00'));
+ const third=phase('10:25','10:30');snap=p.prepareBreakAttribution(current(),third);assert.equal(snap.work,1500);
+ await p.confirmBreakAttribution(current(),third,snap,{note:'',tasks:[]});
+ assert.equal(p.state.history.length,1);assert.equal(current().end,'10:30');assert.equal(Boolean(current().finished),false);
+ assert.doesNotMatch(day.text,/ done/);
+ move(new Date('2026-12-15T10:30:00'));await p.completionWrite;
+ const r=p.state.history[0];assert.equal(r.completed,true);assert.equal(r.actualWorkSeconds,4500);assert.equal(r.completedSeconds,5400);assert.equal(r.cycleAttributions.length,3);
+ assert.match(a.text,/C: 25m @Studio/);assert.match(b.text,/C: 25m @Studio/);assert.match(a.text,/- \[ \]/);assert.match(b.text,/- \[x\]/);
+ await p.onunload();
+});

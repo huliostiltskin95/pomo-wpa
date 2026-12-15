@@ -1,4 +1,5 @@
-import {withMembers,recordedShares} from './shared-sessions.js';
+import {finalizeCycles} from './cycle-attribution.js';
+import {withMembers,recordedShares,fileCredits} from './shared-sessions.js';
 import {sequenceSnapshot} from './task-sequence.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalDuration,formatCanonicalRow,isCanonicalDaily} from './canonical-daily.js';
@@ -47,6 +48,7 @@ function individual(r,s,date,canonical,seconds){
  const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:'slot-'+r.sessionId}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
  const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
+ if(r.cycleAttributions!==undefined){const result=seconds===undefined?{cycles:r.cycleAttributions,work:r.actualWorkSeconds}:finalizeCycles(r,s,seconds);return withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,result.work,result.cycles);}
  const work=r.actualWorkSeconds??(r.continuous&&seconds!==undefined?Math.min(seconds,Math.max(0,Math.floor(s?.actualSeconds||0))):undefined);
  const members=r.actualWorkSeconds===undefined&&r.continuous&&seconds!==undefined?sequenceSnapshot(s,r.members||[],work):r.members;
  return members===undefined&&!r.locked?decorated:withMembers(decorated,r.sessionId,members||[],r.locked,r.continuous,r.pauseMode,work);
@@ -69,6 +71,7 @@ export function expandCompletedRows(binding,records,sessions,completed){
    const line=lines[index].replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'');
    const decorated=decorateCompletion(line+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->',{...r,completed:true,completedSeconds:seconds});
    const s=byId.get(r.sessionId),work=r.actualWorkSeconds??Math.min(seconds,Math.max(0,Math.floor(s?.actualSeconds||0)));
+   if(r.cycleAttributions!==undefined){const result=finalizeCycles(r,s,seconds);lines.splice(index,1,withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,result.work,result.cycles));continue;}
    lines.splice(index,1,r.actualWorkSeconds!==undefined?withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,work):r.continuous?withMembers(decorated,r.sessionId,sequenceSnapshot(s,r.members||[],work),r.locked,true,r.pauseMode,work):r.members!==undefined?withMembers(decorated,r.sessionId,r.members,r.locked,false,r.pauseMode):decorated);continue;
   }
   if(!compact&&(!canonical||!core.startsWith('+')))throw Error('Per la registrazione automatica usa la sintassi canonica, compatta o il timer avviato dal pannello.');
@@ -99,6 +102,7 @@ export function retrospectiveTotals(state,bindingPath,resolve){
  for(const r of state.history){
   if(!r.completed||!r.registerBlock||!bindingPath(r.registerBlock))continue;
   const source=bindingPath(r.registerBlock),gross=r.completedSeconds??Math.round(r.minutes*60);
+  if(r.cycleAttributions!==undefined){for(const c of fileCredits(r,gross)){if(!c.path||!c.seconds)continue;const target=c.path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+c.seconds);totals.set(key,a);}continue;}
   // Unresolved destinations still occupy their share; never credit it to another note.
   if(r.members!==undefined){
    const {shares,residual}=recordedShares(r,gross);

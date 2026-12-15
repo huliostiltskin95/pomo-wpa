@@ -1,3 +1,5 @@
+import {observedCycle,validateCycles} from './cycle-attribution.js';
+import {withMembers,membersOf} from './shared-sessions.js';
 import {sessionBounds,getPhase,mmss} from '../core/tempo-core.js';
 import {prepareDailyPlan} from './daily-plan.js';
 import {canonicalSessionLine} from './canonical-session.js';
@@ -7,26 +9,31 @@ import {headingRange} from './heading-associations.js';
 import {recordedShares} from './shared-sessions.js';
 import {sequenceSnapshot} from './task-sequence.js';
 
-// Only the final break of the exact active daily session is editable. Never
-// silently attribute several prior cycles or mark the session finished early.
+// The exact active break is editable; a cycle never inherits work from an earlier one.
 function target(p,active,phase){
  const s=p.state.sessions.find(x=>x.id===active?.id);
  if(!s||s.finished||s.paused||phase?.kind!=='break'||Date.now()>=+phase.end)throw Error('La pausa è terminata.');
  const live=getPhase(s,new Date());
  const bounds=sessionBounds(s);
  if(live.kind!=='break'||+live.start!==+phase.start||+live.end!==+phase.end)throw Error('La pausa è cambiata.');
- if(+phase.end!==+bounds.end)throw Error('Questa è una pausa interna: attribuisci il lavoro alla pausa finale della sessione.');
+ const internal=+phase.end!==+bounds.end;
  const id=s.noteBlockId,b=p.daily.bindings[id],row=p.state.history.find(r=>r.registerBlock===id&&r.sessionId===s.id);
- if(!b||!row?.canonical||!row.planned||row.locked||row.conflict)throw Error('Attribuzione disponibile per una sessione canonica non bloccata.');
- const work=Math.min(Math.round(row.minutes*60),Math.max(0,Math.floor(s.actualSeconds||0)));
+ if(!b||!row?.planned||row.locked||row.conflict)throw Error('Attribuzione disponibile per una sessione della daily non bloccata.');
+ const raw=b.source.split(/\r?\n/)[row.sourceRow]||'';
+ if(!row.canonical&&!/^\s*-\s*@\d/.test(raw))throw Error('Questa sintassi storica non consente l’attribuzione per ciclo.');
+ const cycleMode=internal||!row.canonical||row.cycleAttributions!==undefined||+getPhase(s,bounds.start).end<+phase.start;
+ const cycleEnd=+phase.start,saved=row.cycleAttributions?.find(c=>c.end===cycleEnd);
+ const observed=observedCycle(s,cycleEnd);
+ const work=cycleMode?(saved?.work??observed.work):Math.min(Math.round(row.minutes*60),Math.max(0,Math.floor(s.actualSeconds||0)));
  if(!work)throw Error('Nessun tempo di lavoro effettivo registrato.');
- return {session:s,row,id,source:b.source,work};
+ return {session:s,row,id,source:b.source,work,cycleMode,cycleEnd,saved,observed};
 }
 export function attributionSnapshot(p,active,phase){
  p.record?.();
  const result=target(p,active,phase),{row,session,work}=result;
- const members=row.actualWorkSeconds!==undefined?row.members||[]:row.continuous?sequenceSnapshot(session,row.members||[],work):[];
- return {...result,members,links:row.linkedNotes||[]};
+ const members=result.cycleMode?(result.saved?.tasks??result.observed.tasks).map(t=>({...t,actualSeconds:t.seconds})):row.actualWorkSeconds!==undefined?row.members||[]:row.continuous?sequenceSnapshot(session,row.members||[],work):[];
+ const links=result.cycleMode&&result.saved?(result.saved.note?[result.saved.note]:[]):row.linkedNotes||[];
+ return {...result,members,links};
 }
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
 function guardFor(phase,alive){return ()=>{if(!alive()||Date.now()>=+phase.end)throw Error('La pausa è terminata.');};}
@@ -48,7 +55,7 @@ export async function saveBreakAttribution(p,active,phase,initial,selection,aliv
  const fresh=target(p,active,phase);
  if(fresh.id!==initial.id||fresh.row.sessionId!==initial.row.sessionId||fresh.source!==initial.source||fresh.work!==initial.work)throw Error('Il consuntivo è cambiato. Riapri il pannello.');
  const b=p.daily.bindings[fresh.id],work=fresh.work;
- const links=selection.note===undefined?fresh.row.linkedNotes||[]:await resolveNote(p,b.path,selection.note);
+ const links=selection.note===undefined?(fresh.cycleMode&&fresh.saved?(fresh.saved.note?[fresh.saved.note]:[]):fresh.row.linkedNotes||[]):await resolveNote(p,b.path,selection.note);
  if(links.length>1)throw Error('Scegli un solo riferimento di nota per il tempo residuo.');
  const entries=selection.tasks||[],seen=new Set();let sum=0;
  for(const entry of entries){
@@ -62,7 +69,7 @@ export async function saveBreakAttribution(p,active,phase,initial,selection,aliv
  for(const entry of entries){
   guard();let note;
   if(entry.member){
-   const old=(fresh.row.members||[]).find(m=>m.path===entry.member.path);
+   const old=[...(fresh.row.members||[]),...(fresh.saved?.tasks||[]),...fresh.observed.tasks].find(m=>m.path===entry.member.path);
    if(!old)throw Error('Associazione modificata. Riapri il pannello.');
    note={path:old.path,label:old.label};
   }else{
@@ -83,10 +90,20 @@ export async function saveBreakAttribution(p,active,phase,initial,selection,aliv
   const ctx=await p.daily.context(binding.path);
   if(ctx?.block.source!==binding.source)throw Error('La daily è cambiata.');
   const rows=p.state.history.filter(r=>r.registerBlock===current.id),sessions=p.state.sessions;
-  const draft={...current.row,members,linkedNotes:links,actualWorkSeconds:work};
+  let draft={...current.row,members,linkedNotes:links,actualWorkSeconds:work};
   // Do not change pause policy, even for newly attributed ! tasks.
-  recordedShares(draft,Math.round(draft.minutes*60));
-  const line=canonicalSessionLine(draft,current.session,binding.date);
+  let line;
+  if(current.cycleMode){
+   const cycle={end:current.cycleEnd,work,tasks:members.map(m=>({path:m.path,label:m.label,seconds:m.actualSeconds})),note:links[0]||null};
+   const cycles=[...(current.row.cycleAttributions||[]).filter(c=>c.end!==cycle.end),cycle].sort((a,b)=>a.end-b.end);
+   validateCycles(cycles,Math.floor(current.session.actualSeconds||0));
+   draft={...current.row,members:membersOf(current.row),cycleAttributions:cycles};
+   // Preserve the exact timer syntax for an explicit multi-cycle row.
+   const raw=binding.source.split(/\r?\n/)[draft.sourceRow];
+   const alone=rows.filter(r=>r.sourceRow===draft.sourceRow).length===1;
+   if(!alone&&!draft.canonical)throw Error('Riga storica condivisa non modificabile.');
+   line=alone?withMembers(raw,draft.sessionId,draft.members,draft.locked,draft.continuous,draft.pauseMode,draft.actualWorkSeconds,cycles):canonicalSessionLine(draft,current.session,binding.date);
+  }else{recordedShares(draft,Math.round(draft.minutes*60));line=canonicalSessionLine(draft,current.session,binding.date);}
   const source=replaceSessionRows(binding,rows,sessions,new Map([[draft.sessionId,[line]]]));
   const plan=prepareDailyPlan({source,date:binding.date,blockId:current.id,state:p.state,previousSource:binding.source,protectedBlockIds:p.daily.protectedBlocks(current.id)});
   const replacement=plan.sessions.find(s=>s.id===current.session.id);
@@ -100,11 +117,11 @@ export async function mountBreakAttribution(p,container,active,phase,alive){
  try{
   let initial=attributionSnapshot(p,active,phase);
   const choices=new Map(),selected=new Map();
-  for(const m of initial.row.members||[]){
+  for(const m of [...new Map([...(initial.row.members||[]),...initial.members].map(m=>[m.path,m])).values()]){
    const actual=initial.members.find(x=>x.path===m.path)?.actualSeconds??0;
    choices.set(m.path,{member:m,label:m.label,seconds:actual});
    // Keep existing associations selected; unknown work must be confirmed or explicitly removed.
-   selected.set(m.path,{member:m,seconds:actual});
+   if(!initial.cycleMode||actual>0)selected.set(m.path,{member:m,seconds:actual});
   }
   const tasks=[];
   for(const file of p.app.vault.getMarkdownFiles()){
@@ -115,7 +132,7 @@ export async function mountBreakAttribution(p,container,active,phase,alive){
   }
   if(!alive())return;
   for(const t of tasks){const k=key(t.task);if(!choices.has(k))choices.set(k,t);}
-  status.textContent='Lavoro registrato: '+mmss(initial.work)+' · '+initial.row.area;
+  status.textContent=(initial.cycleMode?'Lavoro dall’ultima pausa: ':'Lavoro registrato: ')+mmss(initial.work)+' · '+initial.row.area;
   const note=el(container,'input');note.type='text';note.setAttribute('aria-label','Nota o heading di riferimento');
   note.placeholder='Nota#Heading (facoltativo)';note.value=initial.links[0]?.path||'';
   const originalNote=note.value;

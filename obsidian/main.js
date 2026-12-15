@@ -1,3 +1,4 @@
+import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
 import {TaskSync} from './task-sync.js';
@@ -986,8 +987,8 @@ export default class TempvsPlugin extends Plugin {
     if ((this.eink && this.einkHidden) || now <= this.lastTick) { this.lastTick = now; return; }
     const completed=new Map();
     for (const s of this.state.sessions) {
-      const elapsed = measuredFocus(s, this.lastTick, now, this.eink ? Infinity : 15000);
-      if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; if(s.continuous)advanceSequence(s,elapsed); this.dirty = true; }
+      const elapsed = observeCycleWork(s, this.lastTick, now, this.eink ? Infinity : 15000);
+      if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
       const bounds=sessionBounds(s);
       if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
@@ -1020,7 +1021,7 @@ export default class TempvsPlugin extends Plugin {
     for(const s of sessions){
       if(existing.has(s.id)||s.completed)continue;
       const flags=this.timerFlags[this.timerKey(s)];
-      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:flags.actualSeconds,phaseSchedule:flags.phaseSchedule,sequenceState:flags.sequenceState});
+      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:Math.max(s.actualSeconds||0,flags.actualSeconds||0),phaseSchedule:flags.phaseSchedule,sequenceState:flags.sequenceState,observedCycles:flags.observedCycles});
     }
   }
   async persist() {
@@ -1034,7 +1035,7 @@ export default class TempvsPlugin extends Plugin {
       if(session.completed){delete this.timerFlags[this.timerKey(session)];continue;}
       if(+bounds.end<=now || +bounds.start>now&&!session.phaseSchedule)continue;
       const key=this.timerKey(session);
-      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule,sequenceState:session.sequenceState};
+      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule,sequenceState:session.sequenceState,observedCycles:session.observedCycles};
     }
     for(const note of this.estimates?.notes||[]){
       if(note.completed)this.noteFlags[note.path]={completed:true};

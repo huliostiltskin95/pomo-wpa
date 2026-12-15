@@ -725,6 +725,7 @@ export class DailyBlocks {
   if(canonical){
    const {start,end}=sessionBounds(session),lengths=[(+cut-+start)/1000,(+end-+cut)/1000];
    const original=siblings.find(h=>h.sessionId===sessionId);
+   if(original?.cycleAttributions!==undefined)throw Error('Una sessione con consuntivi di ciclo non può essere divisa manualmente.');
    const parts=session.members?distributeParts(session,lengths):null;
    const byId=new Map(this.plugin.state.sessions.map(s=>[s.id,s]));
    const replacement=siblings.flatMap(h=>h.sessionId!==sessionId?[canonicalSessionLine(h,byId.get(h.sessionId),binding.date)]:
@@ -737,6 +738,7 @@ export class DailyBlocks {
    await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
    return;
   }
+  if(session.cycleAttributions!==undefined)throw Error('Una sessione con consuntivi di ciclo non può essere divisa manualmente.');
   if(session.members){
    const {start,end}=sessionBounds(session);
    const lengths=[(+cut-+start)/1000,(+end-+cut)/1000],parts=distributeParts(session,lengths);
@@ -858,7 +860,7 @@ export class DailyBlocks {
         if(/\[\[[^\]]+\]\]/.test(original))lines[index]=original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g,()=>wiki);
         else if(/^\s*-/.test(original))lines[index]=original.replace(/^(\s*-\s*)/,(_,prefix)=>prefix+wiki+' ');
         else lines[index]=original+' '+wiki;
-        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
+        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions);
         else if(binding.source.split(/\r?\n/)[index].includes('<!-- tempvs-allocation:slot-'))lines[index]+=' <!-- tempvs-allocation:slot-'+sessionId+' -->';
       }
     }

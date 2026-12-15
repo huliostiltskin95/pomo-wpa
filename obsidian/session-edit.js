@@ -26,7 +26,7 @@ export function sessionLine(row,session,date){
   customBreakMinutes:session?.customBreakMinutes??row.customBreakMinutes});
  const wiki=notes.map(n=>'[['+n.path+(n.label&&n.path!==n.label?'|'+n.label:'')+']]').join(' ');
  const line=wiki?text.replace(/^- /,()=>'- '+wiki+' '):text;
- return row.members===undefined?line:withMembers(line,row.sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
+ return row.members===undefined?line:withMembers(line,row.sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions);
 }
 // Materialize only affected shorthand groups. A legacy quick-plan is promoted as
 // a unit because mixing its historical grammar with register rows changes meaning.
@@ -121,7 +121,7 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
   const parts=prospectiveParts(row,session,from,to);
   const ids=parts.map((_,i)=>i?uid():key);
   const replacements=parts.map((part,i)=>{
-   const draft={...row,sessionId:ids[i],minutes:part.minutes,members:part.members,linkedNotes:part.linkedNotes};
+   const draft={...row,sessionId:ids[i],minutes:part.minutes,members:part.members,linkedNotes:part.linkedNotes,...(i?{cycleAttributions:undefined,actualWorkSeconds:undefined}:{})};
    if(i===1){mutate(draft);if((draft.members.length>1||draft.members.some(m=>m.noBreak))&&draft.members.every(m=>m.seconds!=null))draft.continuous=true;}
    validateSequence(draft,Math.round(part.minutes*60),p.state.defaults);
    const timing={...session,timerStartedAt:new Date(part.from).toISOString(),timerEndsAt:new Date(part.to).toISOString(),

@@ -101,7 +101,7 @@ export class TaskSync {
    seen.add(r.sessionId);
    if(area&&area!==r.area||day&&day!==r.registerDay)continue;
    const s=byId.get(r.sessionId);
-   if(r.continuous||r.actualWorkSeconds!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
+   if(r.continuous||r.actualWorkSeconds!==undefined||r.cycleAttributions!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
    else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.minutes*60);
   }
   for(const s of sessions){

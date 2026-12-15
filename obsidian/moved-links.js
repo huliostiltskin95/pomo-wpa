@@ -1,3 +1,4 @@
+import {decodeCycles,encodeCycles} from './cycle-attribution.js';
 import {matchCalendarEntry} from './plain-syntax.js';
 
 // Resolve links against the old location while Obsidian already exposes the new one.
@@ -32,7 +33,7 @@ export function movedTarget(target, oldPath, newPath, sourcePath, resolve) {
 }
 
 export function moveBlockLinks(source, move) {
-  return source.replace(/[^\r\n]+/g,line=>matchCalendarEntry(line)?line:line.replace(/\[\[([^\]|\n]+)(\|[^\]\n]*)?\]\]/g, (original, path, alias = '') => {
+  return source.replace(/[^\r\n]+/g,line=>matchCalendarEntry(line)?line:line.replace(/(cycles=)(\S+)/g,(all,prefix,value)=>{if(!line.includes('<!-- tempvs-tasks:'))return all;const cycles=decodeCycles(value).map(c=>({...c,note:c.note?{...c.note,path:move(c.note.path)}:null,tasks:c.tasks.map(t=>({...t,path:move(t.path)}))}));return prefix+encodeCycles(cycles);}).replace(/\[\[([^\]|\n]+)(\|[^\]\n]*)?\]\]/g, (original, path, alias = '') => {
     const next = move(path.trim());
     return next === path.trim() ? original : '[[' + next + alias + ']]';
   }));

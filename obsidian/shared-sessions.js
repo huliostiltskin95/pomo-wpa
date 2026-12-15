@@ -1,3 +1,4 @@
+import {decodeCycles,encodeCycles,cycleShares,cycleFileCredits,validateCycles} from './cycle-attribution.js';
 // The daily keeps the source links, their order and the explicit seconds.
 // Computed shares are derived from that snapshot, including after a restart.
 import {taskTarget} from './task-syntax.js';
@@ -46,6 +47,7 @@ export function sequenceCapacity(row,gross,defaults={workMinutes:25,breakEnabled
  return Math.floor(gross/period)*focus+Math.min(gross%period,focus);
 }
 export function validateSequence(row,gross,defaults){
+ if(row.cycleAttributions!==undefined)validateCycles(row.cycleAttributions,gross);
  if(row.actualWorkSeconds!==undefined){const {shares,residual}=recordedShares(row,gross);return {shares,residual,capacity:residual};}
  return splitCredit(row.completed?gross:sequenceCapacity(row,gross,defaults),membersOf(row));
 }
@@ -73,6 +75,7 @@ export function splitCredit(gross,members){
  return {shares,residual:automatic?0:free,capacity:free};
 }
 export function fileCredits(row,gross){
+ if(row.cycleAttributions!==undefined)return row.completed?cycleFileCredits(row,row.completedSeconds??gross):[];
  if(row.members===undefined)return [{path:row.linkedNotes?.[0]?.path,seconds:gross}];
  const {shares,residual}=(row.continuous||row.actualWorkSeconds!==undefined)&&row.completed?recordedShares(row,row.completedSeconds??gross):splitCredit(gross,row.members);
  return [...shares.map(m=>({path:m.path.split('#')[0],seconds:m.share})),{path:primaryNote(row)?.path,seconds:residual}];
@@ -89,6 +92,9 @@ export function readMembers(line){
  if(pause)rest=rest.slice(pause[0].length).trim();
  const work=/^work=(\d+)s(?:\s|$)/.exec(rest);
  if(work)rest=rest.slice(work[0].length).trim();
+ const cycleToken=/^cycles=(\S+)(?:\s|$)/.exec(rest);
+ const cycleAttributions=cycleToken?decodeCycles(cycleToken[1]):undefined;
+ if(cycleToken)rest=rest.slice(cycleToken[0].length).trim();
  while(rest){
   const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?:\/(\d+)s)?(!)?(?=\s|$)/.exec(rest);
   if(!item)throw Error('Riferimento a task non valido nella daily.');
@@ -97,17 +103,17 @@ export function readMembers(line){
  }
  if(continuous&&members.some(m=>m.seconds==null)||!continuous&&!work&&members.some(m=>m.actualSeconds!==undefined))throw Error('Metadati della sequenza non validi.');
  if(work&&!Number.isSafeInteger(Number(work[1])))throw Error('Consuntivo di lavoro non valido.');
- return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{})};
+ return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{}),...(cycleAttributions!==undefined?{cycleAttributions}:{})};
 }
-export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds){
+export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds,cycleAttributions){
  const links=members.map(m=>{
   if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
   return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+((continuous||actualWorkSeconds!==undefined)&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'')+(m.noBreak?'!':'');
  });
- return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
+ return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...(cycleAttributions!==undefined?['cycles='+encodeCycles(cycleAttributions)]:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
 }
 export function decorateRow(line,row){
- return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
+ return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions);
 }
 export function distributeParts(row,lengths){
  const {shares}=splitCredit(lengths.reduce((a,b)=>a+b,0),membersOf(row));
@@ -129,6 +135,7 @@ export function distributeParts(row,lengths){
 export function recordedShares(row,gross){
  const planned=Math.round(row.minutes*60),members=membersOf(row);
  if(!Number.isSafeInteger(gross)||gross<0||gross>planned)throw Error('Consuntivo non valido.');
+ if(row.cycleAttributions!==undefined)return cycleShares(row,gross);
  if(row.continuous||row.actualWorkSeconds!==undefined){
   let residual=row.actualWorkSeconds??gross;
   if(!Number.isSafeInteger(residual)||residual<0||residual>gross)throw Error('Consuntivo di lavoro superiore alla durata registrata.');

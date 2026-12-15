@@ -44,7 +44,8 @@ export function preserveSplitTimerParts(original,parts,now=Date.now()){
    const capacity=measuredFocus({...original,paused:false,finished:false},+bounds.start,Math.min(+bounds.end,now),Infinity);
    session.actualSeconds=i===parts.length-1?remaining:Math.min(remaining,capacity);
    remaining-=session.actualSeconds;
-   session.phaseSchedule=session.continuous?undefined:schedule;
+   session.phaseSchedule=session.continuous&&!session.cycleAttributions?undefined:schedule;
+   session.observedCycles=Object.fromEntries(Object.entries(original.observedCycles||{}).filter(([end])=>Number(end)>+bounds.start&&Number(end)<=+bounds.end));
    session.paused=original.paused;
    session.finished=original.finished;
  }
