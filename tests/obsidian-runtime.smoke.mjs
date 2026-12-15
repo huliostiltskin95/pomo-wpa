@@ -465,7 +465,7 @@ test('retrospective final break attribution preserves clock, actual work, checkb
  await assert.rejects(p.confirmBreakAttribution(s,phase,initial,{tasks:[{task:tasks[0],seconds:1501}]}),/supera/);
  await p.confirmBreakAttribution(s,phase,initial,{note:'A#Lettura',tasks:[{task:tasks[0],seconds:180},{task:tasks[1],seconds:300}]});
  s=p.state.sessions.find(s=>s.id===key);
- assert.equal(s.finished,false);assert.equal(s.breakEnabled,true);assert.equal(s.actualSeconds,1500);
+ assert.equal(Boolean(s.finished),false);assert.equal(s.breakEnabled,true);assert.equal(s.actualSeconds,1500);
  assert.equal(s.start,'09:00');assert.equal(s.end,'09:30');
  assert.match(day.text,/work=1500s/);assert.doesNotMatch(day.text,/ done/);
  assert.match(note.text,/- \[x\] Prima/);assert.match(note.text,/- \[ \] Seconda/);

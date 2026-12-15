@@ -103,7 +103,8 @@ export async function mountBreakAttribution(p,container,active,phase,alive){
   for(const m of initial.row.members||[]){
    const actual=initial.members.find(x=>x.path===m.path)?.actualSeconds??0;
    choices.set(m.path,{member:m,label:m.label,seconds:actual});
-   if(actual>0)selected.set(m.path,{member:m,seconds:actual});
+   // Keep existing associations selected; unknown work must be confirmed or explicitly removed.
+   selected.set(m.path,{member:m,seconds:actual});
   }
   const tasks=[];
   for(const file of p.app.vault.getMarkdownFiles()){
@@ -118,6 +119,7 @@ export async function mountBreakAttribution(p,container,active,phase,alive){
   const note=el(container,'input');note.type='text';note.setAttribute('aria-label','Nota o heading di riferimento');
   note.placeholder='Nota#Heading (facoltativo)';note.value=initial.links[0]?.path||'';
   const originalNote=note.value;
+  el(container,'small','Il riferimento riceve solo il tempo residuo; senza riferimento il residuo resta non attribuito. Le quote non rilevate richiedono una conferma esplicita.');
   const search=el(container,'input');search.type='search';search.placeholder='Cerca task, anche completate';search.setAttribute('aria-label','Cerca task svolte');
   const list=el(container,'div'),summary=el(container,'p'),save=el(container,'button','Salva attribuzione');save.type='button';
   const redraw=()=>{
@@ -135,7 +137,7 @@ export async function mountBreakAttribution(p,container,active,phase,alive){
   };
   const total=()=>{
    const sum=[...selected.values()].reduce((n,t)=>n+t.seconds,0);
-   summary.textContent='Attribuiti '+mmss(sum)+' / '+mmss(initial.work)+' · quote in secondi';
+   summary.textContent='Attribuiti '+mmss(sum)+' / '+mmss(initial.work)+' · residuo '+mmss(Math.max(0,initial.work-sum))+' · quote in secondi (60 s = 1 min)';
    save.disabled=sum>initial.work||[...selected.values()].some(t=>!Number.isSafeInteger(t.seconds)||t.seconds<=0);
   };
   search.addEventListener('input',redraw);
