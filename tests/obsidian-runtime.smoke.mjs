@@ -411,3 +411,21 @@ test('explicit exemption persists for one of three units, and removing ! restore
  assert.equal(Boolean(next.continuous),false);
  await p.onunload();
 });
+
+
+test('heading association materializes eligible tasks in one flexible session and persists exemption',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15',vault=p.app.vault;
+ await vault.create('Routine.md','# Mattina\n- [ ] A ⌚️1x3m! ^a\n## Figlia\n- [ ] B ⌚️1x5m! ^b\n- [x] C ⌚️1x1m! ^c\n- [>] D ⌚️1x1m! ^d\n# Sera\n- [ ] E ⌚️1x5m! ^e');
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Personale = 2h\n+ 1h [[Routine#Mattina]]\n~~~');
+ await p.daily.syncFile(day.path);
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.equal(rows.length,1);assert.equal(rows[0].minutes,60);assert.equal(rows[0].start,null);
+ assert.deepEqual(Array.from(rows[0].members,m=>m.path),['Routine.md#^a','Routine.md#^b']);
+ assert.match(day.text,/tempvs-tasks:/);
+ const phase={kind:'break',end:new Date(date+'T09:00:00')},settings={includeUndated:true};
+ const free=await p.prepareBreakTasks(null,phase,settings);
+ assert.equal(free.free,true);assert.equal(free.row.sessionId,rows[0].sessionId);
+ assert.equal(p.state.sessions.length,0);
+ await p.onunload();
+});

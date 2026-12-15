@@ -102,7 +102,7 @@ export class ImmersiveBreak{
    // Only the dialog handles its own keyboard navigation, never global keys.
    if(e.key==='Tab'){
     e.preventDefault();
-    const focusable=[...root.querySelectorAll('summary,button,input')].filter(el=>!el.disabled&&el.getClientRects().length);
+    const focusable=[...root.querySelectorAll('summary,button,input,select')].filter(el=>!el.disabled&&el.getClientRects().length);
     const index=focusable.indexOf(doc.activeElement);
     (focusable[(index+(e.shiftKey?-1:1)+focusable.length)%focusable.length]||button).focus();
    }

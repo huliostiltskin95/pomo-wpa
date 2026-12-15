@@ -4,7 +4,7 @@ import {sessionTasks} from './shared-ui.js';
 import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
-import {dayRecords,memberEdit,editable} from './session-edit.js';
+import {dayRecords,memberEdit,editable,replanSession} from './session-edit.js';
 import {orderControls} from './order-ui.js';
 import {ParserGuide} from './parser-guide.js';
 import {SplitSessionModal} from './split-modal.js';
@@ -496,6 +496,14 @@ class TempvsView extends ItemView {
       const label=allocation.budgetSession?allocation.count+(allocation.count===1?' sessione libera da ':' sessioni libere da ')+readableDuration(allocation.seconds):
         durationLabel(allocation.minutes)+" · Da programmare";
       heading.createEl("strong",{text:allocation.area+" · "+label});
+      if(allocation.unified&&allocation.canonical&&allocation.date===today()){
+        const id=allocation.registerBlock,b=plugin.daily.bindings[id];
+        if(b&&!allocation.locked)button(heading,'Avvia adesso',()=>replanSession(plugin.daily,id,b.source,allocation.id,{immediate:true}));
+      }
+      if(allocation.unified&&allocation.registerBlock){
+        for(const note of allocation.linkedNotes||[])item.createEl('small',{text:note.label||note.path});
+        this.renderSessionControls(item,allocation,null,allocation.registerBlock);
+      }
       if(!allocation.budgetSession)iconButton(heading,"trash-2","Elimina tempo assegnato",()=>plugin.removeAllocation(allocation));
       const links=item.createDiv({cls:"tempvs-allocation-links"});
       if(allocation.file){

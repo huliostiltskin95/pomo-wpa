@@ -1,16 +1,41 @@
 import {nextBreakTarget,breakTaskCandidates,dependencyIndex,tasksSnapshot,semanticTasks} from './break-task-policy.js';
 import {TaskSync} from './task-sync.js';
 import {taskNote} from './task-syntax.js';
-import {dayRecords,editable,assertCompatible,memberEdit,prospectiveParts,editProspectiveMembers} from './session-edit.js';
+import {dayRecords,editable,assertCompatible,memberEdit,prospectiveParts,editProspectiveMembers,replanSession} from './session-edit.js';
 import {membersOf,splitCredit,taskUnitSeconds} from './shared-sessions.js';
 import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
 
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
-function target(plugin,active,phase){
+export function breakSessionOptions(plugin,active,phase){
+ if(phase.kind!=='break')return [];
+ const boundary=+phase.end,day=localDateString(new Date(boundary)),prior=active?.noteBlockId;
+ const list=[];
+ for(const [id,b] of Object.entries(plugin.daily.bindings)){
+  if(b.date!==day&&id!==prior)continue;
+  for(const row of dayRecords(plugin,id)){
+   const s=plugin.state.sessions.find(x=>x.id===row.sessionId);
+   if(row.locked||!editable(row,s)||s&&+sessionBounds(s).start<boundary)continue;
+   if(!s&&!row.canonical)continue;
+   list.push({key:row.sessionId,row,id,source:b.source,session:s,free:!s});
+  }
+ }
+ return list.sort((a,b)=>Number(a.free)-Number(b.free)||(a.session?+sessionBounds(a.session).start:0)-(b.session?+sessionBounds(b.session).start:0)||a.row.slotIndex-b.row.slotIndex);
+}
+function target(plugin,active,phase,selection){
  const live=active?plugin.state.sessions.find(s=>s.id===active.id):null;
  if(active&&!live)return null;
  const session=phase.kind==='work'&&phase.editBoundary?{...live,timerStartedAt:new Date(phase.editBoundary).toISOString(),timerEndsAt:sessionBounds(live).end.toISOString(),internalBoundary:phase.editBoundary}:
   nextBreakTarget(plugin.state.sessions,phase,live);
+ if(selection||!session){
+  const options=breakSessionOptions(plugin,active,phase),chosen=selection?options.find(o=>o.key===selection):options[0];
+  if(chosen){
+   const {row,id,source}=chosen;
+   const start=new Date(+phase.end);
+   const preview=chosen.session||{id:row.sessionId,date:localDateString(start),area:row.area,noteBlockId:id,timerStartedAt:start.toISOString(),timerEndsAt:new Date(+start+row.minutes*60000).toISOString()};
+   return {session:preview,id,row,source,free:chosen.free,selection:chosen.key};
+  }
+  if(selection)return null;
+ }
  if(!session)return null;
  const id=session.noteBlockId,b=plugin.daily.bindings[id],row=dayRecords(plugin,id).find(r=>r.sessionId===session.id);
  if(!b||!row||row.locked||row.conflict||!row.planned)return null;
@@ -21,9 +46,9 @@ function target(plugin,active,phase){
  }
  return editable(row,session)?{session,id,row,source:b.source}:null;
 }
-export async function snapshot(plugin,active,phase,settings){
+export async function snapshot(plugin,active,phase,settings,selection){
  await plugin.daily.ready;
- const dest=target(plugin,active,phase);
+ const dest=target(plugin,active,phase,selection);
  if(!dest)throw Error('Nessuna sessione futura modificabile nella daily.');
  const sync=plugin.taskSync??=new TaskSync(plugin);
  const texts=new Map();let tasks=[];
@@ -56,18 +81,36 @@ const title=(plugin,t)=>{
  return typeof value==='string'&&value.trim()?value:t.path;
 };
 export function mountBreakTaskPicker(plugin,container,active,phase,settings,stillOpen){
- const status=el(container,'p',''),items=el(container,'div'),suggest=el(container,'button','Suggerisci una task'),save=el(container,'button','Conferma associazioni');
+ const status=el(container,'p','');
+ const choices=el(container,'select');choices.setAttribute('aria-label','Sessione da preparare');
+ const planning=el(container,'div'),time=el(planning,'input'),duration=el(planning,'input');
+ time.type='datetime-local';time.setAttribute('aria-label','Nuovo orario');time.step='1';
+ duration.type='number';duration.min='1';duration.max='1440';duration.step='1';duration.setAttribute('aria-label','Durata in minuti');
+ const schedule=el(planning,'button','Salva programmazione'),unschedule=el(planning,'button','Lascia senza orario');
+ schedule.type=unschedule.type='button';
+ const items=el(container,'div'),suggest=el(container,'button','Suggerisci una task'),save=el(container,'button','Conferma associazioni');
  suggest.type='button';suggest.disabled=true;
  save.type='button';save.disabled=true;
- let initial=null,selected=new Set();
+ let initial=null,selected=new Set(),selection;
+ const localInput=d=>localDateString(d)+'T'+formatTime(d)+':'+String(d.getSeconds()).padStart(2,'0');
  const alive=()=>stillOpen()&&container.isConnected;
  const load=async()=>{
   status.textContent='Verifica delle task…';items.replaceChildren();save.disabled=true;suggest.disabled=true;
   try{
-   initial=await snapshot(plugin,active,phase,settings);
+   initial=await snapshot(plugin,active,phase,settings,selection);
    if(!alive())return;
    const {session,candidates,members}=initial;
-   status.textContent=localDateString(sessionBounds(session).start)+' · '+formatTime(sessionBounds(session).start)+' · '+session.area;
+   status.textContent=localDateString(sessionBounds(session).start)+' · '+(initial.free?'Senza orario':formatTime(sessionBounds(session).start))+' · '+session.area;
+   choices.replaceChildren();
+   const automatic=el(choices,'option','Prossima sessione automatica');automatic.value='';
+   for(const option of breakSessionOptions(plugin,active,phase)){
+    const label=(option.free?'Senza orario':formatTime(sessionBounds(option.session).start))+' · '+option.row.area+' · '+option.row.minutes+'m';
+    el(choices,'option',label).value=option.key;
+   }
+   choices.value=selection||'';choices.hidden=phase.kind!=='break'||choices.options.length<2;
+   planning.hidden=phase.kind!=='break'||initial.internal||!initial.row.canonical;
+   time.value=localInput(sessionBounds(session).start);duration.value=String(initial.row.minutes);
+   unschedule.disabled=Boolean(initial.free);schedule.disabled=false;
    selected=new Set(members.map(m=>m.path));
    const candidatesByKey=new Map(candidates.map(t=>[key(t),t]));
    function checkbox(k,label,detail){
@@ -83,8 +126,25 @@ export function mountBreakTaskPicker(plugin,container,active,phase,settings,stil
     (t.depends?.length?' · dipendenze '+t.depends.join(', '):''));
    if(!candidates.length&&!members.length)el(items,'p','Nessuna task idonea.');
    save.disabled=false;suggest.disabled=!candidates.length;
-  }catch(e){if(alive())status.textContent=e.message;}
+  }catch(e){if(alive()){status.textContent=e.message;planning.hidden=true;}}
  };
+ choices.addEventListener('change',()=>{selection=choices.value||undefined;void load();});
+ const reschedule=async free=>{
+  if(!initial||!alive()||planning.hidden)return;
+  const guard=()=>{if(!alive()||Date.now()>=+phase.end)throw Error('La pausa è terminata.');};
+  schedule.disabled=unschedule.disabled=true;
+  try{
+   const at=free?null:new Date(time.value);
+   guard();
+   if(at&&+at<+phase.end)throw Error('La sessione non può iniziare prima della fine della pausa.');
+   const key=initial.row.sessionId;
+   await replanSession(plugin.daily,initial.id,initial.source,key,{start:at,minutes:Number(duration.value)},guard);
+   selection=key;
+   if(alive()){await load();status.textContent+=' · Programmazione salvata';}
+  }catch(e){if(alive()){status.textContent=e.message;schedule.disabled=false;unschedule.disabled=Boolean(initial.free);}}
+ };
+ schedule.addEventListener('click',()=>void reschedule(false));
+ unschedule.addEventListener('click',()=>void reschedule(true));
  suggest.addEventListener('click',()=>{
   if(!initial||!alive())return;
   const t=initial.candidates.find(t=>!selected.has(key(t))&&t.fits)||initial.candidates.find(t=>!selected.has(key(t)));
@@ -107,7 +167,7 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  const deadline=phase.editBoundary??+phase.end;
  const guard=()=>{if(!alive()||Date.now()>=deadline)throw Error('La finestra di preparazione è terminata.');};
  guard();
- const fresh=await snapshot(plugin,active,phase,settings);guard();
+ const fresh=await snapshot(plugin,active,phase,settings,initial.selection);guard();
  if(fresh.session.id!==initial.session.id||fresh.source!==initial.source||
     +sessionBounds(fresh.session).start!==+sessionBounds(initial.session).start||
     +sessionBounds(fresh.session).end!==+sessionBounds(initial.session).end)

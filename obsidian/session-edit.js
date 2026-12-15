@@ -135,3 +135,32 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
   await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});
  });
 }
+
+
+// Replan precisely one existing canonical row, never consuming another budget
+// slot or mutating the active clock. The same guard protects immersive edits.
+export function replanSession(daily,id,expected,key,{start,minutes,immediate=false}={},guard=()=>{}){
+ return daily.queue(async()=>{
+  guard();
+  const p=daily.plugin,b=daily.bindings[id];
+  if(!b||b.source!==expected)throw Error('La daily è cambiata. Riapri la sessione.');
+  const ctx=await daily.context(b.path);
+  if(ctx?.block.source!==b.source)throw Error('La daily è cambiata.');
+  const records=dayRecords(p,id),sessions=p.state.sessions,session=sessions.find(s=>s.id===key),row=records.find(r=>r.sessionId===key);
+  if(!row?.canonical||row.locked||!editable(row,session))throw Error('Scegli una sessione canonica futura o senza orario.');
+  if(immediate&&(p.active?.()||b.date!==localDateString()))throw Error('Puoi avviare subito soltanto una sessione libera di oggi, senza altri timer in corso.');
+  const at=immediate?new Date():start===null?null:new Date(start);
+  if(at&&(!Number.isFinite(+at)||!immediate&&+at<=Date.now()))throw Error('Indica un orario futuro valido.');
+  const duration=minutes??row.minutes;
+  if(!Number.isSafeInteger(duration)||duration<1||duration>1440)throw Error('Indica una durata in minuti interi positivi.');
+  const draft={...row,minutes:duration,cycleMinutes:duration};
+  validateSequence(draft,duration*60,p.state.defaults);
+  const line=canonicalSessionLine(draft,null,b.date,at);
+  const source=replaceSessionRows(b,records,sessions,new Map([[key,[line]]]));
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  if(plan.records.length!==records.length)throw Error('La modifica cambierebbe il numero delle sessioni.');
+  const budget=plan.budgets?.find(x=>x.areaId===row.areaId),old=b.budgets?.find(x=>x.areaId===row.areaId);
+  if(budget&&budget.assigned>budget.seconds&&budget.assigned>(old?.assigned??0))throw Error('Budget dell’area insufficiente.');
+  guard();await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
+ });
+}

@@ -3,6 +3,7 @@ const sections=[
  ['Budget per area','@Studio = 5h','Budget lordo della giornata.'],
  ['Sessioni consecutive','+09:00 2h','Quattro sessioni da 30 minuti (25+5).'],
  ['Senza orario','+ 1h','Due sessioni da programmare in seguito.'],
+ ['Sessione con riferimento','+ 1h [[Nota#Heading]]\n+ 30m +09:30 [[Nota]]','Una sessione unica con riferimento facoltativo. Le task TEMPVS idonee dell’heading sono associate alla sessione.'],
  ['Ripetizioni esplicite','- 30m = 3 +09:00 @Studio','Tre sessioni da 30 minuti. Puoi indicare più inizi distinti oppure ometterli.'],
  ['Ciclo personalizzato','+11:00 1h30m (40m)','Due cicli di 40 minuti e uno di 10, sempre in rapporto 5:1.'],
  ['Dopo mezzanotte','+23:30 2h\n+25:30 30m','25:30 indica l’01:30 del giorno seguente.'],
@@ -16,7 +17,7 @@ export class ParserGuide extends Modal {
  onOpen(){
   const root=this.contentEl;root.addClass('tempvs-parser-guide');
   root.createEl('h2',{text:'Guida TEMPVS · tempo per area'});
-  root.createEl('p',{text:'La daily è l’unica fonte del tempo giornaliero. Le note si possono associare soltanto a sessioni concluse.'});
+  root.createEl('p',{text:'La daily è l’unica fonte del tempo giornaliero. I riferimenti alle note o agli heading sono facoltativi; puoi aggiungerli prima o dopo la sessione.'});
   root.createEl('pre').createEl('code',{text:'@Studio = 5h\n+10:00 1h\n+ 1h\n+15:00 1h30m\n\n@Personale = 2h\n+18:00 30m'});
   for(const [title,syntax,effect] of sections){
    const details=root.createEl('details');details.createEl('summary',{text:title});
