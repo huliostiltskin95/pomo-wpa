@@ -79,7 +79,7 @@ export function memberEdit(daily,id,expected,mutate,guard=()=>{}){
    // Preserve the established grammar and old completed rows.
    if(draft.continuous||draft.members.length>1||draft.members.some(m=>m.noBreak)){
     for(const m of draft.members){if(m.seconds==null){const t=liveTask(p,m);if(t){m.seconds=taskWorkSeconds(t);m.noBreak=t.noBreak===true;}}}
-    draft.continuous=draft.members.length>0&&draft.members.every(m=>m.seconds!=null);
+    draft.continuous=(draft.members.length>1||draft.members.some(m=>m.noBreak))&&draft.members.every(m=>m.seconds!=null);
    }
    validateSequence(draft,Math.round(row.minutes*60),p.state.defaults);
    edits.set(key,[sessionLine(draft,s,b.date)]);

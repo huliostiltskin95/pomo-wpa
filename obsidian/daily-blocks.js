@@ -765,7 +765,7 @@ export class DailyBlocks {
   for(const [id,list] of updates)await memberEdit(this,id,this.bindings[id]?.source,update=>{
    for(const {row,label} of list)update(row.sessionId,draft=>{
     const m=draft.members.find(m=>m.path===key);
-    if(m){if(!m.portion)m.seconds=draft.continuous?taskWorkSeconds(task):task.seconds;m.noBreak=task.noBreak===true;m.label=label;}
+    if(m){if(!m.portion)m.seconds=draft.continuous&&!(draft.members.length===1&&!task.noBreak)?taskWorkSeconds(task):task.seconds;m.noBreak=task.noBreak===true;m.label=label;}
    });
   });
  }

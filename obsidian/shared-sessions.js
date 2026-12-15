@@ -12,6 +12,11 @@ export function membersOf(row){
  return taskTarget(note)?[{...note,seconds:null}]:[];
 }
 // The standard TEMPVS estimate is a work duration inside a composite session.
+export function taskUnitSeconds(task){
+ if(task.unestimated)return null;
+ const n=task.seconds??task.minutes*60;
+ return Number.isSafeInteger(n)&&n>0?n:null;
+}
 export function taskWorkSeconds(task){
  if(task.unestimated)return null;
  const n=task.count*(task.seconds??task.minutes*60);
@@ -29,7 +34,7 @@ export function sequenceCapacity(row,gross,defaults={workMinutes:25,breakEnabled
  if(!row.continuous)return gross;
  const policy=pausePolicy(row);
  if(policy===false)return gross;
- if(policy!==true&&row.customBreakMinutes!=null)return Math.max(0,gross-Math.round(row.customBreakMinutes*60));
+ if(row.customBreakMinutes!=null&&(policy!==true||row.customBreakMinutes>0))return Math.max(0,gross-Math.round(row.customBreakMinutes*60));
  if(row.singleCycle||row.canonical&&!row.cycleMinutes)return Math.round(gross*5/6);
  const cycle=row.cycleMinutes;
  if(cycle!=null){

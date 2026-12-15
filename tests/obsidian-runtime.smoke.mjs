@@ -390,3 +390,24 @@ test('internal pause splits only the next cycle, preserves cadence and records t
  assert.match(note.text,/C: 30m @Studio/);assert.match(note.text,/- \[ \]/);
  await p.onunload();
 });
+
+
+test('explicit exemption persists for one of three units, and removing ! restores the standard pause',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15';
+ await p.schedule('Studio +09:00-10:00 -30m',date);
+ const note=await p.app.vault.create('Studio.md','- [ ] Routine ⌚️3x30m! 📅 2099-12-14 ^read');
+ const phase={kind:'break',end:new Date(date+'T09:00:00')},settings={includeUndated:false};
+ const initial=await p.prepareBreakTasks(null,phase,settings);
+ await p.confirmBreakTasks(null,phase,settings,initial,new Set(['Studio.md#^read']));
+ let next=p.state.sessions.find(s=>s.start==='09:00');
+ assert.equal(next.breakEnabled,false);assert.equal(next.members[0].seconds,1800);
+ assert.equal(next.members[0].noBreak,true);
+ note.text=note.text.replace('30m!','30m');
+ await p.taskSync.reconcile(note.path);
+ next=p.state.sessions.find(s=>s.start==='09:00');
+ assert.equal(next.breakEnabled,true);
+ assert.equal(Boolean(next.members[0].noBreak),false);
+ assert.equal(Boolean(next.continuous),false);
+ await p.onunload();
+});

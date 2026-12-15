@@ -2,7 +2,7 @@ import {nextBreakTarget,breakTaskCandidates,dependencyIndex,tasksSnapshot,semant
 import {TaskSync} from './task-sync.js';
 import {taskNote} from './task-syntax.js';
 import {dayRecords,editable,assertCompatible,memberEdit,prospectiveParts,editProspectiveMembers} from './session-edit.js';
-import {membersOf,splitCredit} from './shared-sessions.js';
+import {membersOf,splitCredit,taskUnitSeconds} from './shared-sessions.js';
 import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
 
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
@@ -129,20 +129,21 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  // A planned task keeps its residual work duration. Capacity errors are explicit.
  const remaining=splitCredit(gross,keep).capacity;
  if(additions.length&&remaining<=0)throw Error('Nessuna capacità residua: rimuovi una quota esistente oppure scegli un’altra sessione.');
- const composite=fresh.row.continuous||keep.length+additions.length>1||additions.some(t=>t.noBreak);
- const pending=additions.map(t=>({...t,seconds:composite?t.residual:t.seconds==null?null:Math.min(t.seconds,remaining)}));
+ const multiple=keep.length+additions.length>1;
+ const composite=fresh.row.continuous||multiple||additions.some(t=>t.noBreak);
+ const pending=additions.map(t=>({...t,seconds:t.noBreak&&!multiple?Math.min(t.residual,taskUnitSeconds(t)):composite?t.residual:t.seconds==null?null:Math.min(t.seconds,remaining)}));
  // Never shrink individual estimates silently: reject over-capacity selections.
 
  splitCredit(gross,[...keep,...pending.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);
  const identified=[];
- for(const t of pending){guard();const result=await fresh.sync.identify(t);identified.push({...result,seconds:t.seconds});}
+ for(const t of pending){guard();const result=await fresh.sync.identify(t);identified.push({...result,seconds:t.seconds,...(t.noBreak&&!multiple&&t.count>1?{portion:true}:{})});}
  guard();
  const mutate=draft=>{
   guard();
   draft.members=draft.members.filter(m=>selected.has(m.path));
   for(const t of identified){
    assertCompatible(plugin,draft,draft.members,t);
-   draft.members.push({...taskNote(t),seconds:t.seconds});
+   draft.members.push({...taskNote(t),seconds:t.seconds,...(t.portion?{portion:true}:{})});
   }
  };
  if(fresh.internal)await editProspectiveMembers(plugin.daily,fresh.id,fresh.source,fresh.session.id,

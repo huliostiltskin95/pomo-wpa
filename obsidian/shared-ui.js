@@ -1,7 +1,7 @@
 import {Modal,Notice} from 'obsidian';
 import {formatTime,localDateString} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
-import {membersOf,splitCredit,taskWorkSeconds,pausePolicy,sequenceCapacity,validateSequence} from './shared-sessions.js';
+import {membersOf,splitCredit,taskWorkSeconds,taskUnitSeconds,pausePolicy,sequenceCapacity,validateSequence} from './shared-sessions.js';
 import {taskNote} from './task-syntax.js';
 import {dayRecords,editable,liveTask,assertCompatible,memberEdit} from './session-edit.js';
 import {propose,applyOrder} from './alternate.js';
@@ -19,8 +19,8 @@ function sessionOptions(p,task,day){
    const s=p.state.sessions.find(s=>s.id===row.sessionId),members=membersOf(row);
    if(!editable(row,s)||members.some(m=>m.path===task.path+'#^'+task.id))continue;
    try{assertCompatible(p,row,members,task);}catch{continue;}
-   const capacity=splitCredit(Math.round(row.minutes*60),members).capacity;
-   rows.push({row,capacity,fits:capacity>=((row.continuous||members.length?taskWorkSeconds(task):task.seconds)??1),id,source:b.source});
+   const capacity=validateSequence(row,Math.round(row.minutes*60),p.state.defaults).capacity;
+   rows.push({row,capacity,fits:capacity>=((row.continuous||members.length?taskWorkSeconds(task):task.noBreak?taskUnitSeconds(task):task.seconds)??1),id,source:b.source});
   }
  }
  return rows.sort((a,b)=>Number(b.fits)-Number(a.fits)||Number(b.capacity>0)-Number(a.capacity>0)||(a.row.start||'99').localeCompare(b.row.start||'99'));
@@ -29,10 +29,12 @@ async function addTasks(p,id,key,tasks,expected,origin){
  const current=dayRecords(p,id).find(row=>row.sessionId===key);
  if(!current)throw Error('Sessione non disponibile.');
  const selected=membersOf(current).slice();
- const composite=current.continuous||selected.length+tasks.length>1||tasks.some(t=>t.noBreak);
+ const multiple=selected.length+tasks.length>1;
+ const composite=current.continuous||multiple||tasks.some(t=>t.noBreak);
+ const secondsFor=t=>multiple?taskWorkSeconds(t):t.noBreak?taskUnitSeconds(t):composite?taskWorkSeconds(t):t.seconds;
  for(const t of tasks){
   assertCompatible(p,current,selected,t);
-  selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:composite?taskWorkSeconds(t):t.seconds});
+  selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:secondsFor(t)});
  }
  if(!origin){
   try{splitCredit(Math.round(current.minutes*60),selected);}
@@ -61,7 +63,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
   update(key,draft=>{
    for(const task of pending){
     assertCompatible(p,draft,draft.members,task);
-    draft.members.push(moving||{...taskNote(task),seconds:composite?taskWorkSeconds(task):task.seconds});
+    draft.members.push(moving||{...taskNote(task),seconds:secondsFor(task),...(task.noBreak&&!multiple&&task.count>1?{portion:true}:{})});
    }
   });
  });
