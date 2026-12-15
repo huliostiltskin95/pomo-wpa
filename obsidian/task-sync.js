@@ -189,6 +189,7 @@ export class TaskSync {
     text=replaceDailyBlock(text,block,lines.filter((_,i)=>!remove.has(i)).join('\n'));
    }
    if(binding?.source.trim()&&!isRegister(binding.source,this.plugin.config.areas)&&requests.length){
+    if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
     const current=findDailyBlocks(text)[0];
     const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
     return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
@@ -214,7 +215,7 @@ export class TaskSync {
    else if(compact)clocks=[times[0]];
   }
   if(clocks.join()===task.times.join())return;
-  const text='⌚️'+task.count+'x'+task.minutes+'m'+(task.quota||'')+clocks.map(c=>' +'+c).join('');
+  const text='⌚️'+task.count+'x'+task.minutes+'m'+(task.quota||'')+(task.noBreak?'!':'')+clocks.map(c=>' +'+c).join('');
   const token=[task.count+'x'+task.minutes+'m',...clocks.map(c=>'+'+c)].join(',');
   await this.edit(task,line=>markTask(line.slice(0,task.start)+text+line.slice(task.end),task.id,list[0]?.registerDay||task.day,token));
  }

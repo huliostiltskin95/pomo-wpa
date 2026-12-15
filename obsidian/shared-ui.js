@@ -1,7 +1,7 @@
 import {Modal,Notice} from 'obsidian';
 import {formatTime,localDateString} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
-import {membersOf,splitCredit,taskWorkSeconds} from './shared-sessions.js';
+import {membersOf,splitCredit,taskWorkSeconds,pausePolicy,sequenceCapacity,validateSequence} from './shared-sessions.js';
 import {taskNote} from './task-syntax.js';
 import {dayRecords,editable,liveTask,assertCompatible,memberEdit} from './session-edit.js';
 import {propose,applyOrder} from './alternate.js';
@@ -29,7 +29,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
  const current=dayRecords(p,id).find(row=>row.sessionId===key);
  if(!current)throw Error('Sessione non disponibile.');
  const selected=membersOf(current).slice();
- const composite=current.continuous||selected.length+tasks.length>1;
+ const composite=current.continuous||selected.length+tasks.length>1||tasks.some(t=>t.noBreak);
  for(const t of tasks){
   assertCompatible(p,current,selected,t);
   selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:composite?taskWorkSeconds(t):t.seconds});
@@ -105,12 +105,12 @@ export function sessionTasks(parent,p,row,id,session,view){
  if(!row||!id)return;
  const b=p.daily.bindings[id];if(!b)return;
  const canEdit=editable(row,session);
- const members=membersOf(row),{shares,residual}=splitCredit(Math.round(row.minutes*60),members);
+ const members=membersOf(row),{shares,residual}=validateSequence(row,Math.round(row.minutes*60),p.state.defaults);
  if(!canEdit&&!shares.length)return;
  const details=parent.createEl('details',{cls:'tempvs-session-tasks'}),key=row.sessionId;
  const opened=view.memberPanels??=new Set();
  details.open=opened.has(key);
- details.createEl('summary',{text:(members.length?members.length+' task':'Gestisci task')+(row.locked?' · bloccata':'')});
+ details.createEl('summary',{text:(members.length?members.length+' task':'Gestisci task')+(row.locked?' · bloccata':'')+(pausePolicy(row)===false?' · senza pause':'')});
  if(canEdit){parent.dataset.taskDrop=key;parent.dataset.dayBlock=id;}
  const change=fn=>memberEdit(p.daily,id,b.source,update=>update(key,fn));
  let content;
@@ -121,7 +121,7 @@ export function sessionTasks(parent,p,row,id,session,view){
   for(const [index,m] of shares.entries()){
    const line=content.createDiv(),task=liveTask(p,m);
    const title=task?.title||m.label.replace(/^⌚ /,'');
-   line.createSpan({text:(task?(task.done?'☑ ':'☐ '):'')+title+' · '+readableDuration(m.share)+' ('+(m.portion?'quota suddivisa':m.seconds==null?'calcolata':'esplicita')+') '});
+   line.createSpan({text:(task?(task.done?'☑ ':'☐ '):'')+title+' · '+readableDuration(m.share)+' ('+(m.portion?'quota suddivisa':m.seconds==null?'calcolata':'esplicita')+') '+(m.noBreak?' · senza pausa':'')});
    const path=m.path.split('#')[0];
    const link=line.createEl('a',{cls:'internal-link',text:path,attr:{href:m.path}});
    link.onclick=e=>{e.preventDefault();p.app.workspace.openLinkText(m.path,b.path,false);};
@@ -153,6 +153,10 @@ export function sessionTasks(parent,p,row,id,session,view){
   if(residual)content.createEl('small',{text:readableDuration(residual)+' senza task'});
   if(canEdit){
    action(content,'Aggiungi task',()=>chooseTasks(p,id,row,b.source));
+   const mode=content.createEl('select',{attr:{'aria-label':'Pause della sessione'}});
+   for(const [value,text] of [['auto','Pause: automatiche'],['on','Pause: attive'],['off','Pause: disattivate']])mode.createEl('option',{text,attr:{value}});
+   mode.value=row.pauseMode||'auto';
+   mode.onchange=async()=>{try{await change(d=>{d.pauseMode=mode.value==='auto'?undefined:mode.value;});}catch(e){mode.value=row.pauseMode||'auto';new Notice(e.message);}};
    action(content,row.locked?'Sblocca sessione':'Blocca sessione',()=>change(d=>{d.locked=!d.locked;}));
   }
  }

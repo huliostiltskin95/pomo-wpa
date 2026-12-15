@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {advanceSequence,sequenceView,sequenceNext,sequenceHold,sequenceSnapshot} from '../obsidian/task-sequence.js';
-import {withMembers,readMembers,recordedShares,splitCredit,taskWorkSeconds} from '../obsidian/shared-sessions.js';
+import {withMembers,readMembers,recordedShares,splitCredit,taskWorkSeconds,sequenceCapacity,pausePolicy} from '../obsidian/shared-sessions.js';
 import {normalizeArchive,measuredFocus} from '../core/tempo-simple.js';
 import {prepareDailyPlan} from '../obsidian/daily-plan.js';
 import {getPhase,sessionBounds} from '../core/tempo-core.js';
 const members=[30,40,20,50,40].map((seconds,i)=>({path:'routine.md#^t'+i,label:'⌚ T'+i,seconds}));
 test('five tasks occupy three minutes; 27 minutes remain available and no pause is inserted',()=>{
- const line=withMembers('+09:00 30m','test',members,false,true);
+ const line=withMembers('+09:00 30m','test',members.map(m=>({...m,noBreak:true})),false,true);
  const plan=prepareDailyPlan({source:'@Personale = 1h\n'+line,date:'2090-10-10',state:normalizeArchive({sessions:[]}),blockId:'daily'});
  const s=plan.sessions[0],row=plan.records[0],bounds=sessionBounds(s);
  assert.equal(row.continuous,true);assert.equal(s.breakEnabled,false);
@@ -38,4 +38,44 @@ test('runtime cursor cannot credit a different task after a stale snapshot',()=>
  const s={continuous:true,members};advanceSequence(s,20);
  const reversed=[...members].reverse();
  assert.equal(sequenceSnapshot(s,reversed,20).reduce((n,m)=>n+m.actualSeconds,0),0);
+});
+
+import {parseTask,taskNote} from '../obsidian/task-syntax.js';
+import {appendUnifiedAllocation} from '../obsidian/daily-allocations.js';
+test('explicit ! is parsed with estimates, quotas and clocks; ordinary syntax unchanged',()=>{
+ const t=parseTask('- [ ] T ⌚️3x30m=5m! +09:00 @Studio');
+ assert.equal(t.noBreak,true);assert.equal(t.seconds,300);assert.equal(t.count,3);assert.deepEqual(t.times,['09:00']);assert.equal(t.area,'Studio');
+ assert.equal(parseTask('- [ ] T ⌚️1x30m').noBreak,undefined);
+ assert.ok(parseTask('- [ ] T ⌚️1x30m!!').error);
+ assert.equal(taskNote({...t,path:'a.md',id:'t'}).noBreak,true);
+});
+test('mixed or ordinary task sequences retain pause regardless of their length; only unanimous exemption or override removes it',()=>{
+ for(const [list,mode,expected] of [[members,undefined,true],[members.map((m,i)=>({...m,noBreak:i===0})),undefined,true],[members.map(m=>({...m,noBreak:true})),undefined,false],[members,'off',false],[members.map(m=>({...m,noBreak:true})),'on',true]]){
+  const source='@Personale = 1h\n'+withMembers('+09:00 30m','test',list,false,true,mode);
+  const plan=prepareDailyPlan({source,date:'2090-10-10',state:normalizeArchive({sessions:[]}),blockId:'daily'});
+  const s=plan.sessions[0],r=plan.records[0],b=sessionBounds(s);
+  assert.equal(s.breakEnabled,expected);assert.equal(getPhase(s,new Date(+b.end-1000)).kind,expected?'break':'work');
+  assert.equal(measuredFocus(s,+b.start,+b.end,Infinity),expected?1500:1800);
+  assert.equal(sequenceCapacity(r,1800),expected?1500:1800);
+  assert.equal(r.pauseMode,mode);
+ }
+ assert.equal(pausePolicy({members:[]}),undefined);
+});
+test('a mixed sequence cannot silently consume its break; explicit override permits the full duration',()=>{
+ const list=[{...members[0],seconds:1200,noBreak:true},{...members[1],seconds:600}];
+ const prepare=mode=>prepareDailyPlan({source:'@Personale = 1h\n'+withMembers('+09:00 30m','test',list,false,true,mode),date:'2090-10-10',state:normalizeArchive({sessions:[]}),blockId:'daily'});
+ assert.throws(()=>prepare(undefined),/Capacità insufficiente/);
+ assert.equal(prepare('off').sessions[0].breakEnabled,false);
+});
+test('standalone exempt task survives canonical write-back with no pause',()=>{
+ const state=normalizeArchive({sessions:[]}),areas=state.defaults.simple.areas;
+ const md=appendUnifiedAllocation('~~~TEMPVS\n@Personale = 1h\n~~~\n',{area:'Personale',minutes:30,cycleMinutes:30,start:'09:00',note:{...members[0],seconds:undefined,noBreak:true}},areas);
+ const source=md.split('~~~')[1].replace(/^TEMPVS\n/,'').trim();
+ const plan=prepareDailyPlan({source,date:'2090-10-10',state,blockId:'daily'});
+ assert.equal(plan.sessions[0].breakEnabled,false);assert.equal(plan.records[0].members[0].seconds,1800);
+});
+test('gross elapsed and net observed work remain distinct after completion',()=>{
+ const line=withMembers('+09:00 30m done','test',members.map(m=>({...m,actualSeconds:m.seconds})),false,true,undefined,1500);
+ const read=readMembers(line),r=recordedShares({...read,minutes:30},1800);
+ assert.equal(read.actualWorkSeconds,1500);assert.equal(r.residual,1320);
 });

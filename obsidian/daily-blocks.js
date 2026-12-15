@@ -1,3 +1,4 @@
+import {taskTarget} from './task-syntax.js';
 import {expandCompletedRows,retrospectiveTotals} from './retrospective.js';
 import {movedTarget,moveBlockLinks} from './moved-links.js';
 import {bareSessionRow,membersOf,withMembers,distributeParts,taskWorkSeconds} from './shared-sessions.js';
@@ -144,13 +145,13 @@ export class DailyBlocks {
  writeAllocation(allocation,respectBudget=false){return this.writeAllocations([allocation],respectBudget);}
  async writeAllocations(rows,respectBudget=false,transform){
   await this.ready;
-  if(rows.some(row=>row.note||row.notes?.length||row.members?.length))throw Error('Le sessioni appartengono soltanto alle aree.');
+  if(rows.some(row=>row.note&&!(row.note.noBreak&&taskTarget(row.note))||row.notes?.length||row.members?.length))throw Error('Le sessioni appartengono soltanto alle aree.');
   const allocation=rows[0];
   if(!allocation||rows.some(r=>r.date!==allocation.date))throw Error('Usa una giornata per operazione.');
   const areas=this.plugin.state.defaults.simple.areas;
   const append=transform||(text=>rows.reduce((out,row)=>{
    const block=findDailyBlocks(out)[0];
-   if(row.start&&row.note?.seconds==null&&row.note?.label?.startsWith('⌚ ')&&block?.source.trim()&&!isRegister(block.source,areas)){
+   if(row.start&&!row.note?.noBreak&&row.note?.seconds==null&&row.note?.label?.startsWith('⌚ ')&&block?.source.trim()&&!isRegister(block.source,areas)){
     return replaceDailyBlock(out,block,block.source+'\n'+legacyRow(row.area,row.minutes,row.start,row.dayOffset,[row.note],row.cycleMinutes,row.focusMinutes,row.customBreakMinutes));
    }
    if(!respectBudget||isCanonicalDaily(block?.source))return appendUnifiedAllocation(out,row,areas);
@@ -753,17 +754,18 @@ export class DailyBlocks {
   const updates=new Map();
   for(const row of this.plugin.state.history){
    const m=membersOf(row).find(m=>m.path===key);
-   if(!m||m.portion||!editable(row,byId.get(row.sessionId))||(!row.members&&task.seconds==null))continue;
+   if(!m||!editable(row,byId.get(row.sessionId))||(!row.members&&task.seconds==null&&!task.noBreak))continue;
    if(task.area&&task.area.toLowerCase()!==row.area.toLowerCase())throw Error('Conflitto di area nella sessione condivisa.');
    const label='⌚ '+task.title.replace(/[\[\]|\r\n]/g,' ').trim();
-   if(m.seconds===(row.continuous?taskWorkSeconds(task):task.seconds)&&m.label===label)continue;
+   const seconds=m.portion?m.seconds:row.continuous?taskWorkSeconds(task):task.seconds;
+   if(m.seconds===seconds&&m.label===label&&Boolean(m.noBreak)===Boolean(task.noBreak))continue;
    const list=updates.get(row.registerBlock)||[];
    list.push({row,label});updates.set(row.registerBlock,list);
   }
   for(const [id,list] of updates)await memberEdit(this,id,this.bindings[id]?.source,update=>{
    for(const {row,label} of list)update(row.sessionId,draft=>{
     const m=draft.members.find(m=>m.path===key);
-    if(m){m.seconds=draft.continuous?taskWorkSeconds(task):task.seconds;m.label=label;}
+    if(m){if(!m.portion)m.seconds=draft.continuous?taskWorkSeconds(task):task.seconds;m.noBreak=task.noBreak===true;m.label=label;}
    });
   });
  }
@@ -853,7 +855,7 @@ export class DailyBlocks {
         if(/\[\[[^\]]+\]\]/.test(original))lines[index]=original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g,()=>wiki);
         else if(/^\s*-/.test(original))lines[index]=original.replace(/^(\s*-\s*)/,(_,prefix)=>prefix+wiki+' ');
         else lines[index]=original+' '+wiki;
-        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous);
+        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
         else if(binding.source.split(/\r?\n/)[index].includes('<!-- tempvs-allocation:slot-'))lines[index]+=' <!-- tempvs-allocation:slot-'+sessionId+' -->';
       }
     }

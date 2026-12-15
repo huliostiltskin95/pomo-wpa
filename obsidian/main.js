@@ -343,7 +343,7 @@ class TempvsView extends ItemView {
       : next?"Inizio alle "+preciseClock(nextBounds.start)+(next.date!==today()?" · "+next.date:"")+" · fine alle "+preciseClock(nextBounds.end):"Il tuo prossimo passo: Nuova sessione";
     const sequence=root.querySelector(".tempvs-task-sequence");
     if(sequence){
-      const info=active?.continuous?sequenceView(active):null;
+      const info=active?.continuous&&phase?.kind==='work'?sequenceView(active):null;
       sequence.hidden=!info;
       if(info){
         const label=m=>m.label.replace(/^⌚ /,'');
@@ -475,7 +475,7 @@ class TempvsView extends ItemView {
           const {start,end}=sessionBounds(s);
           const gross=Math.round(s.cycleMinutes*60),focus=Math.round(gross*5/6);
           row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished?'Conclusa':end<=now?'Non registrata':s.id===active?.id?'In corso':'Programmata')+
-            (s.continuous?' · lavoro continuo, senza pause':s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
+            (s.breakEnabled===false?' · senza pause':s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
           this.renderSessionControls(row,rows.get(s.id),s,block);
           if(!s.finished&&start>now)iconButton(row,"trash-2","Elimina sessione "+preciseClock(start),()=>plugin.removeSession(s.id));
         }
@@ -977,7 +977,7 @@ export default class TempvsPlugin extends Plugin {
       const elapsed = measuredFocus(s, this.lastTick, now, this.eink ? Infinity : 15000);
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; if(s.continuous)advanceSequence(s,elapsed); this.dirty = true; }
       const bounds=sessionBounds(s);
-      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,s.continuous?Math.min(Math.round((bounds.end-bounds.start)/1000),Math.floor(s.actualSeconds)):Math.round((bounds.end-bounds.start)/1000));
+      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
     this.lastTick = now;
     if(completed.size)this.queueCompleted(completed);
@@ -1078,7 +1078,7 @@ export default class TempvsPlugin extends Plugin {
     const now=new Date();
     await this.daily.writeAllocation({area,minutes:gross,date:localDateString(now),start:formatTime(now),
       offsetMs:now.getSeconds()*1000+now.getMilliseconds(),cycleMinutes,focusMinutes:cycleMinutes?undefined:focus,
-      customBreakMinutes:pause});
+      customBreakMinutes:pause,...(note?.noBreak?{note}:{})});
   }
   async schedule(text, date) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw Error("Data non valida.");
@@ -1143,7 +1143,7 @@ export default class TempvsPlugin extends Plugin {
   async stepSequence(hold) {
     this.record();
     const s=this.active();
-    if(!s?.continuous||s.paused)throw Error("Nessuna task in corso.");
+    if(!s?.continuous||s.paused||getPhase(s).kind!=='work')throw Error("Nessuna task in corso.");
     await this.change(()=>{if(hold)sequenceHold(s);else sequenceNext(s);});
     this.refresh(true);
   }
@@ -1160,7 +1160,7 @@ export default class TempvsPlugin extends Plugin {
     this.record();
     const bounds=sessionBounds(s);
     let seconds=0;
-    await this.change(() => { seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),s.continuous?Math.floor(s.actualSeconds||0):Math.round((Date.now()-bounds.start)/1000)));s.finished = true; s.paused = false; });
+    await this.change(() => { seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),Math.round((Date.now()-bounds.start)/1000)));s.finished = true; s.paused = false; });
     if(s.registerPlanned){await this.queueCompleted(new Map([[s.id,seconds]]));if(this.pendingCompletions?.has(s.id))await this.queueCompleted(new Map());}
     this.lastNoticeCheck = Date.now();
     this.lastNotifiedPhase = this.currentNoticePhase(new Date(this.lastNoticeCheck));

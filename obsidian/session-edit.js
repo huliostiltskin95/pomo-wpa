@@ -1,6 +1,6 @@
 import {formatTime,localDateString,sessionBounds} from '../core/tempo-core.js';
 import {taskTarget} from './task-syntax.js';
-import {withMembers,membersOf,splitCredit,distributeParts,taskWorkSeconds} from './shared-sessions.js';
+import {withMembers,membersOf,splitCredit,distributeParts,taskWorkSeconds,validateSequence} from './shared-sessions.js';
 import {unifiedAllocationRow} from './daily-allocations.js';
 import {isRegister,prepareDailyPlan} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
@@ -26,7 +26,7 @@ export function sessionLine(row,session,date){
   customBreakMinutes:session?.customBreakMinutes??row.customBreakMinutes});
  const wiki=notes.map(n=>'[['+n.path+(n.label&&n.path!==n.label?'|'+n.label:'')+']]').join(' ');
  const line=wiki?text.replace(/^- /,()=>'- '+wiki+' '):text;
- return row.members===undefined?line:withMembers(line,row.sessionId,row.members,row.locked,row.continuous);
+ return row.members===undefined?line:withMembers(line,row.sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
 }
 // Materialize only affected shorthand groups. A legacy quick-plan is promoted as
 // a unit because mixing its historical grammar with register rows changes meaning.
@@ -77,11 +77,11 @@ export function memberEdit(daily,id,expected,mutate,guard=()=>{}){
    fn(draft);
    // New/edited multi-task sessions use individual work estimates, not Pomodoro shares.
    // Preserve the established grammar and old completed rows.
-   if(draft.continuous||draft.members.length>1){
-    for(const m of draft.members){if(m.seconds==null){const t=liveTask(p,m);if(t)m.seconds=taskWorkSeconds(t);}}
+   if(draft.continuous||draft.members.length>1||draft.members.some(m=>m.noBreak)){
+    for(const m of draft.members){if(m.seconds==null){const t=liveTask(p,m);if(t){m.seconds=taskWorkSeconds(t);m.noBreak=t.noBreak===true;}}}
     draft.continuous=draft.members.length>0&&draft.members.every(m=>m.seconds!=null);
    }
-   splitCredit(Math.round(row.minutes*60),draft.members);
+   validateSequence(draft,Math.round(row.minutes*60),p.state.defaults);
    edits.set(key,[sessionLine(draft,s,b.date)]);
   };
   mutate(update);
@@ -122,8 +122,8 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
   const ids=parts.map((_,i)=>i?uid():key);
   const replacements=parts.map((part,i)=>{
    const draft={...row,sessionId:ids[i],minutes:part.minutes,members:part.members,linkedNotes:part.linkedNotes};
-   if(i===1){mutate(draft);if(draft.members.length>1&&draft.members.every(m=>m.seconds!=null))draft.continuous=true;}
-   splitCredit(Math.round(part.minutes*60),draft.members);
+   if(i===1){mutate(draft);if((draft.members.length>1||draft.members.some(m=>m.noBreak))&&draft.members.every(m=>m.seconds!=null))draft.continuous=true;}
+   validateSequence(draft,Math.round(part.minutes*60),p.state.defaults);
    const timing={...session,timerStartedAt:new Date(part.from).toISOString(),timerEndsAt:new Date(part.to).toISOString(),
     cycleMinutes:part.minutes,workMinutes:part.minutes*5/6,customBreakMinutes:undefined};
    return sessionLine(draft,timing,b.date);

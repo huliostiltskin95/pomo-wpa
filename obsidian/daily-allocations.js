@@ -55,9 +55,9 @@ export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,cus
  const row='- '+wiki+'@'+duration+(start?' +'+start+(offsetMs?':'+(offsetMs/1000).toFixed(3).padStart(6,'0'):''):'')+(cycleMinutes?' -'+(Number.isInteger(cycleMinutes)?cycleMinutes+'m':Math.round(cycleMinutes*60)+'s'):'')+
   (focusMinutes?' ~'+focusMinutes+'m':'')+(customBreakMinutes!==undefined?' !'+customBreakMinutes+'m':'')+(dayOffset?' +1d':'')+
   (explicitArea?' @'+area:'')+(id?' <!-- tempvs-allocation:'+id+' -->':'');
- if(note?.seconds!=null){
+ if(note?.seconds!=null||note?.noBreak){
   const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
-  return withMembers(row.replace(wiki,''),key,[note]);
+  return withMembers(row.replace(wiki,''),key,[note.noBreak?{...note,seconds:note.seconds??Math.round(minutes*60),portion:true}:note],false,Boolean(note.noBreak));
  }
  return row;
 }
@@ -122,10 +122,10 @@ export function appendUnifiedAllocation(markdown,allocation,areas=[]){
  if(isCanonicalDaily(block?.source)){
   if(at<0)throw Error('L’area deve essere già presente nella daily con il suo budget.');
   const {note,id,...entry}=allocation;
-  let row=formatCanonicalRow({...entry,note:note?.seconds!=null?null:note,id:note?.seconds!=null?undefined:id});
-  if(note?.seconds!=null){
+  let row=formatCanonicalRow({...entry,note:note?.seconds!=null||note?.noBreak?null:note,id:note?.seconds!=null||note?.noBreak?undefined:id});
+  if(note?.seconds!=null||note?.noBreak){
    const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
-   row=withMembers(row,key,[note]);
+   row=withMembers(row,key,[note.noBreak?{...note,seconds:note.seconds??Math.round(entry.minutes*60),portion:true}:note],false,Boolean(note.noBreak));
   }
   lines.splice(end,0,row);
  }else lines.splice(at>=0?end:lines.length,0,unifiedAllocationRow(allocation,at<0));

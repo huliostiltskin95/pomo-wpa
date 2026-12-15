@@ -27,12 +27,13 @@ export function installTaskSuggest(plugin){
     const next=new Date(),hour=formatTime(next);
     return [...new Set([/^\+(?:[01]\d|2[0-3]):[0-5]\d$/.test(query)?query:'+'+hour,'+09:00','+15:00','+18:00'])].concat('Scegli orario…');
    }
-   return [...suggestionTokens,'⌚️1x30m=5m','Durata personalizzata…'];
+   return [...suggestionTokens,'⌚️1x30m=5m','⌚️1x30m!','Durata personalizzata…'];
   }
   renderSuggestion(value,el){
    const m=/(\d+)x(\d+)m/.exec(value);
    el.createSpan({text:value});
-   if(value.includes('='))el.createEl('small',{text:' · sessione 30 min, quota task 5 min'});
+   if(value.endsWith('!'))el.createEl('small',{text:' · senza pausa automatica'});
+   else if(value.includes('='))el.createEl('small',{text:' · sessione 30 min, quota task 5 min'});
    else if(m)el.createEl('small',{text:' · '+readableDuration(Number(m[1])*Number(m[2])*60)+' lordi'});
   }
   selectSuggestion(value){
@@ -46,8 +47,9 @@ export function installTaskSuggest(plugin){
     const time=value.startsWith('Scegli')?field(form,'Inizio','time',formatTime(new Date())):null;
     const count=!time&&field(form,'Sessioni','number','1',{min:'1',step:'1'});
     const minutes=!time&&field(form,'Minuti lordi','number','30',{min:'1',max:'1439',step:'1'});
+    const noBreak=!time&&form.createEl('label',{text:'Senza pausa automatica '}).createEl('input',{attr:{type:'checkbox'}});
     form.createEl('button',{text:'Inserisci',attr:{type:'submit'}});
-    form.onsubmit=e=>{e.preventDefault();try{insert(time?'+'+time.value:'⌚️'+count.value+'x'+minutes.value+'m');modal.close();}catch(err){new Notice(err.message);}};
+    form.onsubmit=e=>{e.preventDefault();try{insert(time?'+'+time.value:'⌚️'+count.value+'x'+minutes.value+'m'+(noBreak&&noBreak.checked?'!':''));modal.close();}catch(err){new Notice(err.message);}};
    };modal.open();
   }
  }
@@ -65,7 +67,7 @@ export function renderTaskList(el,plugin,path){
   // Preserve open history across daily refreshes, including e-ink devices.
   const key=path+'#'+(task.id||task.index),open=plugin.taskPanels??=new Set();
   details.open=open.has(key);details.ontoggle=()=>{if(details.isConnected){if(details.open)open.add(key);else open.delete(key);}};
-  details.createEl('summary',{text:(task.done?'☑ ':'☐ ')+task.title+' · '+stats.done+'/'+task.count+' svolte'});
+  details.createEl('summary',{text:(task.done?'☑ ':'☐ ')+task.title+(task.noBreak?' · senza pausa':'')+' · '+stats.done+'/'+task.count+' svolte'});
   details.createEl('small',{text:'Stima '+readableDuration(estimated)+' · '+stats.scheduled+' programmate · '+readableDuration(stats.seconds)+' svolti · '+(left<0?'oltre la stima ':'residuo ')+readableDuration(Math.abs(left))});
   if(!task.done)action(details,'Pianifica task',()=>taskModal(plugin,task));
   for(const row of stats.rows){

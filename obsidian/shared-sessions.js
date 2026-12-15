@@ -17,6 +17,32 @@ export function taskWorkSeconds(task){
  const n=task.count*(task.seconds??task.minutes*60);
  return Number.isSafeInteger(n)&&n>0?n:null;
 }
+// Sequence structure and pause policy are independent. Empty/mixed selections
+// never imply an exemption; a user override is scoped to the individual row.
+export function pausePolicy(row){
+ if(row.pauseMode==='off')return false;
+ if(row.pauseMode==='on')return true;
+ const members=membersOf(row);
+ return members.length&&members.every(m=>m.noBreak===true)?false:undefined;
+}
+export function sequenceCapacity(row,gross,defaults={workMinutes:25,breakEnabled:true}){
+ if(!row.continuous)return gross;
+ const policy=pausePolicy(row);
+ if(policy===false)return gross;
+ if(policy!==true&&row.customBreakMinutes!=null)return Math.max(0,gross-Math.round(row.customBreakMinutes*60));
+ if(row.singleCycle||row.canonical&&!row.cycleMinutes)return Math.round(gross*5/6);
+ const cycle=row.cycleMinutes;
+ if(cycle!=null){
+  const period=Math.round(cycle*60),focus=Math.round(period*5/6);
+  return Math.floor(gross/period)*focus+Math.min(gross%period,focus);
+ }
+ if(policy!==true&&defaults.breakEnabled===false)return gross;
+ const focus=Math.round((row.focusMinutes??defaults.workMinutes??25)*60),period=Math.round(focus*6/5);
+ return Math.floor(gross/period)*focus+Math.min(gross%period,focus);
+}
+export function validateSequence(row,gross,defaults){
+ return splitCredit(row.completed?gross:sequenceCapacity(row,gross,defaults),membersOf(row));
+}
 export function splitCredit(gross,members){
  if(!Number.isSafeInteger(gross)||gross<0)throw Error('Durata della sessione non valida.');
  let explicit=0,automatic=0;
@@ -53,24 +79,29 @@ export function readMembers(line){
  if(locked)rest=rest.slice(1).trim();
  const continuous=rest==='seq'||rest.startsWith('seq ');
  if(continuous)rest=rest.slice(3).trim();
+ const pause=/^pause=(on|off)(?:\s|$)/.exec(rest);
+ if(pause)rest=rest.slice(pause[0].length).trim();
+ const work=/^work=(\d+)s(?:\s|$)/.exec(rest);
+ if(work)rest=rest.slice(work[0].length).trim();
  while(rest){
-  const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?:\/(\d+)s)?(?=\s|$)/.exec(rest);
+  const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?:\/(\d+)s)?(!)?(?=\s|$)/.exec(rest);
   if(!item)throw Error('Riferimento a task non valido nella daily.');
-  members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{}),...(item[5]!==undefined?{actualSeconds:Number(item[5])}:{})});
+  members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{}),...(item[5]!==undefined?{actualSeconds:Number(item[5])}:{}),...(item[6]?{noBreak:true}:{})});
   rest=rest.slice(item[0].length).trim();
  }
  if(continuous&&members.some(m=>m.seconds==null)||!continuous&&members.some(m=>m.actualSeconds!==undefined))throw Error('Metadati della sequenza non validi.');
- return {members,locked,...(continuous?{continuous:true}:{})};
+ if(work&&(!continuous||!Number.isSafeInteger(Number(work[1]))))throw Error('Consuntivo di lavoro non valido.');
+ return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{})};
 }
-export function withMembers(line,id,members,locked=false,continuous=false){
+export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds){
  const links=members.map(m=>{
   if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
-  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+(continuous&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'');
+  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+(continuous&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'')+(m.noBreak?'!':'');
  });
- return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
+ return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(continuous&&actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
 }
 export function decorateRow(line,row){
- return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous);
+ return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
 }
 export function distributeParts(row,lengths){
  const {shares}=splitCredit(lengths.reduce((a,b)=>a+b,0),membersOf(row));
@@ -93,7 +124,8 @@ export function recordedShares(row,gross){
  const planned=Math.round(row.minutes*60),members=membersOf(row);
  if(!Number.isSafeInteger(gross)||gross<0||gross>planned)throw Error('Consuntivo non valido.');
  if(row.continuous){
-  let residual=gross;
+  let residual=row.actualWorkSeconds??gross;
+  if(!Number.isSafeInteger(residual)||residual<0||residual>gross)throw Error('Consuntivo di lavoro superiore alla durata registrata.');
   const shares=members.map(m=>{
    const share=m.actualSeconds??0;
    if(!Number.isSafeInteger(share)||share<0||share>residual)throw Error('Consuntivo delle task superiore al lavoro registrato.');

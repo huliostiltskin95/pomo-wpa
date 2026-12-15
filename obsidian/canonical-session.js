@@ -14,5 +14,5 @@ export function canonicalSessionLine(row,session,date,override){
   start:start&&formatTime(start),dayOffset:start&&localDateString(start)!==date,
   offsetMs:start&&start.getSeconds()*1000+start.getMilliseconds()});
  const decorated=decorateCompletion(line,row);
- return row.members===undefined?decorated:withMembers(decorated,row.sessionId||row.id,row.members,row.locked,row.continuous);
+ return row.members===undefined?decorated:withMembers(decorated,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
 }

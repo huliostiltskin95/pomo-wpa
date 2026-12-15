@@ -79,7 +79,7 @@ export function mountBreakTaskPicker(plugin,container,active,phase,settings,stil
    for(const m of members)if(!candidatesByKey.has(m.path))checkbox(m.path,m.label,'Già associata · non più idonea oppure non indicizzata');
    for(const t of candidates)checkbox(key(t),t.title,
     title(plugin,t)+' · '+(t.area||session.area)+' · '+(t.residual===null?'stima non definita':minutes(t.residual)+' residui')+' · priorità '+(priorities[t.priority??2]||'Normale')+
-    (t.fits?' · entro la sessione':'')+(t.dates.due?' · scadenza '+t.dates.due:'')+
+    (t.noBreak?' · senza pausa':'')+(t.fits?' · entro la sessione':'')+(t.dates.due?' · scadenza '+t.dates.due:'')+
     (t.depends?.length?' · dipendenze '+t.depends.join(', '):''));
    if(!candidates.length&&!members.length)el(items,'p','Nessuna task idonea.');
    save.disabled=false;suggest.disabled=!candidates.length;
@@ -129,7 +129,7 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  // A planned task keeps its residual work duration. Capacity errors are explicit.
  const remaining=splitCredit(gross,keep).capacity;
  if(additions.length&&remaining<=0)throw Error('Nessuna capacità residua: rimuovi una quota esistente oppure scegli un’altra sessione.');
- const composite=fresh.row.continuous||keep.length+additions.length>1;
+ const composite=fresh.row.continuous||keep.length+additions.length>1||additions.some(t=>t.noBreak);
  const pending=additions.map(t=>({...t,seconds:composite?t.residual:t.seconds==null?null:Math.min(t.seconds,remaining)}));
  // Never shrink individual estimates silently: reject over-capacity selections.
 
