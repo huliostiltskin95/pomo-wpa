@@ -8,7 +8,7 @@ test('budget and canonical daily remain unchanged except note references',()=>{
  assert.equal(canonicalBudget('@Studio = 5h').value,'300');
  const row=canonicalRow('+09:00 2h (40m)');
  assert.deepEqual(canonicalSlots(row).map(x=>[x.start,x.minutes]),[['09:00',40],['09:40',40],['10:20',40]]);
- assert.throws(()=>canonicalRow('+09:00 2h [[Nota]]'));
+ assert.equal(canonicalSlots(canonicalRow('+09:00 2h [[Nota]]')).length,1);
  assert.equal(formatCanonicalRow({minutes:120,start:'09:00',cycleMinutes:40}),' +09:00 2h (40m)'.trim());
 });
 test('untimed sessions and overnight remain possible',()=>{
@@ -39,7 +39,7 @@ test('integrated daily parser accounts time by area without note credits',()=>{
  assert.equal(budgets[1].assigned,3600);
  assert.equal(slots.length,8);
  assert.ok(slots.every(s=>s.linkedNotes.length===0));
- assert.throws(()=>parseAreaRegister('@Studio = 5h\n+09:00 1h [[Nota]]',areas));
+ const linked=parseAreaRegister('@Studio = 5h\n+09:00 1h [[Nota]]',areas);assert.equal(linked.slots[0].linkedNotes[0].path,'Nota');assert.equal(linked.budgets[0].assigned,3600);
 });
 test('compact rows are registered in actual area parser',()=>{
  const source='- 30m = 3 +09:00 @Studio\n- 30m = 2 @Lavoro';
@@ -50,11 +50,11 @@ test('compact rows are registered in actual area parser',()=>{
  assert.equal(slots[2].start,'10:00');
  assert.ok(slots.every(s=>!s.linkedNotes.length));
 });
-test('daily authority rejects linked sessions and produces area-only timer records',()=>{
+test('daily authority accepts optional references and preserves area-only timer records',()=>{
  const state=normalizeArchive({sessions:[]});
  let id=0;
  const plan=source=>prepareDailyPlan({source,date:'2099-12-10',blockId:'area-only',state,now:new Date('2099-12-10T00:00:00'),id:()=>String(++id)});
- assert.throws(()=>plan('@Studio = 5h\n+09:00 1h [[Nota]]'));
+ const linked=plan('@Studio = 5h\n+09:00 1h [[Nota]]');assert.equal(linked.records.length,1);assert.equal(linked.sessions[0].linkedNotes[0].path,'Nota');
  const proposed=plan('@Studio = 5h\n+09:00 1h\n+ 30m');
  assert.equal(proposed.records.length,3);
  assert.equal(proposed.sessions.length,2);

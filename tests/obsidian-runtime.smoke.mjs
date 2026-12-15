@@ -429,3 +429,21 @@ test('heading association materializes eligible tasks in one flexible session an
  assert.equal(p.state.sessions.length,0);
  await p.onunload();
 });
+
+import {replanSession} from '../obsidian/session-edit.js';
+test('replan a flexible canonical session without duplicates; overlap and stale edits rejected',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15',day=await p.app.vault.create(date+'.md','~~~TEMPVS\n@Personale = 2h\n+ 30m\n+10:00 30m\n~~~');
+ await p.daily.syncFile(day.path);
+ const id=Object.keys(p.daily.bindings)[0],r=p.state.history.find(x=>!x.start),key=r.sessionId;
+ const source=p.daily.bindings[id].source;
+ await assert.rejects(replanSession(p.daily,id,source,key,{start:new Date(date+'T10:00:00'),minutes:30}),/sovrappongono/);
+ assert.equal(p.daily.bindings[id].source,source);
+ await replanSession(p.daily,id,source,key,{start:new Date(date+'T09:00:00'),minutes:45});
+ assert.equal(p.state.history.length,2);assert.equal(p.state.history.find(x=>x.sessionId===key).minutes,45);
+ assert.match(day.text,/\+09:00 45m \(45m\)/);
+ await assert.rejects(replanSession(p.daily,id,source,key,{start:null}),/daily è cambiata/);
+ await replanSession(p.daily,id,p.daily.bindings[id].source,key,{start:null});
+ assert.equal(p.state.history.find(x=>x.sessionId===key).start,null);assert.equal(p.state.sessions.length,1);
+ await p.onunload();
+});

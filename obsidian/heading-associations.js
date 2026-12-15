@@ -36,7 +36,7 @@ export async function materializeHeadings(daily,plan,context){
  const p=daily.plugin,sync=p.taskSync;
  if(!sync||!plan.records||plan.date<localDateString())return plan.source;
  const byId=new Map(plan.sessions.map(s=>[s.id,s]));
- const rows=plan.records.filter(r=>r.canonical&&r.planned&&!r.locked&&!r.conflict&&r.members===undefined&&r.linkedNotes?.some(headingRef)&&(!r.start||+sessionBounds(byId.get(r.sessionId)).start>Date.now()));
+ const rows=plan.records.filter(r=>r.canonical&&r.planned&&!r.locked&&!r.conflict&&r.members===undefined&&r.linkedNotes?.some(headingRef)&&(!r.start||byId.has(r.sessionId)&&+sessionBounds(byId.get(r.sessionId)).start>Date.now()));
  if(!rows.length)return plan.source;
  const docs=new Map();
  for(const file of p.app.vault.getMarkdownFiles())docs.set(file.path,await daily.readMarkdown(file));

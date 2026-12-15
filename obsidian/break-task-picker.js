@@ -94,11 +94,14 @@ export function mountBreakTaskPicker(plugin,container,active,phase,settings,stil
  let initial=null,selected=new Set(),selection;
  const localInput=d=>localDateString(d)+'T'+formatTime(d)+':'+String(d.getSeconds()).padStart(2,'0');
  const alive=()=>stillOpen()&&container.isConnected;
+ let generation=0;
  const load=async()=>{
-  status.textContent='Verifica delle task…';items.replaceChildren();save.disabled=true;suggest.disabled=true;
+  const request=++generation;
+  status.textContent='Verifica delle task…';items.replaceChildren();save.disabled=true;suggest.disabled=true;planning.hidden=true;
   try{
-   initial=await snapshot(plugin,active,phase,settings,selection);
-   if(!alive())return;
+   const result=await snapshot(plugin,active,phase,settings,selection);
+   if(!alive()||request!==generation)return;
+   initial=result;
    const {session,candidates,members}=initial;
    status.textContent=localDateString(sessionBounds(session).start)+' · '+(initial.free?'Senza orario':formatTime(sessionBounds(session).start))+' · '+session.area;
    choices.replaceChildren();
@@ -126,7 +129,7 @@ export function mountBreakTaskPicker(plugin,container,active,phase,settings,stil
     (t.depends?.length?' · dipendenze '+t.depends.join(', '):''));
    if(!candidates.length&&!members.length)el(items,'p','Nessuna task idonea.');
    save.disabled=false;suggest.disabled=!candidates.length;
-  }catch(e){if(alive()){status.textContent=e.message;planning.hidden=true;}}
+  }catch(e){if(alive()&&request===generation){status.textContent=e.message;planning.hidden=true;}}
  };
  choices.addEventListener('change',()=>{selection=choices.value||undefined;void load();});
  const reschedule=async free=>{

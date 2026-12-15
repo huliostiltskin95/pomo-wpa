@@ -79,7 +79,7 @@ export function expandCompletedRows(binding,records,sessions,completed){
    let j=i+1;
    while(j<group.length){
     const p=group[j-1],n=group[j],a=byId.get(p.sessionId),b=byId.get(n.sessionId);
-    if(completed.has(n.sessionId)||n.completed||n.members!==undefined||n.locked||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
+    if(completed.has(n.sessionId)||n.completed||n.members!==undefined||n.locked||n.linkedNotes?.length||r.linkedNotes?.length||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
     j++;
    }
    const rest=group.slice(i,j),clock=clockOf(s,binding.date);

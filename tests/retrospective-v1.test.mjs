@@ -26,9 +26,9 @@ test('canonical group progressively expands and replays completed rows',()=>{
  applyDailyPlan(restarted,plan(restarted,linked.replace(' [[B]]',''),linked));
  assert.equal(totals(restarted).get('A.md').get('Studio'),1800);
 });
-test('unlinked completion is valid; future/planned references still rejected',()=>{
+test('unlinked completion is valid; planned references do not credit time',()=>{
  const state=normalizeArchive({sessions:[]});
- assert.throws(()=>plan(state,'@Studio = 2h\n+09:00 1h [[A]]'));
+ applyDailyPlan(state,plan(state,'@Studio = 2h\n+09:00 1h [[A]]'));assert.equal(totals(state).size,0);assert.equal(state.history[0].linkedNotes[0].path,'A');
  assert.throws(()=>plan(state,'@Studio = 2h\n+09:00 1h done [[A]]'));
  applyDailyPlan(state,plan(state,'@Studio = 2h\n+09:00 30m done'));
  assert.equal(totals(state).size,0);
