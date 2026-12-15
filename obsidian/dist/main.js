@@ -6,21 +6,21 @@ var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __typeError = (msg) => {
   throw TypeError(msg);
 };
-var __defNormalProp = (obj, key3, value) => key3 in obj ? __defProp(obj, key3, { enumerable: true, configurable: true, writable: true, value }) : obj[key3] = value;
-var __export = (target2, all) => {
+var __defNormalProp = (obj, key4, value) => key4 in obj ? __defProp(obj, key4, { enumerable: true, configurable: true, writable: true, value }) : obj[key4] = value;
+var __export = (target3, all) => {
   for (var name in all)
-    __defProp(target2, name, { get: all[name], enumerable: true });
+    __defProp(target3, name, { get: all[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key3 of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key3) && key3 !== except)
-        __defProp(to, key3, { get: () => from[key3], enumerable: !(desc = __getOwnPropDesc(from, key3)) || desc.enumerable });
+    for (let key4 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key4) && key4 !== except)
+        __defProp(to, key4, { get: () => from[key4], enumerable: !(desc = __getOwnPropDesc(from, key4)) || desc.enumerable });
   }
   return to;
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
-var __publicField = (obj, key3, value) => __defNormalProp(obj, typeof key3 !== "symbol" ? key3 + "" : key3, value);
+var __publicField = (obj, key4, value) => __defNormalProp(obj, typeof key4 !== "symbol" ? key4 + "" : key4, value);
 var __accessCheck = (obj, member, msg) => member.has(obj) || __typeError("Cannot " + msg);
 var __privateGet = (obj, member, getter) => (__accessCheck(obj, member, "read from private field"), getter ? getter.call(obj) : member.get(obj));
 var __privateAdd = (obj, member, value) => member.has(obj) ? __typeError("Cannot add the same private member more than once") : member instanceof WeakSet ? member.add(obj) : member.set(obj, value);
@@ -196,11 +196,186 @@ function getAmbientFocusMode(sessions, now = /* @__PURE__ */ new Date()) {
   return getNextSession(sessions, now) ? "waiting" : "finished";
 }
 
+// obsidian/task-sequence.js
+function state(s) {
+  const m = s.members || [];
+  const x = s.sequenceState;
+  const paths = m.map((t) => t.path);
+  if (x && Array.isArray(x.credited) && x.credited.length === m.length && x.credited.every((n) => Number.isFinite(n) && n >= 0) && JSON.stringify(x.paths) === JSON.stringify(paths) && Number.isInteger(x.index) && x.index >= 0 && x.index <= m.length) return x;
+  return s.sequenceState = { index: 0, credited: m.map(() => 0), paths, hold: false };
+}
+function settle(s, x) {
+  const m = s.members || [];
+  while (!x.hold && x.index < m.length && x.credited[x.index] >= (m[x.index].seconds ?? 0)) x.index++;
+}
+function advanceSequence(s, seconds) {
+  if (!s.continuous || !Number.isFinite(seconds) || seconds <= 0) return;
+  const x = state(s), m = s.members || [];
+  settle(s, x);
+  while (seconds > 0 && x.index < m.length) {
+    const n = x.hold ? seconds : Math.min(seconds, Math.max(0, (m[x.index].seconds ?? 0) - x.credited[x.index]));
+    x.credited[x.index] += n;
+    seconds -= n;
+    if (x.hold) break;
+    settle(s, x);
+  }
+}
+function sequenceView(s) {
+  const x = state(s), m = s.members || [];
+  settle(s, x);
+  return { current: m[x.index], next: m.slice(x.index + 1), hold: x.hold, remaining: Math.max(0, (m[x.index]?.seconds ?? 0) - (x.credited[x.index] ?? 0)) };
+}
+function sequenceNext(s) {
+  const x = state(s);
+  x.index = Math.min((s.members || []).length, x.index + 1);
+  x.hold = false;
+  settle(s, x);
+}
+function sequenceHold(s) {
+  const x = state(s);
+  x.hold = !x.hold;
+  settle(s, x);
+}
+function sequenceSnapshot(s, members, gross) {
+  let left = gross;
+  return members.map((m, i) => {
+    const raw = s?.sequenceState?.paths?.[i] === m.path ? s.sequenceState.credited?.[i] : void 0;
+    const n = Math.min(left, Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0);
+    left -= n;
+    return { ...m, actualSeconds: n };
+  });
+}
+
+// obsidian/cycle-attribution.js
+function observeCycleWork(s, from, to, maxGap = 15e3) {
+  var _a, _b;
+  if (to <= from || to - from > maxGap || s.paused || s.finished) return 0;
+  const b = sessionBounds(s);
+  let cursor = Math.max(from, +b.start), end = Math.min(to, +b.end), total = 0;
+  while (cursor < end) {
+    const phase = getPhase(s, new Date(cursor)), next = Math.min(end, +phase.end);
+    if (next <= cursor) break;
+    if (phase.kind === "work") {
+      const seconds = (next - cursor) / 1e3, key4 = String(+phase.end);
+      const observed = s.observedCycles ?? (s.observedCycles = {});
+      const cycle = observed[key4] ?? (observed[key4] = { work: 0, tasks: {} });
+      cycle.work += seconds;
+      total += seconds;
+      if (s.continuous) {
+        const before = s.sequenceState?.credited?.slice() || [];
+        const beforePaths = s.sequenceState?.paths?.slice() || [];
+        advanceSequence(s, seconds);
+        for (const [i, m] of (s.members || []).entries()) {
+          const raw = s.sequenceState?.credited?.[i] || 0, previous = beforePaths[i] === m.path ? before[i] || 0 : 0;
+          const delta = Math.max(0, raw - previous);
+          if (delta > 0) {
+            const t = (_a = cycle.tasks)[_b = m.path] ?? (_a[_b] = { path: m.path, label: m.label, seconds: 0 });
+            t.seconds += delta;
+          }
+        }
+      }
+    }
+    cursor = next;
+  }
+  return total;
+}
+var integer = (n) => Number.isSafeInteger(n) && n >= 0;
+var ref = (n) => n && typeof n.path === "string" && n.path.length > 0 && !/[\[\]|\r\n]/.test(n.path) && typeof n.label === "string";
+function validateCycles(cycles, gross) {
+  if (!Array.isArray(cycles)) throw Error("Consuntivi dei cicli non validi.");
+  let total = 0;
+  const keys = /* @__PURE__ */ new Set();
+  for (const c of cycles) {
+    if (!c || !integer(c.end) || keys.has(c.end) || !integer(c.work) || !Array.isArray(c.tasks) || c.note !== null && !ref(c.note)) throw Error("Consuntivo di ciclo non valido.");
+    keys.add(c.end);
+    total += c.work;
+    const seen = /* @__PURE__ */ new Set();
+    let sum = 0;
+    for (const t of c.tasks) {
+      if (!ref(t) || !/#\^[\w-]+$/.test(t.path) || !integer(t.seconds) || t.seconds === 0 || seen.has(t.path)) throw Error("Quota di task non valida nel ciclo.");
+      seen.add(t.path);
+      sum += t.seconds;
+    }
+    if (sum > c.work) throw Error("Le quote superano il lavoro del ciclo.");
+  }
+  if (total > gross) throw Error("I consuntivi dei cicli superano la durata registrata.");
+  return total;
+}
+function encodeCycles(cycles) {
+  validateCycles(cycles, Number.MAX_SAFE_INTEGER);
+  return encodeURIComponent(JSON.stringify(cycles));
+}
+function decodeCycles(value) {
+  let result;
+  try {
+    result = JSON.parse(decodeURIComponent(value));
+  } catch {
+    throw Error("Consuntivi dei cicli non leggibili.");
+  }
+  validateCycles(result, Number.MAX_SAFE_INTEGER);
+  return result;
+}
+function observedCycle(s, end) {
+  const c = s.observedCycles?.[String(end)], work = Math.max(0, Math.floor(c?.work || 0));
+  let left = work;
+  const tasks = [];
+  for (const t of Object.values(c?.tasks || {})) {
+    const seconds = Math.min(left, Math.max(0, Math.floor(t.seconds || 0)));
+    left -= seconds;
+    if (seconds) tasks.push({ path: t.path, label: t.label, seconds });
+  }
+  return { end, work, tasks };
+}
+function finalizeCycles(row2, s, gross) {
+  const cycles = (row2.cycleAttributions || []).map((c) => ({ ...c, tasks: c.tasks.map((t) => ({ ...t })) }));
+  const saved = validateCycles(cycles, gross), observed = Math.max(saved, Math.min(gross, Math.max(0, Math.floor(s?.actualSeconds || 0))));
+  let left = observed - saved;
+  for (const end of Object.keys(s?.observedCycles || {}).map(Number).sort((a, b) => a - b)) {
+    if (cycles.some((c2) => c2.end === end) || !left) continue;
+    const c = observedCycle(s, end), work = Math.min(left, c.work);
+    if (!work) continue;
+    let capacity = work;
+    const tasks = c.tasks.flatMap((t) => {
+      const seconds = Math.min(capacity, t.seconds);
+      capacity -= seconds;
+      return seconds ? [{ ...t, seconds }] : [];
+    });
+    cycles.push({ end, work, tasks, note: row2.linkedNotes?.length === 1 ? row2.linkedNotes[0] : null });
+    left -= work;
+  }
+  cycles.sort((a, b) => a.end - b.end);
+  validateCycles(cycles, observed);
+  return { cycles, work: observed };
+}
+function cycleShares(row2, gross) {
+  const work = row2.actualWorkSeconds ?? gross;
+  if (!integer(work) || work > gross) throw Error("Consuntivo di lavoro non valido.");
+  validateCycles(row2.cycleAttributions, work);
+  const byTask = /* @__PURE__ */ new Map();
+  let residual = work;
+  for (const c of row2.cycleAttributions) for (const t of c.tasks) {
+    const m = byTask.get(t.path) || { path: t.path, label: t.label, share: 0 };
+    m.share += t.seconds;
+    residual -= t.seconds;
+    byTask.set(t.path, m);
+  }
+  return { shares: [...byTask.values()], residual };
+}
+function cycleFileCredits(row2, gross) {
+  const { shares } = cycleShares(row2, gross);
+  const out = shares.map((t) => ({ path: t.path, seconds: t.share }));
+  for (const c of row2.cycleAttributions) {
+    const remainder = c.work - c.tasks.reduce((n, t) => n + t.seconds, 0);
+    if (c.note && remainder) out.push({ path: c.note.path, seconds: remainder });
+  }
+  return out;
+}
+
 // obsidian/task-syntax.js
 var taskPrefix = /^\s*(?:[-*+]|\d+[.)])\s+\[([^\]\r\n])\]\s+/u;
 var stamp = /\s*<!--tempvs:(\d{4}-\d\d-\d\d)\|([\d:xm,+-]+|pending)-->/;
 var block = /\s+\^([a-zA-Z0-9-]+)\s*$/;
-var parameter = /⌚\uFE0F?(\d+)x(\d+)m(?:=(\d+)([ms]))?(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
+var parameter = /⌚\uFE0F?(\d+)x(\d+)m(?:=(\d+)([ms]))?(!)?(?=\s|$)((?:[ \t]+\+[^\s]+)*)/iu;
 var clock = /^\+(?:[01]\d|2[0-3]):[0-5]\d$/;
 var suggestionTokens = [30, 60].flatMap((minutes3) => [1, 2, 3, 4].map((count) => "\u231A\uFE0F" + count + "x" + minutes3 + "m"));
 function parseTask(line) {
@@ -211,7 +386,7 @@ function parseTask(line) {
   const match = parameter.exec(visible2);
   const fail = (message) => ({ error: message });
   if (!match || visible2.indexOf("\u231A") !== visible2.lastIndexOf("\u231A")) return fail("Usa un solo parametro \u231A\uFE0FNxDm con valori interi positivi.");
-  const count = Number(match[1]), minutes3 = Number(match[2]), times = match[5].trim().split(/\s+/).filter(Boolean);
+  const count = Number(match[1]), minutes3 = Number(match[2]), times = match[6].trim().split(/\s+/).filter(Boolean);
   if (!Number.isSafeInteger(count * minutes3) || count < 1 || minutes3 < 1 || minutes3 > 1439) return fail("Usa sessioni da 1 a 1439 minuti e un numero positivo.");
   const seconds = match[3] === void 0 ? null : Number(match[3]) * (match[4].toLowerCase() === "m" ? 60 : 1);
   if (seconds !== null && (!Number.isSafeInteger(seconds) || seconds <= 0)) return fail("Indica una quota positiva in minuti o secondi.");
@@ -231,6 +406,7 @@ function parseTask(line) {
     minutes: minutes3,
     seconds,
     quota,
+    ...match[5] ? { noBreak: true } : {},
     area,
     taskId,
     depends,
@@ -289,7 +465,7 @@ function markTask(line, id, day, signature) {
   return text + " ^" + id;
 }
 function taskNote(task) {
-  return { ...task.seconds != null ? { seconds: task.seconds } : {}, path: task.path + "#^" + task.id, label: "\u231A " + task.title.replace(/[\[\]|\r\n]/g, " ").trim() };
+  return { ...task.seconds != null ? { seconds: task.seconds } : {}, ...task.noBreak ? { noBreak: true } : {}, path: task.path + "#^" + task.id, label: "\u231A " + task.title.replace(/[\[\]|\r\n]/g, " ").trim() };
 }
 function taskTarget(note) {
   if (!note?.label?.startsWith("\u231A ")) return null;
@@ -336,6 +512,45 @@ function membersOf(row2) {
   const note = row2.linkedNotes?.[0];
   return taskTarget(note) ? [{ ...note, seconds: null }] : [];
 }
+function taskUnitSeconds(task) {
+  if (task.unestimated) return null;
+  const n = task.seconds ?? task.minutes * 60;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+function taskWorkSeconds(task) {
+  if (task.unestimated) return null;
+  const n = task.count * (task.seconds ?? task.minutes * 60);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+function pausePolicy(row2) {
+  if (row2.pauseMode === "off") return false;
+  if (row2.pauseMode === "on") return true;
+  const members = membersOf(row2);
+  return members.length && members.every((m) => m.noBreak === true) ? false : void 0;
+}
+function sequenceCapacity(row2, gross, defaults = { workMinutes: 25, breakEnabled: true }) {
+  if (!row2.continuous) return gross;
+  const policy = pausePolicy(row2);
+  if (policy === false) return gross;
+  if (row2.customBreakMinutes != null && (policy !== true || row2.customBreakMinutes > 0)) return Math.max(0, gross - Math.round(row2.customBreakMinutes * 60));
+  if (row2.singleCycle || row2.canonical && !row2.cycleMinutes) return Math.round(gross * 5 / 6);
+  const cycle = row2.cycleMinutes;
+  if (cycle != null) {
+    const period2 = Math.round(cycle * 60), focus2 = Math.round(period2 * 5 / 6);
+    return Math.floor(gross / period2) * focus2 + Math.min(gross % period2, focus2);
+  }
+  if (policy !== true && defaults.breakEnabled === false) return gross;
+  const focus = Math.round((row2.focusMinutes ?? defaults.workMinutes ?? 25) * 60), period = Math.round(focus * 6 / 5);
+  return Math.floor(gross / period) * focus + Math.min(gross % period, focus);
+}
+function validateSequence(row2, gross, defaults) {
+  if (row2.cycleAttributions !== void 0) validateCycles(row2.cycleAttributions, gross);
+  if (row2.actualWorkSeconds !== void 0) {
+    const { shares, residual } = recordedShares(row2, gross);
+    return { shares, residual, capacity: residual };
+  }
+  return splitCredit(row2.completed ? gross : sequenceCapacity(row2, gross, defaults), membersOf(row2));
+}
 function splitCredit(gross, members) {
   if (!Number.isSafeInteger(gross) || gross < 0) throw Error("Durata della sessione non valida.");
   let explicit = 0, automatic = 0;
@@ -360,8 +575,9 @@ function splitCredit(gross, members) {
   return { shares, residual: automatic ? 0 : free, capacity: free };
 }
 function fileCredits(row2, gross) {
+  if (row2.cycleAttributions !== void 0) return row2.completed ? cycleFileCredits(row2, row2.completedSeconds ?? gross) : [];
   if (row2.members === void 0) return [{ path: row2.linkedNotes?.[0]?.path, seconds: gross }];
-  const { shares, residual } = splitCredit(gross, row2.members);
+  const { shares, residual } = (row2.continuous || row2.actualWorkSeconds !== void 0) && row2.completed ? recordedShares(row2, row2.completedSeconds ?? gross) : splitCredit(gross, row2.members);
   return [...shares.map((m) => ({ path: m.path.split("#")[0], seconds: m.share })), { path: primaryNote(row2)?.path, seconds: residual }];
 }
 function readMembers(line) {
@@ -371,23 +587,34 @@ function readMembers(line) {
   let rest = match[1].trim();
   const locked = rest === "!" || rest.startsWith("! ");
   if (locked) rest = rest.slice(1).trim();
+  const continuous = rest === "seq" || rest.startsWith("seq ");
+  if (continuous) rest = rest.slice(3).trim();
+  const pause = /^pause=(on|off)(?:\s|$)/.exec(rest);
+  if (pause) rest = rest.slice(pause[0].length).trim();
+  const work = /^work=(\d+)s(?:\s|$)/.exec(rest);
+  if (work) rest = rest.slice(work[0].length).trim();
+  const cycleToken = /^cycles=(\S+)(?:\s|$)/.exec(rest);
+  const cycleAttributions = cycleToken ? decodeCycles(cycleToken[1]) : void 0;
+  if (cycleToken) rest = rest.slice(cycleToken[0].length).trim();
   while (rest) {
-    const item = /^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?=\s|$)/.exec(rest);
+    const item = /^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?:\/(\d+)s)?(!)?(?=\s|$)/.exec(rest);
     if (!item) throw Error("Riferimento a task non valido nella daily.");
-    members.push({ path: item[1], label: item[2], seconds: item[3] === void 0 ? null : Number(item[3]), ...item[4] ? { portion: true } : {} });
+    members.push({ path: item[1], label: item[2], seconds: item[3] === void 0 ? null : Number(item[3]), ...item[4] ? { portion: true } : {}, ...item[5] !== void 0 ? { actualSeconds: Number(item[5]) } : {}, ...item[6] ? { noBreak: true } : {} });
     rest = rest.slice(item[0].length).trim();
   }
-  return { members, locked };
+  if (continuous && members.some((m) => m.seconds == null) || !continuous && !work && members.some((m) => m.actualSeconds !== void 0)) throw Error("Metadati della sequenza non validi.");
+  if (work && !Number.isSafeInteger(Number(work[1]))) throw Error("Consuntivo di lavoro non valido.");
+  return { members, locked, ...continuous ? { continuous: true } : {}, ...pause ? { pauseMode: pause[1] } : {}, ...work ? { actualWorkSeconds: Number(work[1]) } : {}, ...cycleAttributions !== void 0 ? { cycleAttributions } : {} };
 }
-function withMembers(line, id, members, locked = false) {
+function withMembers(line, id, members, locked = false, continuous = false, pauseMode, actualWorkSeconds, cycleAttributions) {
   const links = members.map((m) => {
     if (/[\[\]|\r\n]/.test(m.path)) throw Error("Percorso della task non rappresentabile in un wikilink.");
-    return "[[" + m.path + "|" + m.label.replace(/[\[\]|\r\n]/g, " ").replace(/-->/g, "\u2192") + "]]" + (m.seconds == null ? "" : "=" + m.seconds + "s" + (m.portion ? "~" : ""));
+    return "[[" + m.path + "|" + m.label.replace(/[\[\]|\r\n]/g, " ").replace(/-->/g, "\u2192") + "]]" + (m.seconds == null ? "" : "=" + m.seconds + "s" + (m.portion ? "~" : "")) + ((continuous || actualWorkSeconds !== void 0) && m.actualSeconds !== void 0 ? "/" + m.actualSeconds + "s" : "") + (m.noBreak ? "!" : "");
   });
-  return bareSessionRow(line).replace(identity, "") + " <!-- tempvs-tasks:" + ["", ...locked ? ["!"] : [], ...links].join(" ") + " --> <!-- tempvs-allocation:slot-" + id + " -->";
+  return bareSessionRow(line).replace(identity, "") + " <!-- tempvs-tasks:" + ["", ...locked ? ["!"] : [], ...continuous ? ["seq"] : [], ...pauseMode ? ["pause=" + pauseMode] : [], ...actualWorkSeconds !== void 0 ? ["work=" + actualWorkSeconds + "s"] : [], ...cycleAttributions !== void 0 ? ["cycles=" + encodeCycles(cycleAttributions)] : [], ...links].join(" ") + " --> <!-- tempvs-allocation:slot-" + id + " -->";
 }
 function decorateRow(line, row2) {
-  return row2.members === void 0 ? line : withMembers(line, row2.sessionId || row2.id, row2.members, row2.locked);
+  return row2.members === void 0 ? line : withMembers(line, row2.sessionId || row2.id, row2.members, row2.locked, row2.continuous, row2.pauseMode, row2.actualWorkSeconds, row2.cycleAttributions);
 }
 function distributeParts(row2, lengths) {
   const { shares } = splitCredit(lengths.reduce((a, b) => a + b, 0), membersOf(row2));
@@ -407,6 +634,18 @@ function distributeParts(row2, lengths) {
 function recordedShares(row2, gross) {
   const planned = Math.round(row2.minutes * 60), members = membersOf(row2);
   if (!Number.isSafeInteger(gross) || gross < 0 || gross > planned) throw Error("Consuntivo non valido.");
+  if (row2.cycleAttributions !== void 0) return cycleShares(row2, gross);
+  if (row2.continuous || row2.actualWorkSeconds !== void 0) {
+    let residual2 = row2.actualWorkSeconds ?? gross;
+    if (!Number.isSafeInteger(residual2) || residual2 < 0 || residual2 > gross) throw Error("Consuntivo di lavoro superiore alla durata registrata.");
+    const shares2 = members.map((m) => {
+      const share = m.actualSeconds ?? 0;
+      if (!Number.isSafeInteger(share) || share < 0 || share > residual2) throw Error("Consuntivo delle task superiore al lavoro registrato.");
+      residual2 -= share;
+      return { ...m, share };
+    });
+    return { shares: shares2, residual: residual2 };
+  }
   const { shares, residual } = splitCredit(planned, members);
   let cumulative = 0, credited = 0;
   const actual = shares.map((m) => {
@@ -419,30 +658,27 @@ function recordedShares(row2, gross) {
   return { shares: actual, residual: gross - credited };
 }
 
-// obsidian/task-sync.js
-var import_obsidian = require("obsidian");
-
 // obsidian/notes-integration.js
 var wiki = /!?\[\[([^\]\n]+)\]\]/g;
 var markdown = /\[([^\]\n]+)\]\(([^)\n]+)\)/g;
 function noteLinks(description = "") {
   const found = [], seen = /* @__PURE__ */ new Set();
-  const add = (target2, label) => {
-    target2 = String(target2 || "").trim();
-    if (!target2 || /^(?:https?:|javascript:|data:|file:)/i.test(target2)) return;
-    if (target2.startsWith("obsidian://open?")) {
+  const add = (target3, label) => {
+    target3 = String(target3 || "").trim();
+    if (!target3 || /^(?:https?:|javascript:|data:|file:)/i.test(target3)) return;
+    if (target3.startsWith("obsidian://open?")) {
       try {
-        const url = new URL(target2);
-        target2 = url.searchParams.get("file") || "";
+        const url = new URL(target3);
+        target3 = url.searchParams.get("file") || "";
       } catch {
         return;
       }
-    } else if (target2.includes("://")) return;
-    if (!target2) return;
-    const key3 = target2.toLowerCase();
-    if (seen.has(key3)) return;
-    seen.add(key3);
-    found.push({ path: target2, label: String(label || target2).trim() || target2 });
+    } else if (target3.includes("://")) return;
+    if (!target3) return;
+    const key4 = target3.toLowerCase();
+    if (seen.has(key4)) return;
+    seen.add(key4);
+    found.push({ path: target3, label: String(label || target3).trim() || target3 });
   };
   for (const m of String(description).matchAll(wiki)) {
     const [path, alias] = m[1].split("|");
@@ -471,11 +707,14 @@ function canonicalBudget(line) {
   return { name: match[1].trim(), value: String(minutes3), unit: "m", plain: true, canonical: true };
 }
 function canonicalRow(line) {
-  const match = /^\+(?:(\d{2}:\d{2}))?\s+(\S+)(?:\s+\(([^()\s]+)\))?$/.exec(line.trim());
-  if (!match) throw Error("Usa +09:00 2h (40m) oppure + 1h, senza note.");
-  const [, clock5, duration2, unit] = match;
+  const match = /^\+(?:(\d{2}:\d{2}))?\s+([^\s\[]+)(?:\s+\(([^()\s]+)\))?(?:\s+\+(\d{2}:\d{2}))?((?:\s+\[\[[^\[\]\n]+\]\])*)$/.exec(line.trim());
+  if (!match) throw Error("Usa +09:00 2h (40m) oppure + 1h [[Nota#Heading]].");
+  const [, prefix, duration2, unit, suffix, links] = match;
+  if (prefix && suffix) throw Error("Indica un solo orario di inizio.");
+  const clock5 = prefix || suffix, linkedNotes = noteLinks(links);
   const minutes3 = canonicalMinutes(duration2);
-  const cycle = unit === void 0 ? 30 : canonicalMinutes(unit);
+  const cycle = unit === void 0 ? linkedNotes.length ? minutes3 : 30 : canonicalMinutes(unit);
+  if (linkedNotes.length && cycle < minutes3) throw Error("Una riga con riferimenti rappresenta una sola sessione; indica le sessioni separatamente.");
   let start = null;
   if (clock5) {
     const [h, m] = clock5.split(":").map(Number);
@@ -483,14 +722,14 @@ function canonicalRow(line) {
     start = h * 60 + m;
     if (start + minutes3 > 2880) throw Error("La fascia oltrepassa il giorno successivo.");
   }
-  return { minutes: minutes3, cycle, start };
+  return { minutes: minutes3, cycle, start, ...linkedNotes.length ? { linkedNotes } : {} };
 }
 function canonicalSlots(row2) {
   const slots = [];
   for (let elapsed = 0; elapsed < row2.minutes; elapsed += row2.cycle) {
     const at = row2.start === null ? null : row2.start + elapsed;
     const start = at === null ? null : String(Math.floor(at / 60) % 24).padStart(2, "0") + ":" + String(at % 60).padStart(2, "0");
-    slots.push({ minutes: Math.min(row2.cycle, row2.minutes - elapsed), start, dayOffset: at !== null && at >= 1440 ? 1 : 0, singleCycle: true, planned: true });
+    slots.push({ minutes: Math.min(row2.cycle, row2.minutes - elapsed), start, dayOffset: at !== null && at >= 1440 ? 1 : 0, singleCycle: true, planned: true, ...row2.linkedNotes ? { linkedNotes: row2.linkedNotes } : {} });
   }
   return slots;
 }
@@ -513,7 +752,8 @@ function formatCanonicalRow(entry) {
     if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start)) throw Error("Orario non valido.");
     clock5 = String(Number(start.slice(0, 2)) + (dayOffset ? 24 : 0)).padStart(2, "0") + start.slice(2);
   }
-  const line = "+" + clock5 + " " + canonicalDuration(minutes3) + (cycle === 30 ? "" : " (" + canonicalDuration(cycle) + ")");
+  const links = (entry.linkedNotes || []).map((n) => " [[" + n.path + (n.label && n.label !== n.path ? "|" + n.label : "") + "]]").join("");
+  const line = "+" + clock5 + " " + canonicalDuration(minutes3) + (cycle === 30 || links && cycle === minutes3 ? "" : " (" + canonicalDuration(cycle) + ")") + links;
   const parsed = canonicalRow(line);
   if (offsetMs && parsed.start + parsed.minutes === 2880) throw Error("La fascia oltrepassa il giorno successivo.");
   if (id && !/^[\w-]+$/.test(id)) throw Error("Identificatore di sessione non valido.");
@@ -539,7 +779,7 @@ function completedSlot(slot, completion) {
   if (!slot.start) throw Error("Una sessione conclusa richiede un orario.");
   const gross = Math.round(slot.minutes * 60), seconds = completion.seconds ?? gross;
   if (seconds < 0 || seconds > gross) throw Error("Il consuntivo non pu\xF2 superare la durata della sessione.");
-  return { ...slot, planned: false, completed: true, completedSeconds: seconds, linkedNotes: completion.linkedNotes };
+  return { ...slot, planned: false, completed: true, completedSeconds: seconds, linkedNotes: completion.linkedNotes.length ? completion.linkedNotes : slot.linkedNotes || [] };
 }
 function decorateCompletion(line, row2) {
   if (!row2.completed) return line;
@@ -565,9 +805,15 @@ function compactLine(r, clock5, count = 1) {
 }
 function individual(r, s, date, canonical, seconds) {
   const clock5 = clockOf(s, date);
-  const line = canonical ? formatCanonicalRow({ minutes: r.minutes, cycleMinutes: r.minutes, ...clock5, id: "slot-" + r.sessionId }) : compactLine(r, clock5) + " <!-- tempvs-allocation:slot-" + r.sessionId + " -->";
+  const line = canonical ? formatCanonicalRow({ minutes: r.minutes, cycleMinutes: r.minutes, linkedNotes: seconds === void 0 && !r.completed ? r.linkedNotes : [], ...clock5, id: "slot-" + r.sessionId }) : compactLine(r, clock5) + " <!-- tempvs-allocation:slot-" + r.sessionId + " -->";
   const decorated = decorateCompletion(line, { ...r, completed: seconds !== void 0 || r.completed, completedSeconds: seconds ?? r.completedSeconds });
-  return r.members === void 0 && !r.locked ? decorated : withMembers(decorated, r.sessionId, r.members || [], r.locked);
+  if (r.cycleAttributions !== void 0) {
+    const result = seconds === void 0 ? { cycles: r.cycleAttributions, work: r.actualWorkSeconds } : finalizeCycles(r, s, seconds);
+    return withMembers(decorated, r.sessionId, r.members || [], r.locked, r.continuous, r.pauseMode, result.work, result.cycles);
+  }
+  const work = r.actualWorkSeconds ?? (r.continuous && seconds !== void 0 ? Math.min(seconds, Math.max(0, Math.floor(s?.actualSeconds || 0))) : void 0);
+  const members = r.actualWorkSeconds === void 0 && r.continuous && seconds !== void 0 ? sequenceSnapshot(s, r.members || [], work) : r.members;
+  return members === void 0 && !r.locked ? decorated : withMembers(decorated, r.sessionId, members || [], r.locked, r.continuous, r.pauseMode, work);
 }
 function expandCompletedRows(binding, records, sessions, completed) {
   const lines = binding.source.split(/\r?\n/), byId = new Map(sessions.map((s) => [s.id, s])), groups = /* @__PURE__ */ new Map();
@@ -586,7 +832,13 @@ function expandCompletedRows(binding, records, sessions, completed) {
       if (seconds === void 0) continue;
       const line = lines[index].replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "");
       const decorated = decorateCompletion(line + " <!-- tempvs-allocation:slot-" + r.sessionId + " -->", { ...r, completed: true, completedSeconds: seconds });
-      lines.splice(index, 1, decorated);
+      const s = byId.get(r.sessionId), work = r.actualWorkSeconds ?? Math.min(seconds, Math.max(0, Math.floor(s?.actualSeconds || 0)));
+      if (r.cycleAttributions !== void 0) {
+        const result = finalizeCycles(r, s, seconds);
+        lines.splice(index, 1, withMembers(decorated, r.sessionId, r.members || [], r.locked, r.continuous, r.pauseMode, result.work, result.cycles));
+        continue;
+      }
+      lines.splice(index, 1, r.actualWorkSeconds !== void 0 ? withMembers(decorated, r.sessionId, r.members || [], r.locked, r.continuous, r.pauseMode, work) : r.continuous ? withMembers(decorated, r.sessionId, sequenceSnapshot(s, r.members || [], work), r.locked, true, r.pauseMode, work) : r.members !== void 0 ? withMembers(decorated, r.sessionId, r.members, r.locked, false, r.pauseMode) : decorated);
       continue;
     }
     if (!compact2 && (!canonical || !core.startsWith("+"))) throw Error("Per la registrazione automatica usa la sintassi canonica, compatta o il timer avviato dal pannello.");
@@ -601,7 +853,7 @@ function expandCompletedRows(binding, records, sessions, completed) {
       let j = i + 1;
       while (j < group.length) {
         const p = group[j - 1], n = group[j], a = byId.get(p.sessionId), b = byId.get(n.sessionId);
-        if (completed.has(n.sessionId) || n.completed || n.members !== void 0 || n.locked || n.minutes > r.minutes || p.minutes !== r.minutes || Boolean(a) !== Boolean(b) || a && +sessionBounds(a).end !== +sessionBounds(b).start) break;
+        if (completed.has(n.sessionId) || n.completed || n.members !== void 0 || n.locked || n.linkedNotes?.length || r.linkedNotes?.length || n.minutes > r.minutes || p.minutes !== r.minutes || Boolean(a) !== Boolean(b) || a && +sessionBounds(a).end !== +sessionBounds(b).start) break;
         j++;
       }
       const rest = group.slice(i, j), clock5 = clockOf(s, binding.date);
@@ -615,19 +867,29 @@ function expandCompletedRows(binding, records, sessions, completed) {
   }
   return lines.join("\n");
 }
-function retrospectiveTotals(state, bindingPath, resolve) {
+function retrospectiveTotals(state2, bindingPath, resolve) {
   const totals = /* @__PURE__ */ new Map();
-  for (const r of state.history) {
+  for (const r of state2.history) {
     if (!r.completed || !r.registerBlock || !bindingPath(r.registerBlock)) continue;
     const source = bindingPath(r.registerBlock), gross = r.completedSeconds ?? Math.round(r.minutes * 60);
+    if (r.cycleAttributions !== void 0) {
+      for (const c of fileCredits(r, gross)) {
+        if (!c.path || !c.seconds) continue;
+        const target3 = c.path.split("#")[0], key4 = resolve(target3, source) || target3.replace(/\.md$/i, "") + ".md";
+        const a = totals.get(key4) || /* @__PURE__ */ new Map();
+        a.set(r.area, (a.get(r.area) || 0) + c.seconds);
+        totals.set(key4, a);
+      }
+      continue;
+    }
     if (r.members !== void 0) {
       const { shares, residual } = recordedShares(r, gross);
       const add = (path, seconds) => {
         if (!path || !seconds) return;
-        const target2 = path.split("#")[0], key3 = resolve(target2, source) || target2.replace(/\.md$/i, "") + ".md";
-        const a = totals.get(key3) || /* @__PURE__ */ new Map();
+        const target3 = path.split("#")[0], key4 = resolve(target3, source) || target3.replace(/\.md$/i, "") + ".md";
+        const a = totals.get(key4) || /* @__PURE__ */ new Map();
         a.set(r.area, (a.get(r.area) || 0) + seconds);
-        totals.set(key3, a);
+        totals.set(key4, a);
       };
       for (const m of shares) add(m.path, m.share);
       const notes = r.linkedNotes || [];
@@ -635,15 +897,15 @@ function retrospectiveTotals(state, bindingPath, resolve) {
       continue;
     }
     const keys = [...new Set((r.linkedNotes || []).map((n) => {
-      const target2 = n.path.split("#")[0];
-      return resolve(target2, source) || target2.replace(/\.md$/i, "") + ".md";
+      const target3 = n.path.split("#")[0];
+      return resolve(target3, source) || target3.replace(/\.md$/i, "") + ".md";
     }))].sort();
     if (!keys.length) continue;
     const each = Math.floor(gross / keys.length), remainder = gross % keys.length;
-    keys.forEach((key3, i) => {
-      const a = totals.get(key3) || /* @__PURE__ */ new Map();
+    keys.forEach((key4, i) => {
+      const a = totals.get(key4) || /* @__PURE__ */ new Map();
       a.set(r.area, (a.get(r.area) || 0) + each + Number(i < remainder));
-      totals.set(key3, a);
+      totals.set(key4, a);
     });
   }
   return totals;
@@ -709,7 +971,7 @@ function validateEstimates(value) {
       throw Error("Stima della nota non valida.");
   }
 }
-var estimatesOf = (state) => Object.values(state.defaults?.simple?.noteEstimates || {});
+var estimatesOf = (state2) => Object.values(state2.defaults?.simple?.noteEstimates || {});
 var estimatedSeconds = (note) => note.entries.reduce((sum, e) => sum + (e.targetMinutes ?? e.grossMinutes ?? e.count * e.minutes) * 60, 0);
 function estimateTime(seconds) {
   const value = Math.max(0, Math.ceil(seconds)), h = Math.floor(value / 3600), m = Math.floor(value % 3600 / 60), s = value % 60;
@@ -1275,7 +1537,7 @@ function parseCanonicalAreaRegister(source, areas) {
       }
       const parsed = canonicalRow(planning);
       if (precision && (!Number.isSafeInteger(offsetMs) || offsetMs < 0 || offsetMs >= 6e4 || parsed.start === null || offsetMs && parsed.start + parsed.minutes === 2880)) throw Error("Precisione temporale non valida.");
-      const linkedNotes = [];
+      const linkedNotes = parsed.linkedNotes || [];
       const cycles = canonicalSlots(parsed);
       if (completion && cycles.length !== 1) throw Error("Usa una riga per ogni sessione conclusa.");
       const meta = readMembers(raw);
@@ -1503,8 +1765,8 @@ function parseAreaRegister(source, areas, defaults = DEFAULTS) {
   }
   const byArea = new Map(budgets.map((item) => [item.areaId, item]));
   for (const slot of slots) {
-    const target2 = byArea.get(slot.areaId);
-    if (target2) target2.assigned += Math.round(slot.minutes * 60);
+    const target3 = byArea.get(slot.areaId);
+    if (target3) target3.assigned += Math.round(slot.minutes * 60);
   }
   return { budgets, slots, warnings };
 }
@@ -1577,28 +1839,28 @@ function parseRegister(source, areas) {
     });
   });
 }
-function registerPlan({ source, date, blockId, state, id, planningKey: planningKey2 }) {
-  const areas = state.defaults.simple.areas;
-  const { slots, budgets, warnings = [] } = isAreaRegister(source, areas) ? parseAreaRegister(source, areas, state.defaults) : { slots: parseRegister(source, areas), budgets: [] };
+function registerPlan({ source, date, blockId, state: state2, id, planningKey: planningKey2 }) {
+  const areas = state2.defaults.simple.areas;
+  const { slots, budgets, warnings = [] } = isAreaRegister(source, areas) ? parseAreaRegister(source, areas, state2.defaults) : { slots: parseRegister(source, areas), budgets: [] };
   let sessions = [];
   const records = [], claimed = /* @__PURE__ */ new Set(), numbered = /* @__PURE__ */ new Set();
   const lines = source.split(/\r?\n/);
   const marked = /* @__PURE__ */ new Map(), reserved = /* @__PURE__ */ new Set();
   for (const slot of slots) {
-    const key3 = /<!-- tempvs-allocation:slot-([\w-]+) -->\s*$/.exec(lines[slot.sourceRow] || "")?.[1];
-    if (!key3) continue;
-    if (reserved.has(key3) || state.history.some((r) => r.sessionId === key3 && r.registerBlock !== blockId)) throw Error("Identificatore di sessione duplicato nella daily.");
-    marked.set(slot, key3);
-    reserved.add(key3);
+    const key4 = /<!-- tempvs-allocation:slot-([\w-]+) -->\s*$/.exec(lines[slot.sourceRow] || "")?.[1];
+    if (!key4) continue;
+    if (reserved.has(key4) || state2.history.some((r) => r.sessionId === key4 && r.registerBlock !== blockId)) throw Error("Identificatore di sessione duplicato nella daily.");
+    marked.set(slot, key4);
+    reserved.add(key4);
   }
-  const previous = state.history.filter((h) => h.registerBlock === blockId);
+  const previous = state2.history.filter((h) => h.registerBlock === blockId);
   for (const [index, slot] of slots.entries()) {
     const day = /* @__PURE__ */ new Date(date + "T12:00:00");
     day.setDate(day.getDate() + (slot.dayOffset || 0));
     const start = slot.start ? new Date(+dateTime(localDateString(day), slot.start) + (slot.offset || 0) * 1e3) : null;
     const dayText = localDateString(start || day), startTime = start && preciseClock(start);
     const exact = (s) => s.date === dayText && +sessionBounds(s).start === +start && s.areaId === slot.areaId && sessionBounds(s).end - sessionBounds(s).start === Math.round(slot.minutes * 6e4);
-    const match = slot.start && state.sessions.find((s) => !s.manualSuperseded && !s.dailyRetired && !claimed.has(s.id) && !reserved.has(s.id) && (!s.noteBlockId || s.noteBlockId === blockId) && exact(s));
+    const match = slot.start && state2.sessions.find((s) => !s.manualSuperseded && !s.dailyRetired && !claimed.has(s.id) && !reserved.has(s.id) && (!s.noteBlockId || s.noteBlockId === blockId) && exact(s));
     const sameNote = (h) => h.area === slot.area && (h.linkedNotes?.[0]?.path || "") === (slot.linkedNotes?.[0]?.path || "");
     const available = (h) => h.planned && !reserved.has(h.sessionId) && !claimed.has(h.sessionId) && sameNote(h) && (previous.length === slots.length || h.start === startTime && h.date === dayText);
     const old = slot.planned ? previous.find((h) => h.slotIndex === index && available(h)) || previous.find(available) : previous.find((h) => h.slotIndex === index && !h.planned);
@@ -1622,12 +1884,15 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
       ...slot.planned ? { planned: true, sourceRow: slot.sourceRow } : {}
     };
     if (slot.planned || slot.completed) {
-      for (const key3 of ["focusMinutes", "customBreakMinutes", "cycleMinutes"]) if (slot[key3] != null) record[key3] = slot[key3];
+      for (const key4 of ["focusMinutes", "customBreakMinutes", "cycleMinutes"]) if (slot[key4] != null) record[key4] = slot[key4];
     }
     if (slot.singleCycle) record.cycleMinutes = slot.minutes;
     if (slot.canonical) record.canonical = true;
     if (slot.completed) Object.assign(record, { completed: true, completedSeconds: slot.completedSeconds, end: start ? preciseClock(new Date(+start + slot.completedSeconds * 1e3)) : null });
-    if (slot.members) Object.assign(record, { members: slot.members, locked: slot.locked });
+    if (slot.members) Object.assign(record, { members: slot.members, locked: slot.locked, ...slot.continuous ? { continuous: true } : {}, ...slot.pauseMode ? { pauseMode: slot.pauseMode } : {}, ...slot.actualWorkSeconds !== void 0 ? { actualWorkSeconds: slot.actualWorkSeconds } : {}, ...slot.cycleAttributions !== void 0 ? { cycleAttributions: slot.cycleAttributions } : {} });
+    if (slot.cycleAttributions !== void 0) validateCycles(slot.cycleAttributions, slot.completed ? slot.completedSeconds : Math.round(slot.minutes * 60));
+    if ((slot.continuous || slot.actualWorkSeconds !== void 0) && !slot.completed) validateSequence(slot, Math.round(slot.minutes * 60), state2.defaults);
+    if ((record.continuous || record.actualWorkSeconds !== void 0 || record.cycleAttributions !== void 0) && record.completed) recordedShares(record, record.completedSeconds);
     if (slot.numbered) {
       record.sessionNumber = slot.sessionNumber;
       numbered.add(sessionId);
@@ -1641,8 +1906,8 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
       const precise = { timerStartedAt: start.toISOString(), timerEndsAt: end.toISOString() };
       const cycle = Number.isInteger(slot.minutes) && slot.minutes < 1440 ? { cycleMinutes: slot.minutes, workMinutes: slot.minutes * 5 / 6 } : { workMinutes: 25 };
       const plannedCycle = slot.planned ? cycleFocus !== null ? { cycleMinutes, workMinutes: cycleFocus, breakEnabled: true } : {
-        workMinutes: slot.focusMinutes ?? state.defaults.workMinutes,
-        breakEnabled: state.defaults.breakEnabled,
+        workMinutes: slot.focusMinutes ?? state2.defaults.workMinutes,
+        breakEnabled: state2.defaults.breakEnabled,
         ...slot.customBreakMinutes !== void 0 ? { customBreakMinutes: slot.customBreakMinutes } : {}
       } : null;
       sessions.push({
@@ -1654,16 +1919,19 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
         start: startTime.slice(0, 5),
         end: preciseClock(end).slice(0, 5),
         ...slot.members ? { members: slot.members, locked: slot.locked } : {},
+        ...slot.cycleAttributions !== void 0 ? { cycleAttributions: slot.cycleAttributions } : {},
         ...precise,
         breakEnabled: true,
         noteBlockId: blockId,
         linkedNotes: slot.linkedNotes,
         ...plannedCycle ? { ...plannedCycle, registerPlanned: true } : { ...cycle, registerMinutes: slot.minutes },
-        ...slot.completed ? { completed: true, completedSeconds: slot.completedSeconds, finished: true } : {}
+        ...slot.completed ? { completed: true, completedSeconds: slot.completedSeconds, finished: true } : {},
+        ...slot.continuous ? { continuous: true } : {},
+        ...pausePolicy(slot) === false ? { breakEnabled: false, customBreakMinutes: void 0 } : pausePolicy(slot) === true ? { breakEnabled: true, ...slot.customBreakMinutes === 0 ? { customBreakMinutes: void 0 } : {} } : {}
       });
     }
   }
-  const other = state.sessions.filter((s) => !claimed.has(s.id) && s.noteBlockId !== blockId && !s.dailyRetired && !s.manualSuperseded);
+  const other = state2.sessions.filter((s) => !claimed.has(s.id) && s.noteBlockId !== blockId && !s.dailyRetired && !s.manualSuperseded);
   const ordinary = sessions.filter((s) => !numbered.has(s.id));
   if (hasSessionOverlaps(ordinary) || ordinary.some((s) => other.some((t) => sessionsOverlap(s, t)))) throw Error("Gli orari si sovrappongono. Correggi gli intervalli indicati.");
   const accepted = [...ordinary];
@@ -1676,26 +1944,27 @@ function registerPlan({ source, date, blockId, state, id, planningKey: planningK
   }
   const acceptedIds = new Set(accepted.map((s) => s.id));
   sessions = sessions.filter((s) => acceptedIds.has(s.id));
-  const removeIds = state.sessions.filter((s) => s.noteBlockId === blockId && !sessions.some((t) => t.id === s.id)).map((s) => s.id);
+  const removeIds = state2.sessions.filter((s) => s.noteBlockId === blockId && !sessions.some((t) => t.id === s.id)).map((s) => s.id);
   return { source, date, blockId, planningKey: planningKey2, sessions, records, budgets, warnings, removeIds, retainedIds: [], unusedMinutes: slots.reduce((sum, slot) => sum + (slot.unusedMinutes || 0), 0) };
 }
-function applyRegister(state, plan) {
+function applyRegister(state2, plan) {
   const replaced = /* @__PURE__ */ new Set([...plan.removeIds, ...plan.records.map((r) => r.sessionId)]);
-  const existing = new Map(state.sessions.map((s) => [s.id, s]));
-  state.sessions = state.sessions.filter((s) => !replaced.has(s.id)).concat(plan.sessions.map((s) => {
+  const existing = new Map(state2.sessions.map((s) => [s.id, s]));
+  state2.sessions = state2.sessions.filter((s) => !replaced.has(s.id)).concat(plan.sessions.map((s) => {
     const old = existing.get(s.id);
     const sameTime = old && +sessionBounds(old).start === +sessionBounds(s).start && +sessionBounds(old).end === +sessionBounds(s).end;
-    if (s.completed) return { ...s, actualSeconds: old?.actualSeconds || 0, finished: true, paused: false };
+    if (s.completed) return { ...s, actualSeconds: plan.records.find((r) => r.sessionId === s.id)?.actualWorkSeconds ?? old?.actualSeconds ?? 0, finished: true, paused: false };
+    const confirmed = s.cycleAttributions?.reduce((n, c) => n + c.work, 0) || 0;
     return {
       ...s,
-      actualSeconds: old?.completed ? 0 : old?.actualSeconds || 0,
-      ...sameTime && !old?.completed ? { finished: old.finished, paused: old.paused, noteWork: old.noteWork, phaseSchedule: old.phaseSchedule } : {}
+      actualSeconds: Math.max(confirmed, old?.completed ? 0 : old?.actualSeconds || 0),
+      ...sameTime && !old?.completed ? { finished: old.finished, paused: old.paused, noteWork: old.noteWork, phaseSchedule: old.continuous === s.continuous && old.breakEnabled === s.breakEnabled ? old.phaseSchedule : void 0, sequenceState: old.continuous === s.continuous ? old.sequenceState : void 0, observedCycles: old.observedCycles } : {}
     };
   }));
-  const obsolete = state.history.filter((h) => (h.registerBlock === plan.blockId || replaced.has(h.sessionId)) && !plan.records.some((r) => r.sessionId === h.sessionId)).map((h) => h.sessionId);
-  state.history = state.history.filter((h) => h.registerBlock !== plan.blockId && !replaced.has(h.sessionId)).concat(plan.records);
-  for (const [key3, removed, live] of [["history", obsolete, plan.records.map((r) => r.sessionId)], ["sessions", plan.removeIds, plan.sessions.map((s) => s.id)]]) {
-    state.syncDeleted[key3] = [.../* @__PURE__ */ new Set([...state.syncDeleted[key3] || [], ...removed])].filter((id) => !live.includes(id));
+  const obsolete = state2.history.filter((h) => (h.registerBlock === plan.blockId || replaced.has(h.sessionId)) && !plan.records.some((r) => r.sessionId === h.sessionId)).map((h) => h.sessionId);
+  state2.history = state2.history.filter((h) => h.registerBlock !== plan.blockId && !replaced.has(h.sessionId)).concat(plan.records);
+  for (const [key4, removed, live] of [["history", obsolete, plan.records.map((r) => r.sessionId)], ["sessions", plan.removeIds, plan.sessions.map((s) => s.id)]]) {
+    state2.syncDeleted[key4] = [.../* @__PURE__ */ new Set([...state2.syncDeleted[key4] || [], ...removed])].filter((id) => !live.includes(id));
   }
 }
 
@@ -1820,11 +2089,11 @@ var dayAfter = (day) => {
   d.setDate(d.getDate() + 1);
   return localDateString(d);
 };
-var planningKey = (session) => JSON.stringify([session.id, session.areaId, session.area, session.title, session.date, session.start, session.end, session.workMinutes, session.breakEnabled, session.customBreakMinutes, session.cycleMinutes, session.noteBlockId, session.linkedNotes, session.members, session.locked, Boolean(session.finished), session.timerStartedAt, session.timerEndsAt, session.manualRecordedAt, Boolean(session.manualSuperseded), Boolean(session.dailyRetired)]);
-var archivePlanningKey = (state) => JSON.stringify({ sessions: state.sessions.map(planningKey), defaults: state.defaults });
+var planningKey = (session) => JSON.stringify([session.id, session.areaId, session.area, session.title, session.date, session.start, session.end, session.workMinutes, session.breakEnabled, session.customBreakMinutes, session.cycleMinutes, session.noteBlockId, session.linkedNotes, session.members, session.cycleAttributions, session.locked, Boolean(session.finished), session.timerStartedAt, session.timerEndsAt, session.manualRecordedAt, Boolean(session.manualSuperseded), Boolean(session.dailyRetired)]);
+var archivePlanningKey = (state2) => JSON.stringify({ sessions: state2.sessions.map(planningKey), defaults: state2.defaults });
 var isLocked = (session, now = /* @__PURE__ */ new Date()) => session.finished || session.actualSeconds > 0 || session.timerStartedAt || sessionBounds(session).start <= now;
-function daySessions(state, date, blockId) {
-  return state.sessions.filter((s) => !s.manualSuperseded && !s.dailyRetired && (s.date === date || blockId && s.noteBlockId === blockId)).sort((a, b) => sessionBounds(a).start - sessionBounds(b).start);
+function daySessions(state2, date, blockId) {
+  return state2.sessions.filter((s) => !s.manualSuperseded && !s.dailyRetired && (s.date === date || blockId && s.noteBlockId === blockId)).sort((a, b) => sessionBounds(a).start - sessionBounds(b).start);
 }
 function serializeDailyPlan(sessions, date, source = "") {
   const timeFirst = source.split(/\r?\n/).some(usesTimeRange);
@@ -1833,12 +2102,12 @@ function serializeDailyPlan(sessions, date, source = "") {
   for (const s of [...sessions].sort((a, b) => sessionBounds(a).start - sessionBounds(b).start)) {
     if (s.date !== date && s.date !== dayAfter(date)) throw Error("Una sessione collegata \xE8 stata spostata fuori dalla giornata della nota.");
     const bounds = sessionBounds(s), gross = Math.round((bounds.end - bounds.start) / 6e4);
-    const key3 = JSON.stringify([s.areaId, s.area || s.title, gross, s.workMinutes, s.breakEnabled, s.customBreakMinutes, s.cycleMinutes, s.linkedNotes || []]);
+    const key4 = JSON.stringify([s.areaId, s.area || s.title, gross, s.workMinutes, s.breakEnabled, s.customBreakMinutes, s.cycleMinutes, s.linkedNotes || []]);
     const last = groups.at(-1);
-    if (last && last.key === key3 && +last.until === +bounds.start && s.date === last.date && +bounds.end - last.from < 864e5) {
+    if (last && last.key === key4 && +last.until === +bounds.start && s.date === last.date && +bounds.end - last.from < 864e5) {
       last.end = s.end;
       last.until = bounds.end;
-    } else groups.push({ key: key3, linkedNotes: s.linkedNotes || [], date: s.date, area: s.area || s.title, start: s.start, end: s.end, gross, from: +bounds.start, until: bounds.end });
+    } else groups.push({ key: key4, linkedNotes: s.linkedNotes || [], date: s.date, area: s.area || s.title, start: s.start, end: s.end, gross, from: +bounds.start, until: bounds.end });
   }
   const rows = groups.map((g) => (g.gross === 1440 ? `${g.area} @1440m +${g.start}` : timeFirst ? `${g.start}-${g.end} ${g.gross}m ${g.area}` : `${g.area} ${short ? "" : "+"}${g.start}-${g.end} ${short ? "" : "-"}${g.gross}m`) + g.linkedNotes.map((n) => " [[" + n.path + (n.label && n.label !== n.path ? "|" + n.label : "") + "]]").join("") + (g.date !== date ? " +1d" : ""));
   for (const [index, line] of source.split(/\r?\n/).entries()) if (isReminder(line)) rows.splice(Math.min(index, rows.length), 0, line);
@@ -1899,19 +2168,19 @@ function correctNoteWork(previous, seconds) {
   }
   return previous?.noteEstimateId ? { [previous.noteEstimateId]: seconds } : {};
 }
-function prepareDailyPlan({ source, date, blockId, state, previousSource, protectedBlockIds, now = /* @__PURE__ */ new Date(), id = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) }) {
+function prepareDailyPlan({ source, date, blockId, state: state2, previousSource, protectedBlockIds, now = /* @__PURE__ */ new Date(), id = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) }) {
   if (!validDay(date)) throw Error("Data non valida.");
   for (const [index, line] of source.split(/\r?\n/).entries()) {
-    if (!isReminder(line) && /\[\[/.test(bareSessionRow(line)) && !completionOfLine(line)) throw Error("Riga " + (index + 1) + ": le sessioni appartengono soltanto alle aree; rimuovi il collegamento.");
+    if (!isReminder(line) && /\[\[/.test(bareSessionRow(line)) && !completionOfLine(line) && !(isCanonicalDaily(source) && /^\s*\+/.test(line))) throw Error("Riga " + (index + 1) + ": le sessioni appartengono soltanto alle aree; rimuovi il collegamento.");
   }
-  const areas = state.defaults.simple.areas;
+  const areas = state2.defaults.simple.areas;
   const register = isRegister(source, areas) || !source.split(/\r?\n/).some((line) => line.trim() && !isReminder(line) && !datePattern.test(line) && !blockPattern.test(line)) && isRegister(previousSource, areas);
   if (register) {
     blockIdentity(source);
     explicitDay(source);
-    return { ...registerPlan({ source, date, blockId, state, id, planningKey: archivePlanningKey(state) }), previousSource, protectedBlockIds };
+    return { ...registerPlan({ source, date, blockId, state: state2, id, planningKey: archivePlanningKey(state2) }), previousSource, protectedBlockIds };
   }
-  const requests = parseDailySource(source, areas), owned = state.sessions.filter((s) => s.noteBlockId === blockId);
+  const requests = parseDailySource(source, areas), owned = state2.sessions.filter((s) => s.noteBlockId === blockId);
   const protectedBlocks = protectedBlockIds === void 0 ? null : new Set(protectedBlockIds);
   const foreign = (s) => s.noteBlockId && s.noteBlockId !== blockId && (protectedBlocks === null || protectedBlocks.has(s.noteBlockId));
   const changes = rowChanges(source, isRegister(previousSource, areas) ? void 0 : previousSource, areas, owned, date), positions = /* @__PURE__ */ new Map();
@@ -1920,9 +2189,9 @@ function prepareDailyPlan({ source, date, blockId, state, previousSource, protec
     const dateOf = request.dayOffset ? dayAfter(date) : date, start = dateTime(dateOf, request.start), elapsed = start <= now;
     const position = positions.get(request.sourceRow) || 0;
     positions.set(request.sourceRow, position + 1);
-    let existing = request.sessionId ? state.sessions.find((s) => s.id === request.sessionId) : null;
+    let existing = request.sessionId ? state2.sessions.find((s) => s.id === request.sessionId) : null;
     if (request.sessionId && !existing) {
-      if (state.syncDeleted?.sessions?.includes(request.sessionId)) throw Error("La nota contiene una sessione eliminata dal plugin. Aggiorna prima il blocco dalle sessioni.");
+      if (state2.syncDeleted?.sessions?.includes(request.sessionId)) throw Error("La nota contiene una sessione eliminata dal plugin. Aggiorna prima il blocco dalle sessioni.");
       throw Error("Identificativo sessione non presente nel plugin. Rimuovi il commento identificativo per creare una nuova sessione.");
     }
     const exact = (s) => s.date === dateOf && s.start === request.start && (s.areaId ? s.areaId === request.areaId : s.area === request.area) && Math.round((sessionBounds(s).end - sessionBounds(s).start) / 6e4) === request.minutes;
@@ -1930,7 +2199,7 @@ function prepareDailyPlan({ source, date, blockId, state, previousSource, protec
       const matched = changes.byRequest.get(request.sourceRow + ":" + position);
       existing = owned.find((s) => s.id === matched && !claimed.has(s.id));
     }
-    if (!existing) existing = state.sessions.find((s) => !claimed.has(s.id) && !s.manualSuperseded && !s.dailyRetired && !foreign(s) && exact(s));
+    if (!existing) existing = state2.sessions.find((s) => !claimed.has(s.id) && !s.manualSuperseded && !s.dailyRetired && !foreign(s) && exact(s));
     if (existing && foreign(existing)) throw Error("Una sessione appartiene gi\xE0 a un altro blocco TEMPVS.");
     if (existing && claimed.has(existing.id)) throw Error("La stessa sessione compare due volte nel blocco.");
     request.linkedNotes = [];
@@ -1941,14 +2210,14 @@ function prepareDailyPlan({ source, date, blockId, state, previousSource, protec
       claimed.add(existing.id);
       continue;
     }
-    const result = planSessions([request], [], [], state.defaults, new Date(Math.min(+now, +start)), () => existing?.id || id(), date);
+    const result = planSessions([request], [], [], state2.defaults, new Date(Math.min(+now, +start)), () => existing?.id || id(), date);
     let session = result.sessions[0];
     if (existing) {
       session = { ...existing, ...session };
       if (request.cycleMinutes !== void 0) delete session.customBreakMinutes;
       if (request.focusMinutes !== void 0 || request.customBreakMinutes !== void 0) delete session.cycleMinutes;
       if (request.cycleMinutes === void 0 && request.focusMinutes === void 0 && request.customBreakMinutes === void 0) {
-        for (const key3 of ["workMinutes", "breakEnabled", "cycleMinutes", "customBreakMinutes"]) if (existing[key3] !== void 0) session[key3] = existing[key3];
+        for (const key4 of ["workMinutes", "breakEnabled", "cycleMinutes", "customBreakMinutes"]) if (existing[key4] !== void 0) session[key4] = existing[key4];
       }
       if (!exact(existing) || correction) {
         delete session.timerStartedAt;
@@ -1971,49 +2240,69 @@ function prepareDailyPlan({ source, date, blockId, state, previousSource, protec
   }
   if (hasSessionOverlaps(candidates)) throw Error("Le righe della nota si sovrappongono tra loro.");
   const intersects = (s) => candidates.some((c) => sessionsOverlap(s, c));
-  const omitted = state.sessions.filter((s) => !claimed.has(s.id) && !foreign(s) && (s.noteBlockId === blockId || s.date === date || intersects(s)));
+  const omitted = state2.sessions.filter((s) => !claimed.has(s.id) && !foreign(s) && (s.noteBlockId === blockId || s.date === date || intersects(s)));
   const previousCorrected = new Set([...correctedRows].flatMap((row2) => changes.previousByRow.get(row2) || []));
   const superseded = omitted.filter((s) => isLocked(s, now) && (previousCorrected.has(s.id) || intersects(s) || s.manualSuperseded) && (!s.dailyRetired && !s.manualSuperseded || s.actualSeconds > 0 || Object.values(s.noteWork || {}).some((n) => n > 0)));
   const retainedIds = omitted.filter((s) => isLocked(s, now)).map((s) => s.id);
   const retireIds = omitted.filter((s) => (!s.dailyRetired || !s.finished || s.paused) && isLocked(s, now)).map((s) => s.id);
   const removed = omitted.filter((s) => !isLocked(s, now));
   const reconciled = new Set(omitted.map((s) => s.id));
-  const other = state.sessions.filter((s) => !claimed.has(s.id) && !removed.some((r) => r.id === s.id) && !superseded.some((r) => r.id === s.id));
-  const conflict = state.sessions.find((s) => !claimed.has(s.id) && !reconciled.has(s.id) && !s.dailyRetired && !s.manualSuperseded && intersects(s));
+  const other = state2.sessions.filter((s) => !claimed.has(s.id) && !removed.some((r) => r.id === s.id) && !superseded.some((r) => r.id === s.id));
+  const conflict = state2.sessions.find((s) => !claimed.has(s.id) && !reconciled.has(s.id) && !s.dailyRetired && !s.manualSuperseded && intersects(s));
   if (conflict) throw Error("Un intervallo appartiene a un\u2019altra nota giornaliera collegata. Correggi anche quella nota.");
-  normalizeArchive({ ...state, sessions: [...other, ...candidates] });
-  return { date, blockId, sessions: candidates, correctionIds, supersededIds: superseded.map((s) => s.id), retainedIds, retireIds, removeIds: removed.map((s) => s.id), unusedMinutes: requests.reduce((n, r) => n + (r.unusedMinutes || 0), 0), planningKey: archivePlanningKey(state), recordedAt: now.toISOString(), source, previousSource, protectedBlockIds };
+  normalizeArchive({ ...state2, sessions: [...other, ...candidates] });
+  return { date, blockId, sessions: candidates, correctionIds, supersededIds: superseded.map((s) => s.id), retainedIds, retireIds, removeIds: removed.map((s) => s.id), unusedMinutes: requests.reduce((n, r) => n + (r.unusedMinutes || 0), 0), planningKey: archivePlanningKey(state2), recordedAt: now.toISOString(), source, previousSource, protectedBlockIds };
 }
-function applyDailyPlan(state, proposal) {
+function applyDailyPlan(state2, proposal) {
   if (proposal.records) {
-    applyRegister(state, proposal);
+    applyRegister(state2, proposal);
     return;
   }
-  const oldRecords = state.history.filter((h) => h.registerBlock === proposal.blockId);
+  const oldRecords = state2.history.filter((h) => h.registerBlock === proposal.blockId);
   if (oldRecords.length) {
-    state.history = state.history.filter((h) => h.registerBlock !== proposal.blockId);
-    state.syncDeleted.history = [.../* @__PURE__ */ new Set([...state.syncDeleted.history || [], ...oldRecords.map((h) => h.sessionId)])];
+    state2.history = state2.history.filter((h) => h.registerBlock !== proposal.blockId);
+    state2.syncDeleted.history = [.../* @__PURE__ */ new Set([...state2.syncDeleted.history || [], ...oldRecords.map((h) => h.sessionId)])];
   }
-  const corrected = new Set(proposal.correctionIds || []), affected = /* @__PURE__ */ new Set([...proposal.sessions.map((s) => s.id), ...proposal.removeIds]), current = new Map(state.sessions.map((s) => [s.id, s]));
-  state.sessions = state.sessions.filter((s) => !affected.has(s.id)).concat(proposal.sessions.map((s) => {
+  const corrected = new Set(proposal.correctionIds || []), affected = /* @__PURE__ */ new Set([...proposal.sessions.map((s) => s.id), ...proposal.removeIds]), current = new Map(state2.sessions.map((s) => [s.id, s]));
+  state2.sessions = state2.sessions.filter((s) => !affected.has(s.id)).concat(proposal.sessions.map((s) => {
     const previous = current.get(s.id);
     if (corrected.has(s.id)) return { ...s, noteWork: correctNoteWork(previous || s, s.actualSeconds), ...previous ? { manualOriginal: originalRecord(previous), paused: previous.paused } : {} };
     return { ...s, ...previous ? { actualSeconds: previous.actualSeconds || 0, ...previous.noteWork ? { noteWork: previous.noteWork } : {}, paused: previous.paused } : {} };
   }));
-  for (const session of state.sessions) if (proposal.retireIds?.includes(session.id)) {
+  for (const session of state2.sessions) if (proposal.retireIds?.includes(session.id)) {
     const { dailyOriginal, ...snapshot2 } = session;
     session.dailyOriginal = dailyOriginal || JSON.parse(JSON.stringify(snapshot2));
     session.dailyRetired = true;
     session.finished = true;
     session.paused = false;
   }
-  for (const session of state.sessions) if (proposal.supersededIds?.includes(session.id)) Object.assign(session, { manualOriginal: originalRecord(session), actualSeconds: 0, noteWork: {}, finished: true, manualSuperseded: true, manualRecordedAt: proposal.recordedAt, actualSource: "manual" });
-  const historical = new Map(state.sessions.filter((s) => corrected.has(s.id) || proposal.supersededIds?.includes(s.id)).map((s) => [s.id, s]));
-  state.history = state.history.map((h) => {
+  for (const session of state2.sessions) if (proposal.supersededIds?.includes(session.id)) Object.assign(session, { manualOriginal: originalRecord(session), actualSeconds: 0, noteWork: {}, finished: true, manualSuperseded: true, manualRecordedAt: proposal.recordedAt, actualSource: "manual" });
+  const historical = new Map(state2.sessions.filter((s) => corrected.has(s.id) || proposal.supersededIds?.includes(s.id)).map((s) => [s.id, s]));
+  state2.history = state2.history.map((h) => {
     const s = historical.get(h.sessionId);
     return s ? { ...h, title: s.title, date: s.date, area: s.area, areaId: s.areaId, minutes: s.actualSeconds / 60, measured: true, actualSource: "manual", noteWork: s.noteWork } : h;
   });
-  state.syncDeleted.sessions = [.../* @__PURE__ */ new Set([...state.syncDeleted.sessions, ...proposal.removeIds])];
+  state2.syncDeleted.sessions = [.../* @__PURE__ */ new Set([...state2.syncDeleted.sessions, ...proposal.removeIds])];
+}
+
+// obsidian/canonical-session.js
+function canonicalSessionLine(row2, session, date, override) {
+  const start = override === void 0 ? session ? sessionBounds(session).start : null : override;
+  const tomorrow = /* @__PURE__ */ new Date(date + "T12:00");
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (start && localDateString(start) !== date && localDateString(start) !== localDateString(tomorrow))
+    throw Error("L\u2019orario non appartiene alla giornata o al giorno seguente.");
+  const line = formatCanonicalRow({
+    minutes: row2.minutes,
+    cycleMinutes: row2.minutes,
+    linkedNotes: row2.completed ? [] : row2.linkedNotes || [],
+    id: "slot-" + (row2.sessionId || row2.id),
+    start: start && formatTime(start),
+    dayOffset: start && localDateString(start) !== date,
+    offsetMs: start && start.getSeconds() * 1e3 + start.getMilliseconds()
+  });
+  const decorated = decorateCompletion(line, row2);
+  return row2.members === void 0 ? decorated : withMembers(decorated, row2.sessionId || row2.id, row2.members, row2.locked, row2.continuous, row2.pauseMode, row2.actualWorkSeconds, row2.cycleAttributions);
 }
 
 // obsidian/daily-allocations.js
@@ -2061,9 +2350,9 @@ function unifiedAllocationRow({ area, minutes: minutes3, cycleMinutes, focusMinu
   const wiki2 = note ? "[[" + note.path + (note.label && note.label !== note.path ? "|" + note.label : "") + "]] " : "";
   const duration2 = Number.isInteger(minutes3) ? minutes3 + "m" : Math.round(minutes3 * 60) + "s";
   const row2 = "- " + wiki2 + "@" + duration2 + (start ? " +" + start + (offsetMs ? ":" + (offsetMs / 1e3).toFixed(3).padStart(6, "0") : "") : "") + (cycleMinutes ? " -" + (Number.isInteger(cycleMinutes) ? cycleMinutes + "m" : Math.round(cycleMinutes * 60) + "s") : "") + (focusMinutes ? " ~" + focusMinutes + "m" : "") + (customBreakMinutes !== void 0 ? " !" + customBreakMinutes + "m" : "") + (dayOffset ? " +1d" : "") + (explicitArea ? " @" + area : "") + (id ? " <!-- tempvs-allocation:" + id + " -->" : "");
-  if (note?.seconds != null) {
-    const key3 = id?.startsWith("slot-") ? id.slice(5) : globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-    return withMembers(row2.replace(wiki2, ""), key3, [note]);
+  if (note?.seconds != null || note?.noBreak) {
+    const key4 = id?.startsWith("slot-") ? id.slice(5) : globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    return withMembers(row2.replace(wiki2, ""), key4, [note.noBreak ? { ...note, seconds: note.seconds ?? Math.round(minutes3 * 60), portion: true } : note], false, Boolean(note.noBreak));
   }
   return row2;
 }
@@ -2133,10 +2422,10 @@ function appendUnifiedAllocation(markdown2, allocation, areas = []) {
   if (isCanonicalDaily(block2?.source)) {
     if (at < 0) throw Error("L\u2019area deve essere gi\xE0 presente nella daily con il suo budget.");
     const { note, id, ...entry } = allocation;
-    let row2 = formatCanonicalRow({ ...entry, note: note?.seconds != null ? null : note, id: note?.seconds != null ? void 0 : id });
-    if (note?.seconds != null) {
-      const key3 = id?.startsWith("slot-") ? id.slice(5) : globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-      row2 = withMembers(row2, key3, [note]);
+    let row2 = formatCanonicalRow({ ...entry, note: note?.seconds != null || note?.noBreak ? null : note, id: note?.seconds != null || note?.noBreak ? void 0 : id });
+    if (note?.seconds != null || note?.noBreak) {
+      const key4 = id?.startsWith("slot-") ? id.slice(5) : globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+      row2 = withMembers(row2, key4, [note.noBreak ? { ...note, seconds: note.seconds ?? Math.round(entry.minutes * 60), portion: true } : note], false, Boolean(note.noBreak));
     }
     lines.splice(end, 0, row2);
   } else lines.splice(at >= 0 ? end : lines.length, 0, unifiedAllocationRow(allocation, at < 0));
@@ -2197,40 +2486,21 @@ function preserveSplitTimerParts(original, parts, now = Date.now()) {
     const capacity = measuredFocus({ ...original, paused: false, finished: false }, +bounds.start, Math.min(+bounds.end, now), Infinity);
     session.actualSeconds = i === parts.length - 1 ? remaining : Math.min(remaining, capacity);
     remaining -= session.actualSeconds;
-    session.phaseSchedule = schedule;
+    session.phaseSchedule = session.continuous && !session.cycleAttributions ? void 0 : schedule;
+    session.observedCycles = Object.fromEntries(Object.entries(original.observedCycles || {}).filter(([end2]) => Number(end2) > +bounds.start && Number(end2) <= +bounds.end));
     session.paused = original.paused;
     session.finished = original.finished;
   }
 }
 
-// obsidian/canonical-session.js
-function canonicalSessionLine(row2, session, date, override) {
-  const start = override === void 0 ? session ? sessionBounds(session).start : null : override;
-  const tomorrow = /* @__PURE__ */ new Date(date + "T12:00");
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  if (start && localDateString(start) !== date && localDateString(start) !== localDateString(tomorrow))
-    throw Error("L\u2019orario non appartiene alla giornata o al giorno seguente.");
-  const line = formatCanonicalRow({
-    minutes: row2.minutes,
-    cycleMinutes: row2.minutes,
-    notes: row2.linkedNotes || [],
-    id: "slot-" + (row2.sessionId || row2.id),
-    start: start && formatTime(start),
-    dayOffset: start && localDateString(start) !== date,
-    offsetMs: start && start.getSeconds() * 1e3 + start.getMilliseconds()
-  });
-  const decorated = decorateCompletion(line, row2);
-  return row2.members === void 0 ? decorated : withMembers(decorated, row2.sessionId || row2.id, row2.members, row2.locked);
-}
-
 // obsidian/session-order.js
-function reorderTimes(sessions, selected, target2, now = Date.now()) {
+function reorderTimes(sessions, selected, target3, now = Date.now()) {
   const ordered = sessions.map((s) => ({ s, ...sessionBounds(s) })).sort((a, b) => a.start - b.start);
-  const chosen = ordered.filter((x) => selected.has(x.s.id)), position = ordered.findIndex((x) => x.s.id === target2);
+  const chosen = ordered.filter((x) => selected.has(x.s.id)), position = ordered.findIndex((x) => x.s.id === target3);
   if (chosen.length !== selected.size || !chosen.length || position < 0) throw Error("La selezione \xE8 cambiata.");
-  if (selected.has(target2)) return /* @__PURE__ */ new Map();
+  if (selected.has(target3)) return /* @__PURE__ */ new Map();
   const rest = ordered.filter((x) => !selected.has(x.s.id));
-  const dest = rest.findIndex((x) => x.s.id === target2) + (position > ordered.indexOf(chosen[0]) ? 1 : 0);
+  const dest = rest.findIndex((x) => x.s.id === target3) + (position > ordered.indexOf(chosen[0]) ? 1 : 0);
   const next = [...rest.slice(0, dest), ...chosen, ...rest.slice(dest)];
   const changes = /* @__PURE__ */ new Map();
   let start = +ordered[0].start;
@@ -2319,7 +2589,603 @@ function rewriteTimes(binding, history, sessions, changes, now = Date.now()) {
   return lines.join("\n");
 }
 
+// obsidian/session-edit.js
+function dayRecords(plugin, id) {
+  const binding = plugin.daily.bindings[id];
+  if (!binding) return [];
+  return isRegister(binding.source, plugin.config.areas) ? plugin.state.history.filter((r) => r.registerBlock === id) : legacyRecords(binding, plugin.config.areas, plugin.state.sessions.filter((s) => s.noteBlockId === id));
+}
+function editable(row2, session, now = Date.now()) {
+  return row2.planned && !row2.conflict && !session?.finished && !session?.actualSeconds && (!row2.start || session && +sessionBounds(session).start > now);
+}
+function sessionLine(row2, session, date) {
+  if (row2.canonical) return canonicalSessionLine(row2, session, date);
+  const start = session ? sessionBounds(session).start : null;
+  const notes = row2.linkedNotes || [];
+  const text = unifiedAllocationRow({
+    area: row2.area,
+    minutes: row2.minutes,
+    id: "slot-" + row2.sessionId,
+    start: start && formatTime(start),
+    dayOffset: start && localDateString(start) !== date,
+    offsetMs: start && start.getSeconds() * 1e3 + start.getMilliseconds(),
+    cycleMinutes: session?.cycleMinutes ?? row2.cycleMinutes,
+    focusMinutes: session?.cycleMinutes || row2.cycleMinutes ? void 0 : session?.workMinutes ?? row2.focusMinutes,
+    customBreakMinutes: session?.customBreakMinutes ?? row2.customBreakMinutes
+  });
+  const wiki2 = notes.map((n) => "[[" + n.path + (n.label && n.path !== n.label ? "|" + n.label : "") + "]]").join(" ");
+  const line = wiki2 ? text.replace(/^- /, () => "- " + wiki2 + " ") : text;
+  return row2.members === void 0 ? line : withMembers(line, row2.sessionId, row2.members, row2.locked, row2.continuous, row2.pauseMode, row2.actualWorkSeconds, row2.cycleAttributions);
+}
+function replaceSessionRows(binding, records, sessions, replacements) {
+  const lines = binding.source.split(/\r?\n/), byId = new Map(sessions.map((s) => [s.id, s]));
+  const groups = /* @__PURE__ */ new Map();
+  for (const row2 of records) {
+    if (!groups.has(row2.sourceRow)) groups.set(row2.sourceRow, []);
+    groups.get(row2.sourceRow).push(row2);
+  }
+  const legacy = records.some((r) => r.legacy);
+  for (const [index, group] of [...groups].reverse()) {
+    if (!legacy && !group.some((r) => replacements.has(r.sessionId))) continue;
+    if (!Number.isInteger(index) || group.some((r) => !r.planned || r.conflict)) throw Error("La riga contiene una registrazione o un conflitto da risolvere nella daily.");
+    let count = 1;
+    if (group.some((r) => r.sessionNumber)) while (/^\s+-\s*\d/.test(lines[index + count] || "")) count++;
+    lines.splice(index, count, ...group.flatMap((r) => replacements.get(r.sessionId) ?? [sessionLine(r, byId.get(r.sessionId), binding.date)]));
+  }
+  return lines.join("\n");
+}
+function liveTask(plugin, note) {
+  const t = plugin.taskSync.resolve(note);
+  return t && plugin.taskSync.files.get(t.path)?.find((task) => task.id === t.id && !task.error);
+}
+function assertCompatible(plugin, row2, members, task) {
+  const norm2 = (s) => s?.trim().toLowerCase();
+  const sameFile = members.some((m) => taskTarget(m)?.path === task.path) || row2.linkedNotes?.[0]?.path?.split("#")[0]?.replace(/(?:\.md)?$/i, ".md") === task.path;
+  const explicit = norm2(task.area), area = norm2(row2.area);
+  if (explicit && explicit !== area || members.some((m) => {
+    const other = liveTask(plugin, m);
+    return other?.area && norm2(other.area) !== area;
+  }))
+    throw Error("Conflitto di area. Verifica le aree esplicite delle task e della sessione.");
+  if (!sameFile && !plugin.taskSync.areas(task).some((a) => norm2(a.name) === area))
+    throw Error("Le task devono condividere l\u2019area o il file.");
+}
+function memberEdit(daily, id, expected, mutate, guard = () => {
+}) {
+  return daily.queue(async () => {
+    guard();
+    const b = daily.bindings[id], p = daily.plugin;
+    if (!b || expected !== void 0 && b.source !== expected) throw Error("La daily \xE8 cambiata. Riapri la sessione.");
+    const ctx = await daily.context(b.path);
+    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
+    const records = dayRecords(p, id), sessions = p.state.sessions, byId = new Map(sessions.map((s) => [s.id, s]));
+    const edits = /* @__PURE__ */ new Map();
+    const update = (key4, fn) => {
+      const row2 = records.find((r) => r.sessionId === key4), s = byId.get(key4);
+      if (!row2 || !editable(row2, s)) throw Error("La sessione \xE8 iniziata o non \xE8 pi\xF9 disponibile.");
+      const draft = { ...row2, members: membersOf(row2).map((m) => ({ ...m })), linkedNotes: [...row2.linkedNotes || []] };
+      if (taskTarget(draft.linkedNotes[0])) draft.linkedNotes.shift();
+      fn(draft);
+      if (draft.continuous || draft.members.length > 1 || draft.members.some((m) => m.noBreak)) {
+        for (const m of draft.members) {
+          if (m.seconds == null) {
+            const t = liveTask(p, m);
+            if (t) {
+              m.seconds = taskWorkSeconds(t);
+              m.noBreak = t.noBreak === true;
+            }
+          }
+        }
+        draft.continuous = (draft.members.length > 1 || draft.members.some((m) => m.noBreak)) && draft.members.every((m) => m.seconds != null);
+      }
+      validateSequence(draft, Math.round(row2.minutes * 60), p.state.defaults);
+      edits.set(key4, [sessionLine(draft, s, b.date)]);
+    };
+    mutate(update);
+    const source = replaceSessionRows(b, records, sessions, edits);
+    if (source === b.source) return;
+    const plan = prepareDailyPlan({ source, date: b.date, blockId: id, state: p.state, previousSource: b.source, protectedBlockIds: daily.protectedBlocks(id) });
+    if (plan.records.length !== records.length) throw Error("Numero di sessioni cambiato durante l\u2019associazione.");
+    guard();
+    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true });
+  });
+}
+function prospectiveParts(row2, session, from, to) {
+  const { start, end } = sessionBounds(session);
+  if (!(from > +start && to > from && to <= +end)) throw Error("Limiti della prossima sessione non validi.");
+  const bounds = [+start, from, to, ...to < +end ? [+end] : []];
+  const lengths = bounds.slice(1).map((b, i) => (b - bounds[i]) / 1e3);
+  if (lengths.some((n) => !Number.isSafeInteger(n) || n <= 0 || row2.canonical && n % 60 !== 0))
+    throw Error("La fascia non \xE8 divisibile con la precisione della daily.");
+  const portions = distributeParts(row2, lengths);
+  const links = (row2.linkedNotes || []).filter((n) => !taskTarget(n));
+  return lengths.map((seconds, i) => ({ from: bounds[i], to: bounds[i + 1], minutes: seconds / 60, members: portions[i], linkedNotes: links }));
+}
+var uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+function editProspectiveMembers(daily, id, expected, key4, from, to, mutate, guard = () => {
+}) {
+  return daily.queue(async () => {
+    guard();
+    const p = daily.plugin, b = daily.bindings[id];
+    if (!b || b.source !== expected) throw Error("La daily \xE8 cambiata.");
+    const ctx = await daily.context(b.path);
+    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
+    const records = dayRecords(p, id), sessions = p.state.sessions;
+    const row2 = records.find((r) => r.sessionId === key4), session = sessions.find((s) => s.id === key4);
+    if (!row2?.planned || row2.locked || row2.conflict || !session || session.finished || session.paused || from <= Date.now())
+      throw Error("La parte successiva non \xE8 pi\xF9 modificabile.");
+    const parts = prospectiveParts(row2, session, from, to);
+    const ids = parts.map((_, i) => i ? uid() : key4);
+    const replacements = parts.map((part, i) => {
+      const draft = { ...row2, sessionId: ids[i], minutes: part.minutes, members: part.members, linkedNotes: part.linkedNotes, ...i ? { cycleAttributions: void 0, actualWorkSeconds: void 0 } : {} };
+      if (i === 1) {
+        mutate(draft);
+        if ((draft.members.length > 1 || draft.members.some((m) => m.noBreak)) && draft.members.every((m) => m.seconds != null)) draft.continuous = true;
+      }
+      validateSequence(draft, Math.round(part.minutes * 60), p.state.defaults);
+      const timing = {
+        ...session,
+        timerStartedAt: new Date(part.from).toISOString(),
+        timerEndsAt: new Date(part.to).toISOString(),
+        cycleMinutes: part.minutes,
+        workMinutes: part.minutes * 5 / 6,
+        customBreakMinutes: void 0
+      };
+      return sessionLine(draft, timing, b.date);
+    });
+    const source = replaceSessionRows(b, records, sessions, /* @__PURE__ */ new Map([[key4, replacements]]));
+    const plan = prepareDailyPlan({ source, date: b.date, blockId: id, state: p.state, previousSource: b.source, protectedBlockIds: daily.protectedBlocks(id) });
+    if (plan.records.length !== records.length + parts.length - 1) throw Error("La divisione modificherebbe il numero di sessioni.");
+    guard();
+    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true, split: { id: key4, partIds: ids } });
+  });
+}
+function replanSession(daily, id, expected, key4, { start, minutes: minutes3, immediate = false } = {}, guard = () => {
+}) {
+  return daily.queue(async () => {
+    guard();
+    const p = daily.plugin, b = daily.bindings[id];
+    if (!b || b.source !== expected) throw Error("La daily \xE8 cambiata. Riapri la sessione.");
+    const ctx = await daily.context(b.path);
+    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
+    const records = dayRecords(p, id), sessions = p.state.sessions, session = sessions.find((s) => s.id === key4), row2 = records.find((r) => r.sessionId === key4);
+    if (!row2?.canonical || row2.locked || !editable(row2, session)) throw Error("Scegli una sessione canonica futura o senza orario.");
+    if (immediate && (p.active?.() || b.date !== localDateString())) throw Error("Puoi avviare subito soltanto una sessione libera di oggi, senza altri timer in corso.");
+    const at = immediate ? /* @__PURE__ */ new Date() : start === null ? null : new Date(start);
+    if (at && (!Number.isFinite(+at) || !immediate && +at <= Date.now())) throw Error("Indica un orario futuro valido.");
+    const duration2 = minutes3 ?? row2.minutes;
+    if (!Number.isSafeInteger(duration2) || duration2 < 1 || duration2 > 1440) throw Error("Indica una durata in minuti interi positivi.");
+    const draft = { ...row2, minutes: duration2, cycleMinutes: duration2 };
+    validateSequence(draft, duration2 * 60, p.state.defaults);
+    const line = canonicalSessionLine(draft, null, b.date, at);
+    const source = replaceSessionRows(b, records, sessions, /* @__PURE__ */ new Map([[key4, [line]]]));
+    const plan = prepareDailyPlan({ source, date: b.date, blockId: id, state: p.state, previousSource: b.source, protectedBlockIds: daily.protectedBlocks(id) });
+    if (plan.records.length !== records.length) throw Error("La modifica cambierebbe il numero delle sessioni.");
+    const budget = plan.budgets?.find((x) => x.areaId === row2.areaId), old = b.budgets?.find((x) => x.areaId === row2.areaId);
+    if (budget && budget.assigned > budget.seconds && budget.assigned > (old?.assigned ?? 0)) throw Error("Budget dell\u2019area insufficiente.");
+    guard();
+    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true });
+  });
+}
+
+// obsidian/break-task-policy.js
+function nextBreakTarget(sessions, phase, active) {
+  if (phase?.kind !== "break") return null;
+  const boundary = +phase.end;
+  if (active && boundary < +sessionBounds(active).end) {
+    if (!active.noteBlockId || active.finished || active.paused) return null;
+    const work = getPhase(active, new Date(boundary));
+    if (work.kind !== "work" || +work.end <= boundary) return null;
+    const end = +sessionBounds(active).end;
+    const following = +work.end < end ? getPhase(active, work.end) : null;
+    const until = following?.kind === "break" ? +following.end : +work.end;
+    return { ...active, timerStartedAt: new Date(boundary).toISOString(), timerEndsAt: new Date(until).toISOString(), internalBoundary: boundary };
+  }
+  return sessions.filter((s) => !s.finished && !s.paused && !s.dailyRetired && !s.manualSuperseded && s.noteBlockId && +sessionBounds(s).start >= boundary).sort((a, b) => +sessionBounds(a).start - +sessionBounds(b).start)[0] || null;
+}
+var visible = (line) => String(line || "").replace(/<!--.*?-->|(\x60+).*?\1/g, " ");
+function tasksDates(line) {
+  const text = visible(line);
+  const date = (emoji, field) => new RegExp(emoji + "\\s*(\\d{4}-\\d{2}-\\d{2})", "u").exec(text)?.[1] || new RegExp("(?:\\[|\\()" + field + "::\\s*(\\d{4}-\\d{2}-\\d{2})(?:\\]|\\))", "iu").exec(text)?.[1];
+  return { start: date("\u{1F6EB}", "start"), scheduled: date("\u23F3", "scheduled"), due: date("\u{1F4C5}", "due") };
+}
+function eligibleBreakTask(task, day, dependencies, { includeUndated = false } = {}) {
+  if (!task || task.error || !(task.actionable ?? (!task.done && /^\s*(?:[-*+]|\d+[.)])\s+\[[ \/]\]\s+/u.test(task.line || "")))) return false;
+  const { start, scheduled, due } = task.dates || tasksDates(task.line);
+  if (start && start > day || scheduled && scheduled > day) return false;
+  if (!includeUndated && !start && !scheduled && !due) return false;
+  return (task.depends || []).every((id) => dependencies.get(id) === true);
+}
+function breakTaskCandidates(tasks, session, dependencies, options = {}) {
+  const day = localDateString(sessionBounds(session).start), capacity = options.capacity ?? Math.round((+sessionBounds(session).end - +sessionBounds(session).start) / 1e3);
+  return tasks.filter((t) => eligibleBreakTask(t, day, dependencies, options) && (!options.compatible || options.compatible(t))).map((t) => {
+    const residual = t.unestimated ? null : Math.max(0, Number(options.remaining?.(t) ?? t.count * (t.seconds ?? t.minutes * 60)) || 0);
+    return { ...t, residual, fits: residual !== null && residual > 0 && residual <= capacity, dates: t.dates || tasksDates(t.line) };
+  }).sort((a, b) => (b.priority ?? 2) - (a.priority ?? 2) || (a.dates.due || "9999").localeCompare(b.dates.due || "9999") || Number(b.fits) - Number(a.fits) || (a.residual ?? Infinity) - (b.residual ?? Infinity) || a.path.localeCompare(b.path) || a.index - b.index);
+}
+function dependencyIndex(documents) {
+  const result = /* @__PURE__ */ new Map(), duplicates = /* @__PURE__ */ new Set();
+  for (const markdown2 of documents) {
+    let fence = null, frontmatter = false;
+    for (const [i, line] of String(markdown2).split(/\r?\n/).entries()) {
+      if (i === 0 && line.trim() === "---") {
+        frontmatter = true;
+        continue;
+      }
+      if (frontmatter) {
+        if (/^(?:---|\.\.\.)\s*$/.test(line)) frontmatter = false;
+        continue;
+      }
+      const marker2 = /^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
+      if (fence) {
+        if (marker2 && marker2[1][0] === fence[0] && marker2[1].length >= fence.length && !marker2[2].trim()) fence = null;
+        continue;
+      }
+      if (marker2) {
+        fence = marker2[1];
+        continue;
+      }
+      const match = /^\s*(?:[-*+]|\d+[.)])\s+\[([^\]])\]\s+/.exec(line);
+      if (!match) continue;
+      const id = /🆔\s*([\w-]+)/u.exec(visible(line))?.[1] || /(?:\[|\()id::\s*([\w-]+)/iu.exec(visible(line))?.[1];
+      if (!id) continue;
+      if (result.has(id)) duplicates.add(id);
+      result.set(id, /[xX-]/.test(match[1]));
+    }
+  }
+  for (const id of duplicates) result.set(id, false);
+  return result;
+}
+var terminalStatus = (type) => ["DONE", "CANCELLED", "NON_TASK"].includes(type);
+var actionableStatus = (type) => ["TODO", "IN_PROGRESS"].includes(type);
+function tasksSnapshot(plugin) {
+  const tasksPlugin = plugin.app.plugins?.getPlugin?.("obsidian-tasks") || plugin.app.plugins?.plugins?.["obsidian-tasks"];
+  if (!tasksPlugin) return null;
+  try {
+    const list = typeof tasksPlugin.getTasks === "function" ? tasksPlugin.getTasks() : tasksPlugin.apiV1?.queryTasks?.("");
+    if (!Array.isArray(list)) return [];
+    return list;
+  } catch {
+    return [];
+  }
+}
+function semanticTasks(list, documents, tasks) {
+  const byLine = /* @__PURE__ */ new Map(), deps = /* @__PURE__ */ new Map(), duplicates = /* @__PURE__ */ new Set();
+  const date = (v) => {
+    const s = v?.formatAsDate?.() || v?.format?.("YYYY-MM-DD");
+    return /^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s : void 0;
+  };
+  for (const t of list) {
+    const path = t.path, index = t.lineNumber, line = documents.get(path)?.[index];
+    if (line !== t.originalMarkdown) continue;
+    const status = t.status?.type;
+    byLine.set(path + "\0" + index, { actionable: actionableStatus(status), dates: { start: date(t.start || t.startDate), scheduled: date(t.scheduled || t.scheduledDate), due: date(t.due || t.dueDate) }, depends: [...t.dependsOn || []] });
+    if (t.id) {
+      if (deps.has(t.id)) duplicates.add(t.id);
+      deps.set(t.id, terminalStatus(status));
+    }
+  }
+  for (const id of duplicates) deps.set(id, false);
+  return { tasks: tasks.flatMap((t) => {
+    const entry = byLine.get(t.path + "\0" + t.index);
+    return entry ? [{ ...t, ...entry }] : [];
+  }), deps };
+}
+
+// obsidian/heading-associations.js
+var norm = (s) => s.trim().replace(/\s+#+\s*$/, "").normalize("NFC").toLowerCase();
+function headingRange(markdown2, heading) {
+  const lines = markdown2.split(/\r?\n/), headers = [];
+  let fence = null, yaml = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (i === 0 && line.trim() === "---") {
+      yaml = true;
+      continue;
+    }
+    if (yaml) {
+      if (/^(?:---|\.\.\.)\s*$/.test(line)) yaml = false;
+      continue;
+    }
+    const marker2 = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker2 && marker2[1][0] === fence[0] && marker2[1].length >= fence.length && !marker2[2].trim()) fence = null;
+      continue;
+    }
+    if (marker2) {
+      fence = marker2[1];
+      continue;
+    }
+    const atx = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/.exec(line);
+    if (atx) {
+      headers.push({ line: i, from: i + 1, level: atx[1].length, title: norm(atx[2]) });
+      continue;
+    }
+    if (line.trim() && !/^\s*[-*+>]/.test(line) && /^ {0,3}(?:=+|-+)\s*$/.test(lines[i + 1] || "")) {
+      headers.push({ line: i, from: i + 2, level: lines[i + 1].trim()[0] === "=" ? 1 : 2, title: norm(line) });
+      i++;
+    }
+  }
+  const matches = headers.filter((h2) => h2.title === norm(heading));
+  if (matches.length !== 1) throw Error(matches.length ? "Heading ambiguo: " + heading : "Heading non trovato: " + heading);
+  const h = matches[0];
+  return { from: h.from, to: headers.find((n) => n.line > h.line && n.level <= h.level)?.line ?? lines.length };
+}
+function headingTasks(markdown2, heading) {
+  const { from, to } = headingRange(markdown2, heading);
+  return fileTasks(markdown2).filter((t) => t.index >= from && t.index < to && !t.error);
+}
+function headingRef(note) {
+  const i = note.path.indexOf("#");
+  return i >= 0 && !note.path.slice(i + 1).startsWith("^") ? { path: note.path.slice(0, i), heading: note.path.slice(i + 1) } : null;
+}
+async function materializeHeadings(daily, plan, context) {
+  const p = daily.plugin, sync = p.taskSync;
+  if (!sync || !plan.records || plan.date < localDateString()) return plan.source;
+  const byId = new Map(plan.sessions.map((s) => [s.id, s]));
+  const rows = plan.records.filter((r) => r.canonical && r.planned && !r.locked && !r.conflict && r.members === void 0 && r.linkedNotes?.some(headingRef) && (!r.start || byId.has(r.sessionId) && +sessionBounds(byId.get(r.sessionId)).start > Date.now()));
+  if (!rows.length) return plan.source;
+  const docs = /* @__PURE__ */ new Map();
+  for (const file of p.app.vault.getMarkdownFiles()) docs.set(file.path, await daily.readMarkdown(file));
+  const native = tasksSnapshot(p), lineMap = new Map([...docs].map(([path, text]) => [path, text.split(/\r?\n/)]));
+  const deps = native === null ? dependencyIndex(docs.values()) : semanticTasks(native, lineMap, []).deps;
+  const lines = plan.source.split(/\r?\n/);
+  for (const r of rows) {
+    const found = [], seen = /* @__PURE__ */ new Set();
+    for (const note of r.linkedNotes) {
+      const ref2 = headingRef(note);
+      if (!ref2) continue;
+      const file = p.app.metadataCache?.getFirstLinkpathDest?.(ref2.path, context.file.path) || p.app.vault.getAbstractFileByPath(ref2.path) || p.app.vault.getAbstractFileByPath(ref2.path + ".md");
+      if (!file || !docs.has(file.path)) throw Error("Nota del riferimento non trovata: " + ref2.path);
+      let tasks = headingTasks(docs.get(file.path), ref2.heading).map((t) => ({ ...t, path: file.path }));
+      if (native !== null) tasks = semanticTasks(native, lineMap, tasks).tasks;
+      for (const t of tasks) {
+        const key4 = t.path + "#" + (t.id || t.index);
+        if (seen.has(key4) || !eligibleBreakTask(t, r.date, deps, { includeUndated: true }) || t.area && t.area.toLowerCase() !== r.area.toLowerCase()) continue;
+        const seconds = taskWorkSeconds(t);
+        if (!seconds) continue;
+        seen.add(key4);
+        found.push({ ...t, workSeconds: seconds });
+      }
+    }
+    if (!found.length) continue;
+    const draft = { ...r, continuous: true, members: found.map((t) => ({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: t.workSeconds })) };
+    validateSequence(draft, Math.round(r.minutes * 60), p.state.defaults);
+    draft.members = [];
+    for (const t of found) {
+      const file = p.app.vault.getAbstractFileByPath(t.path), current = await daily.readMarkdown(file);
+      const live = sync.index(t.path, current).find((n) => n.index === t.index && n.line === t.line);
+      if (!live) throw Error("Una task dell\u2019heading \xE8 cambiata. Riapri la daily.");
+      const identified = await sync.identify({ ...live, actionable: t.actionable });
+      draft.members.push({ ...taskNote(identified), seconds: t.workSeconds });
+    }
+    lines[r.sourceRow] = canonicalSessionLine(draft, byId.get(r.sessionId), plan.date);
+  }
+  return lines.join("\n");
+}
+
+// obsidian/break-attribution.js
+function target(p, active, phase) {
+  const s = p.state.sessions.find((x) => x.id === active?.id);
+  if (!s || s.finished || s.paused || phase?.kind !== "break" || Date.now() >= +phase.end) throw Error("La pausa \xE8 terminata.");
+  const live = getPhase(s, /* @__PURE__ */ new Date());
+  const bounds = sessionBounds(s);
+  if (live.kind !== "break" || +live.start !== +phase.start || +live.end !== +phase.end) throw Error("La pausa \xE8 cambiata.");
+  const internal = +phase.end !== +bounds.end;
+  const id = s.noteBlockId, b = p.daily.bindings[id], row2 = p.state.history.find((r) => r.registerBlock === id && r.sessionId === s.id);
+  if (!b || !row2?.planned || row2.locked || row2.conflict) throw Error("Attribuzione disponibile per una sessione della daily non bloccata.");
+  const raw = b.source.split(/\r?\n/)[row2.sourceRow] || "";
+  if (!row2.canonical && !/^\s*-\s*@\d/.test(raw)) throw Error("Questa sintassi storica non consente l\u2019attribuzione per ciclo.");
+  const cycleMode = internal || !row2.canonical || row2.cycleAttributions !== void 0 || +getPhase(s, bounds.start).end < +phase.start;
+  const cycleEnd = +phase.start, saved = row2.cycleAttributions?.find((c) => c.end === cycleEnd);
+  const observed = observedCycle(s, cycleEnd);
+  const work = cycleMode ? saved?.work ?? observed.work : Math.min(Math.round(row2.minutes * 60), Math.max(0, Math.floor(s.actualSeconds || 0)));
+  if (!work) throw Error("Nessun tempo di lavoro effettivo registrato.");
+  return { session: s, row: row2, id, source: b.source, work, cycleMode, cycleEnd, saved, observed };
+}
+function attributionSnapshot(p, active, phase) {
+  p.record?.();
+  const result = target(p, active, phase), { row: row2, session, work } = result;
+  const members = result.cycleMode ? (result.saved?.tasks ?? result.observed.tasks).map((t) => ({ ...t, actualSeconds: t.seconds })) : row2.actualWorkSeconds !== void 0 ? row2.members || [] : row2.continuous ? sequenceSnapshot(session, row2.members || [], work) : [];
+  const links = result.cycleMode && result.saved ? result.saved.note ? [result.saved.note] : [] : row2.linkedNotes || [];
+  return { ...result, members, links };
+}
+var key2 = (t) => t.path + "#" + (t.id ? "^" + t.id : "line-" + t.index);
+function guardFor(phase, alive) {
+  return () => {
+    if (!alive() || Date.now() >= +phase.end) throw Error("La pausa \xE8 terminata.");
+  };
+}
+async function resolveNote(p, source, input) {
+  const value = input.trim().replace(/^\[\[|\]\]$/g, "");
+  if (!value) return [];
+  const [ref2, alias] = value.split("|");
+  if (/[\[\]\r\n]/.test(value) || value.split("|").length > 2) throw Error("Riferimento non valido.");
+  const at = ref2.indexOf("#"), path = at < 0 ? ref2 : ref2.slice(0, at), heading = at < 0 ? "" : ref2.slice(at + 1);
+  const file = p.app.metadataCache?.getFirstLinkpathDest?.(path, source) || p.app.vault.getAbstractFileByPath(path) || p.app.vault.getAbstractFileByPath(path + ".md");
+  if (file?.extension !== "md") throw Error("Nota non trovata: " + path);
+  if (at >= 0) {
+    if (!heading || heading.startsWith("^")) throw Error("Indica un heading della nota.");
+    headingRange(await p.daily.readMarkdown(file), heading);
+  }
+  const title2 = p.app.metadataCache?.getFileCache(file)?.frontmatter?.title;
+  return [{ path: file.path + (heading ? "#" + heading : ""), label: alias || [typeof title2 === "string" && title2.trim() ? title2 : file.basename, heading].filter(Boolean).join(" \xB7 ") }];
+}
+async function saveBreakAttribution(p, active, phase, initial, selection, alive = () => true) {
+  const guard = guardFor(phase, alive);
+  guard();
+  p.record?.();
+  const fresh = target(p, active, phase);
+  if (fresh.id !== initial.id || fresh.row.sessionId !== initial.row.sessionId || fresh.source !== initial.source || fresh.work !== initial.work) throw Error("Il consuntivo \xE8 cambiato. Riapri il pannello.");
+  const b = p.daily.bindings[fresh.id], work = fresh.work;
+  const links = selection.note === void 0 ? fresh.cycleMode && fresh.saved ? fresh.saved.note ? [fresh.saved.note] : [] : fresh.row.linkedNotes || [] : await resolveNote(p, b.path, selection.note);
+  if (links.length > 1) throw Error("Scegli un solo riferimento di nota per il tempo residuo.");
+  const entries = selection.tasks || [], seen = /* @__PURE__ */ new Set();
+  let sum = 0;
+  for (const entry of entries) {
+    if (!Number.isSafeInteger(entry.seconds) || entry.seconds <= 0) throw Error("Indica una durata effettiva positiva in secondi.");
+    const id = entry.member?.path || key2(entry.task);
+    if (seen.has(id)) throw Error("Task duplicata.");
+    seen.add(id);
+    sum += entry.seconds;
+  }
+  if (sum > work) throw Error("Il tempo attribuito supera il lavoro effettivo registrato.");
+  const members = [];
+  for (const entry of entries) {
+    guard();
+    let note;
+    if (entry.member) {
+      const old = [...fresh.row.members || [], ...fresh.saved?.tasks || [], ...fresh.observed.tasks].find((m) => m.path === entry.member.path);
+      if (!old) throw Error("Associazione modificata. Riapri il pannello.");
+      note = { path: old.path, label: old.label };
+    } else {
+      const t = (await p.taskSync.refreshTask(entry.task)).task;
+      if (t.line !== entry.task.line) throw Error("La task \xE8 cambiata. Riapri il pannello.");
+      if (t.area && t.area.toLowerCase() !== fresh.row.area.toLowerCase()) throw Error("La task appartiene a un\u2019altra area.");
+      const identified = await p.taskSync.identify({ ...t, actionable: true });
+      const n = taskNote(identified);
+      note = { path: n.path, label: n.label };
+    }
+    members.push({ ...note, seconds: entry.seconds, actualSeconds: entry.seconds });
+  }
+  guard();
+  return p.daily.queue(async () => {
+    guard();
+    const current = target(p, active, phase), binding = p.daily.bindings[current.id];
+    if (current.source !== initial.source || current.work !== work) throw Error("Il consuntivo \xE8 cambiato. Riapri il pannello.");
+    const ctx = await p.daily.context(binding.path);
+    if (ctx?.block.source !== binding.source) throw Error("La daily \xE8 cambiata.");
+    const rows = p.state.history.filter((r) => r.registerBlock === current.id), sessions = p.state.sessions;
+    let draft = { ...current.row, members, linkedNotes: links, actualWorkSeconds: work };
+    let line;
+    if (current.cycleMode) {
+      const cycle = { end: current.cycleEnd, work, tasks: members.map((m) => ({ path: m.path, label: m.label, seconds: m.actualSeconds })), note: links[0] || null };
+      const cycles = [...(current.row.cycleAttributions || []).filter((c) => c.end !== cycle.end), cycle].sort((a, b2) => a.end - b2.end);
+      validateCycles(cycles, Math.floor(current.session.actualSeconds || 0));
+      draft = { ...current.row, members: membersOf(current.row), cycleAttributions: cycles };
+      const raw = binding.source.split(/\r?\n/)[draft.sourceRow];
+      const alone = rows.filter((r) => r.sourceRow === draft.sourceRow).length === 1;
+      if (!alone && !draft.canonical) throw Error("Riga storica condivisa non modificabile.");
+      line = alone ? withMembers(raw, draft.sessionId, draft.members, draft.locked, draft.continuous, draft.pauseMode, draft.actualWorkSeconds, cycles) : canonicalSessionLine(draft, current.session, binding.date);
+    } else {
+      recordedShares(draft, Math.round(draft.minutes * 60));
+      line = canonicalSessionLine(draft, current.session, binding.date);
+    }
+    const source = replaceSessionRows(binding, rows, sessions, /* @__PURE__ */ new Map([[draft.sessionId, [line]]]));
+    const plan = prepareDailyPlan({ source, date: binding.date, blockId: current.id, state: p.state, previousSource: binding.source, protectedBlockIds: p.daily.protectedBlocks(current.id) });
+    const replacement = plan.sessions.find((s) => s.id === current.session.id);
+    if (plan.records.length !== rows.length || !replacement || +sessionBounds(replacement).start !== +sessionBounds(current.session).start || +sessionBounds(replacement).end !== +sessionBounds(current.session).end || replacement.breakEnabled !== current.session.breakEnabled || replacement.workMinutes !== current.session.workMinutes || replacement.customBreakMinutes !== current.session.customBreakMinutes) throw Error("La modifica altererebbe la sessione o il timer.");
+    guard();
+    await p.daily.commit({ ...ctx, ...plan, originalSource: binding.source, preserveSource: true });
+  });
+}
+var el = (parent, tag, text) => {
+  const n = parent.ownerDocument.createElement(tag);
+  if (text !== void 0) n.textContent = text;
+  parent.appendChild(n);
+  return n;
+};
+async function mountBreakAttribution(p, container, active, phase, alive) {
+  const status = el(container, "p", "Verifica del consuntivo\u2026");
+  try {
+    let initial = attributionSnapshot(p, active, phase);
+    const choices = /* @__PURE__ */ new Map(), selected = /* @__PURE__ */ new Map();
+    for (const m of [...new Map([...initial.row.members || [], ...initial.members].map((m2) => [m2.path, m2])).values()]) {
+      const actual = initial.members.find((x) => x.path === m.path)?.actualSeconds ?? 0;
+      choices.set(m.path, { member: m, label: m.label, seconds: actual });
+      if (!initial.cycleMode || actual > 0) selected.set(m.path, { member: m, seconds: actual });
+    }
+    const tasks = [];
+    for (const file of p.app.vault.getMarkdownFiles()) {
+      if (!alive()) return;
+      const md = await p.daily.readMarkdown(file);
+      const title2 = p.app.metadataCache?.getFileCache(file)?.frontmatter?.title || file.basename;
+      for (const t of p.taskSync.index(file.path, md)) if (!t.error && (!t.area || t.area.toLowerCase() === initial.row.area.toLowerCase())) tasks.push({ task: t, label: t.title + " \xB7 " + title2 });
+    }
+    if (!alive()) return;
+    for (const t of tasks) {
+      const k = key2(t.task);
+      if (!choices.has(k)) choices.set(k, t);
+    }
+    status.textContent = (initial.cycleMode ? "Lavoro dall\u2019ultima pausa: " : "Lavoro registrato: ") + mmss(initial.work) + " \xB7 " + initial.row.area;
+    const note = el(container, "input");
+    note.type = "text";
+    note.setAttribute("aria-label", "Nota o heading di riferimento");
+    note.placeholder = "Nota#Heading (facoltativo)";
+    note.value = initial.links[0]?.path || "";
+    const originalNote = note.value;
+    el(container, "small", "Il riferimento riceve solo il tempo residuo; senza riferimento il residuo resta non attribuito. Le quote non rilevate richiedono una conferma esplicita.");
+    const search = el(container, "input");
+    search.type = "search";
+    search.placeholder = "Cerca task, anche completate";
+    search.setAttribute("aria-label", "Cerca task svolte");
+    const list = el(container, "div"), summary = el(container, "p"), save = el(container, "button", "Salva attribuzione");
+    save.type = "button";
+    const redraw = () => {
+      list.replaceChildren();
+      const q = search.value.toLowerCase();
+      const keys = [.../* @__PURE__ */ new Set([...selected.keys(), ...[...choices].filter(([, t]) => t.label.toLowerCase().includes(q)).slice(0, 30).map(([k]) => k)])];
+      for (const k of keys) {
+        const t = choices.get(k), row2 = el(list, "label"), check = el(row2, "input");
+        check.type = "checkbox";
+        check.checked = selected.has(k);
+        el(row2, "span", t.label);
+        const input = el(row2, "input");
+        input.type = "number";
+        input.min = "1";
+        input.max = String(initial.work);
+        input.step = "1";
+        input.placeholder = "secondi";
+        input.setAttribute("aria-label", "Secondi effettivi: " + t.label);
+        input.value = String(selected.get(k)?.seconds ?? t.seconds ?? "");
+        input.disabled = !check.checked;
+        check.addEventListener("change", () => {
+          if (check.checked) {
+            selected.set(k, { ...t, seconds: Number(input.value) || 0 });
+            input.disabled = false;
+          } else {
+            selected.delete(k);
+            input.disabled = true;
+          }
+          total();
+        });
+        input.addEventListener("input", () => {
+          if (selected.has(k)) selected.get(k).seconds = Number(input.value);
+          total();
+        });
+      }
+      total();
+    };
+    const total = () => {
+      const sum = [...selected.values()].reduce((n, t) => n + t.seconds, 0);
+      summary.textContent = "Attribuiti " + mmss(sum) + " / " + mmss(initial.work) + " \xB7 residuo " + mmss(Math.max(0, initial.work - sum)) + " \xB7 quote in secondi (60 s = 1 min)";
+      save.disabled = sum > initial.work || [...selected.values()].some((t) => !Number.isSafeInteger(t.seconds) || t.seconds <= 0);
+    };
+    search.addEventListener("input", redraw);
+    save.addEventListener("click", async () => {
+      if (!alive() || save.disabled) return;
+      save.disabled = true;
+      try {
+        await saveBreakAttribution(p, active, phase, initial, { note: note.value === originalNote ? void 0 : note.value, tasks: [...selected.values()] }, alive);
+        if (alive()) {
+          container.replaceChildren();
+          await mountBreakAttribution(p, container, active, phase, alive);
+        }
+      } catch (e) {
+        if (alive()) {
+          status.textContent = e.message;
+          total();
+        }
+      }
+    });
+    redraw();
+  } catch (e) {
+    if (alive()) status.textContent = e.message;
+  }
+}
+
 // obsidian/task-sync.js
+var import_obsidian = require("obsidian");
 var makeId = () => "tv-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2));
 var TaskSync = class {
   constructor(plugin) {
@@ -2404,12 +3270,12 @@ var TaskSync = class {
     return names?.size ? this.plugin.config.areas.filter((a) => names.has(a.name)) : this.plugin.config.areas;
   }
   resolve(note, source) {
-    const target2 = taskTarget(note);
-    if (!target2) return null;
-    if (!this.plugin.app.vault.getAbstractFileByPath(target2.path)) {
-      target2.path = this.plugin.app.metadataCache?.getFirstLinkpathDest?.(target2.path, source || "")?.path || target2.path;
+    const target3 = taskTarget(note);
+    if (!target3) return null;
+    if (!this.plugin.app.vault.getAbstractFileByPath(target3.path)) {
+      target3.path = this.plugin.app.metadataCache?.getFirstLinkpathDest?.(target3.path, source || "")?.path || target3.path;
     }
-    return target2;
+    return target3;
   }
   totals(path, area, day) {
     let seconds = 0;
@@ -2432,13 +3298,15 @@ var TaskSync = class {
       seen.add(r.sessionId);
       if (area && area !== r.area || day && day !== r.registerDay) continue;
       const s = byId.get(r.sessionId);
-      if (!r.planned || s && (s.finished || +sessionBounds(s).end <= now)) add(r, source, r.minutes * 60);
+      if (r.continuous || r.actualWorkSeconds !== void 0 || r.cycleAttributions !== void 0) {
+        if (r.completed) add(r, source, r.completedSeconds ?? Math.round(r.minutes * 60));
+      } else if (!r.planned || s && (s.finished || +sessionBounds(s).end <= now)) add(r, source, r.minutes * 60);
     }
     for (const s of sessions) {
       const source = this.daily.bindings[s.noteBlockId]?.path;
       if (!source || seen.has(s.id) || s.dailyRetired || s.manualSuperseded || area && area !== s.area || day && day !== s.date) continue;
       const { start, end } = sessionBounds(s);
-      if (s.finished || +end <= now) add(s, source, (+end - +start) / 1e3);
+      if (!s.continuous && (s.finished || +end <= now)) add(s, source, (+end - +start) / 1e3);
     }
     return seconds;
   }
@@ -2455,11 +3323,11 @@ var TaskSync = class {
         records.push(...legacyRecords(binding, this.plugin.config.areas, this.lastState.sessions.filter((s) => s.noteBlockId === id)));
       }
       for (const r of records) for (const m of (r.completed ? recordedShares(r, r.completedSeconds ?? Math.round(r.minutes * 60)) : splitCredit(Math.round(r.minutes * 60), membersOf(r))).shares) {
-        const ref = this.resolve(m, this.daily.bindings[r.registerBlock]?.path);
-        if (!ref || !r.registerBlock) continue;
-        const key3 = ref.path + "#" + ref.id;
-        if (!this.byTask.has(key3)) this.byTask.set(key3, []);
-        this.byTask.get(key3).push({ ...r, grossMinutes: r.minutes, minutes: m.share / 60 });
+        const ref2 = this.resolve(m, this.daily.bindings[r.registerBlock]?.path);
+        if (!ref2 || !r.registerBlock) continue;
+        const key4 = ref2.path + "#" + ref2.id;
+        if (!this.byTask.has(key4)) this.byTask.set(key4, []);
+        this.byTask.get(key4).push({ ...r, grossMinutes: r.minutes, minutes: m.share / 60 });
       }
       this.sessions = new Map(this.lastState.sessions.map((s) => [s.id, s]));
     }
@@ -2533,6 +3401,7 @@ var TaskSync = class {
         text = replaceDailyBlock(text, block2, lines.filter((_, i) => !remove.has(i)).join("\n"));
       }
       if (binding?.source.trim() && !isRegister(binding.source, this.plugin.config.areas) && requests.length) {
+        if (task.noBreak) throw Error("Usa un blocco giornaliero per aree per programmare task senza pausa.");
         const current = findDailyBlocks(text)[0];
         const extra = requests.map((r) => legacyRow(r.area, r.minutes, r.start, r.dayOffset, [r.note], r.minutes, void 0, void 0));
         return replaceDailyBlock(text, current, [current.source, ...extra].filter(Boolean).join("\n"));
@@ -2557,7 +3426,7 @@ var TaskSync = class {
       else if (compact2) clocks = [times[0]];
     }
     if (clocks.join() === task.times.join()) return;
-    const text = "\u231A\uFE0F" + task.count + "x" + task.minutes + "m" + (task.quota || "") + clocks.map((c) => " +" + c).join("");
+    const text = "\u231A\uFE0F" + task.count + "x" + task.minutes + "m" + (task.quota || "") + (task.noBreak ? "!" : "") + clocks.map((c) => " +" + c).join("");
     const token = [task.count + "x" + task.minutes + "m", ...clocks.map((c) => "+" + c)].join(",");
     await this.edit(task, (line) => markTask(line.slice(0, task.start) + text + line.slice(task.end), task.id, list[0]?.registerDay || task.day, token));
   }
@@ -2575,143 +3444,6 @@ var TaskSync = class {
 // obsidian/shared-ui.js
 var import_obsidian2 = require("obsidian");
 
-// obsidian/session-edit.js
-function dayRecords(plugin, id) {
-  const binding = plugin.daily.bindings[id];
-  if (!binding) return [];
-  return isRegister(binding.source, plugin.config.areas) ? plugin.state.history.filter((r) => r.registerBlock === id) : legacyRecords(binding, plugin.config.areas, plugin.state.sessions.filter((s) => s.noteBlockId === id));
-}
-function editable(row2, session, now = Date.now()) {
-  return row2.planned && !row2.conflict && !session?.finished && !session?.actualSeconds && (!row2.start || session && +sessionBounds(session).start > now);
-}
-function sessionLine(row2, session, date) {
-  if (row2.canonical) return canonicalSessionLine(row2, session, date);
-  const start = session ? sessionBounds(session).start : null;
-  const notes = row2.linkedNotes || [];
-  const text = unifiedAllocationRow({
-    area: row2.area,
-    minutes: row2.minutes,
-    id: "slot-" + row2.sessionId,
-    start: start && formatTime(start),
-    dayOffset: start && localDateString(start) !== date,
-    offsetMs: start && start.getSeconds() * 1e3 + start.getMilliseconds(),
-    cycleMinutes: session?.cycleMinutes ?? row2.cycleMinutes,
-    focusMinutes: session?.cycleMinutes || row2.cycleMinutes ? void 0 : session?.workMinutes ?? row2.focusMinutes,
-    customBreakMinutes: session?.customBreakMinutes ?? row2.customBreakMinutes
-  });
-  const wiki2 = notes.map((n) => "[[" + n.path + (n.label && n.path !== n.label ? "|" + n.label : "") + "]]").join(" ");
-  const line = wiki2 ? text.replace(/^- /, () => "- " + wiki2 + " ") : text;
-  return row2.members === void 0 ? line : withMembers(line, row2.sessionId, row2.members, row2.locked);
-}
-function replaceSessionRows(binding, records, sessions, replacements) {
-  const lines = binding.source.split(/\r?\n/), byId = new Map(sessions.map((s) => [s.id, s]));
-  const groups = /* @__PURE__ */ new Map();
-  for (const row2 of records) {
-    if (!groups.has(row2.sourceRow)) groups.set(row2.sourceRow, []);
-    groups.get(row2.sourceRow).push(row2);
-  }
-  const legacy = records.some((r) => r.legacy);
-  for (const [index, group] of [...groups].reverse()) {
-    if (!legacy && !group.some((r) => replacements.has(r.sessionId))) continue;
-    if (!Number.isInteger(index) || group.some((r) => !r.planned || r.conflict)) throw Error("La riga contiene una registrazione o un conflitto da risolvere nella daily.");
-    let count = 1;
-    if (group.some((r) => r.sessionNumber)) while (/^\s+-\s*\d/.test(lines[index + count] || "")) count++;
-    lines.splice(index, count, ...group.flatMap((r) => replacements.get(r.sessionId) ?? [sessionLine(r, byId.get(r.sessionId), binding.date)]));
-  }
-  return lines.join("\n");
-}
-function liveTask(plugin, note) {
-  const t = plugin.taskSync.resolve(note);
-  return t && plugin.taskSync.files.get(t.path)?.find((task) => task.id === t.id && !task.error);
-}
-function assertCompatible(plugin, row2, members, task) {
-  const norm = (s) => s?.trim().toLowerCase();
-  const sameFile = members.some((m) => taskTarget(m)?.path === task.path) || row2.linkedNotes?.[0]?.path?.split("#")[0]?.replace(/(?:\.md)?$/i, ".md") === task.path;
-  const explicit = norm(task.area), area = norm(row2.area);
-  if (explicit && explicit !== area || members.some((m) => {
-    const other = liveTask(plugin, m);
-    return other?.area && norm(other.area) !== area;
-  }))
-    throw Error("Conflitto di area. Verifica le aree esplicite delle task e della sessione.");
-  if (!sameFile && !plugin.taskSync.areas(task).some((a) => norm(a.name) === area))
-    throw Error("Le task devono condividere l\u2019area o il file.");
-}
-function memberEdit(daily, id, expected, mutate, guard = () => {
-}) {
-  return daily.queue(async () => {
-    guard();
-    const b = daily.bindings[id], p = daily.plugin;
-    if (!b || expected !== void 0 && b.source !== expected) throw Error("La daily \xE8 cambiata. Riapri la sessione.");
-    const ctx = await daily.context(b.path);
-    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
-    const records = dayRecords(p, id), sessions = p.state.sessions, byId = new Map(sessions.map((s) => [s.id, s]));
-    const edits = /* @__PURE__ */ new Map();
-    const update = (key3, fn) => {
-      const row2 = records.find((r) => r.sessionId === key3), s = byId.get(key3);
-      if (!row2 || !editable(row2, s)) throw Error("La sessione \xE8 iniziata o non \xE8 pi\xF9 disponibile.");
-      const draft = { ...row2, members: membersOf(row2).map((m) => ({ ...m })), linkedNotes: [...row2.linkedNotes || []] };
-      if (taskTarget(draft.linkedNotes[0])) draft.linkedNotes.shift();
-      fn(draft);
-      splitCredit(Math.round(row2.minutes * 60), draft.members);
-      edits.set(key3, [sessionLine(draft, s, b.date)]);
-    };
-    mutate(update);
-    const source = replaceSessionRows(b, records, sessions, edits);
-    if (source === b.source) return;
-    const plan = prepareDailyPlan({ source, date: b.date, blockId: id, state: p.state, previousSource: b.source, protectedBlockIds: daily.protectedBlocks(id) });
-    if (plan.records.length !== records.length) throw Error("Numero di sessioni cambiato durante l\u2019associazione.");
-    guard();
-    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true });
-  });
-}
-function prospectiveParts(row2, session, from, to) {
-  const { start, end } = sessionBounds(session);
-  if (!(from > +start && to > from && to <= +end)) throw Error("Limiti della prossima sessione non validi.");
-  const bounds = [+start, from, to, ...to < +end ? [+end] : []];
-  const lengths = bounds.slice(1).map((b, i) => (b - bounds[i]) / 1e3);
-  if (lengths.some((n) => !Number.isSafeInteger(n) || n <= 0 || row2.canonical && n % 60 !== 0))
-    throw Error("La fascia non \xE8 divisibile con la precisione della daily.");
-  const portions = distributeParts(row2, lengths);
-  const links = (row2.linkedNotes || []).filter((n) => !taskTarget(n));
-  return lengths.map((seconds, i) => ({ from: bounds[i], to: bounds[i + 1], minutes: seconds / 60, members: portions[i], linkedNotes: links }));
-}
-var uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-function editProspectiveMembers(daily, id, expected, key3, from, to, mutate, guard = () => {
-}) {
-  return daily.queue(async () => {
-    guard();
-    const p = daily.plugin, b = daily.bindings[id];
-    if (!b || b.source !== expected) throw Error("La daily \xE8 cambiata.");
-    const ctx = await daily.context(b.path);
-    if (ctx?.block.source !== b.source) throw Error("La daily \xE8 cambiata.");
-    const records = dayRecords(p, id), sessions = p.state.sessions;
-    const row2 = records.find((r) => r.sessionId === key3), session = sessions.find((s) => s.id === key3);
-    if (!row2?.planned || row2.locked || row2.conflict || !session || session.finished || session.paused || from <= Date.now())
-      throw Error("La parte successiva non \xE8 pi\xF9 modificabile.");
-    const parts = prospectiveParts(row2, session, from, to);
-    const ids = parts.map((_, i) => i ? uid() : key3);
-    const replacements = parts.map((part, i) => {
-      const draft = { ...row2, sessionId: ids[i], minutes: part.minutes, members: part.members, linkedNotes: part.linkedNotes };
-      if (i === 1) mutate(draft);
-      splitCredit(Math.round(part.minutes * 60), draft.members);
-      const timing = {
-        ...session,
-        timerStartedAt: new Date(part.from).toISOString(),
-        timerEndsAt: new Date(part.to).toISOString(),
-        cycleMinutes: part.minutes,
-        workMinutes: part.minutes * 5 / 6,
-        customBreakMinutes: void 0
-      };
-      return sessionLine(draft, timing, b.date);
-    });
-    const source = replaceSessionRows(b, records, sessions, /* @__PURE__ */ new Map([[key3, replacements]]));
-    const plan = prepareDailyPlan({ source, date: b.date, blockId: id, state: p.state, previousSource: b.source, protectedBlockIds: daily.protectedBlocks(id) });
-    if (plan.records.length !== records.length + parts.length - 1) throw Error("La divisione modificherebbe il numero di sessioni.");
-    guard();
-    await daily.commit({ ...ctx, ...plan, originalSource: b.source, preserveSource: true, split: { id: key3, partIds: ids } });
-  });
-}
-
 // obsidian/alternate.js
 function activity2(row2) {
   return ["@" + (row2.area || row2.title || row2.areaId)];
@@ -2723,10 +3455,10 @@ function mustPrecede(a, b) {
   return intersection(a.ids, b.deps);
 }
 function advance(streak, item) {
-  return new Map(item.keys.map((key3) => [key3, (streak.get(key3) || 0) + item.ms]));
+  return new Map(item.keys.map((key4) => [key4, (streak.get(key4) || 0) + item.ms]));
 }
 function over(streak, item, limit) {
-  return Math.max(0, ...item.keys.map((key3) => Math.min(item.ms, (streak.get(key3) || 0) + item.ms - limit)));
+  return Math.max(0, ...item.keys.map((key4) => Math.min(item.ms, (streak.get(key4) || 0) + item.ms - limit)));
 }
 function rank(streak, item, limit) {
   return over(streak, item, limit);
@@ -2928,8 +3660,8 @@ function applyOrder(daily, proposal, undo = false) {
 }
 
 // obsidian/shared-ui.js
-function action(el2, label, fn) {
-  const button2 = el2.createEl("button", { text: label, attr: { type: "button" } });
+function action(el3, label, fn) {
+  const button2 = el3.createEl("button", { text: label, attr: { type: "button" } });
   button2.onclick = async () => {
     button2.disabled = true;
     try {
@@ -2954,19 +3686,22 @@ function sessionOptions(p, task, day) {
       } catch {
         continue;
       }
-      const capacity = splitCredit(Math.round(row2.minutes * 60), members).capacity;
-      rows.push({ row: row2, capacity, fits: capacity >= (task.seconds ?? 1), id, source: b.source });
+      const capacity = validateSequence(row2, Math.round(row2.minutes * 60), p.state.defaults).capacity;
+      rows.push({ row: row2, capacity, fits: capacity >= ((row2.continuous || members.length ? taskWorkSeconds(task) : task.noBreak ? taskUnitSeconds(task) : task.seconds) ?? 1), id, source: b.source });
     }
   }
   return rows.sort((a, b) => Number(b.fits) - Number(a.fits) || Number(b.capacity > 0) - Number(a.capacity > 0) || (a.row.start || "99").localeCompare(b.row.start || "99"));
 }
-async function addTasks(p, id, key3, tasks, expected, origin) {
-  const current = dayRecords(p, id).find((row2) => row2.sessionId === key3);
+async function addTasks(p, id, key4, tasks, expected, origin) {
+  const current = dayRecords(p, id).find((row2) => row2.sessionId === key4);
   if (!current) throw Error("Sessione non disponibile.");
   const selected = membersOf(current).slice();
+  const multiple = selected.length + tasks.length > 1;
+  const composite = current.continuous || multiple || tasks.some((t) => t.noBreak);
+  const secondsFor = (t) => multiple ? taskWorkSeconds(t) : t.noBreak ? taskUnitSeconds(t) : composite ? taskWorkSeconds(t) : t.seconds;
   for (const t of tasks) {
     assertCompatible(p, current, selected, t);
-    selected.push({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: t.seconds });
+    selected.push({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: secondsFor(t) });
   }
   if (!origin) {
     try {
@@ -2974,12 +3709,12 @@ async function addTasks(p, id, key3, tasks, expected, origin) {
     } catch (error) {
       if (!error.message.startsWith("Capacit\xE0 insufficiente")) throw error;
       const candidate = dayRecords(p, id).find((row2) => {
-        if (row2.sessionId === key3 || !editable(row2, p.state.sessions.find((s) => s.id === row2.sessionId))) return false;
+        if (row2.sessionId === key4 || !editable(row2, p.state.sessions.find((s) => s.id === row2.sessionId))) return false;
         const members = [...membersOf(row2)];
         try {
           for (const t of tasks) {
             assertCompatible(p, row2, members, t);
-            members.push({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: t.seconds });
+            members.push({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: row2.continuous || members.length + tasks.length > 1 ? taskWorkSeconds(t) : t.seconds });
           }
           splitCredit(Math.round(row2.minutes * 60), members);
           return true;
@@ -2999,10 +3734,10 @@ async function addTasks(p, id, key3, tasks, expected, origin) {
       if (index < 0) throw Error("Associazione cambiata.");
       [moving] = draft.members.splice(index, 1);
     });
-    update(key3, (draft) => {
+    update(key4, (draft) => {
       for (const task of pending) {
         assertCompatible(p, draft, draft.members, task);
-        draft.members.push(moving || { ...taskNote(task), seconds: task.seconds });
+        draft.members.push(moving || { ...taskNote(task), seconds: secondsFor(task), ...task.noBreak && !multiple && task.count > 1 ? { portion: true } : {} });
       }
     });
   });
@@ -3025,11 +3760,11 @@ function chooseTasks(p, id, row2, expected) {
   const modal = new import_obsidian2.Modal(p.app);
   modal.onClose = () => modal.contentEl.empty();
   modal.onOpen = () => {
-    const el2 = modal.contentEl;
-    el2.createEl("h3", { text: "Aggiungi task \xB7 " + row2.area });
+    const el3 = modal.contentEl;
+    el3.createEl("h3", { text: "Aggiungi task \xB7 " + row2.area });
     const selected = /* @__PURE__ */ new Set(), existing = membersOf(row2);
-    const search = el2.createEl("input", { attr: { type: "search", placeholder: "Cerca task o file" } });
-    const list = el2.createDiv();
+    const search = el3.createEl("input", { attr: { type: "search", placeholder: "Cerca task o file" } });
+    const list = el3.createDiv();
     function show() {
       list.empty();
       for (const tasks of p.taskSync.files.values()) for (const t of tasks) {
@@ -3043,7 +3778,7 @@ function chooseTasks(p, id, row2, expected) {
     }
     search.oninput = show;
     show();
-    action(el2, "Associa le task selezionate", async () => {
+    action(el3, "Associa le task selezionate", async () => {
       if (!selected.size) return;
       await addTasks(p, id, row2.sessionId, [...selected], expected);
       modal.close();
@@ -3056,17 +3791,17 @@ function sessionTasks(parent, p, row2, id, session, view) {
   const b = p.daily.bindings[id];
   if (!b) return;
   const canEdit = editable(row2, session);
-  const members = membersOf(row2), { shares, residual } = splitCredit(Math.round(row2.minutes * 60), members);
+  const members = membersOf(row2), { shares, residual } = validateSequence(row2, Math.round(row2.minutes * 60), p.state.defaults);
   if (!canEdit && !shares.length) return;
-  const details = parent.createEl("details", { cls: "tempvs-session-tasks" }), key3 = row2.sessionId;
+  const details = parent.createEl("details", { cls: "tempvs-session-tasks" }), key4 = row2.sessionId;
   const opened = view.memberPanels ?? (view.memberPanels = /* @__PURE__ */ new Set());
-  details.open = opened.has(key3);
-  details.createEl("summary", { text: (members.length ? members.length + " task" : "Gestisci task") + (row2.locked ? " \xB7 bloccata" : "") });
+  details.open = opened.has(key4);
+  details.createEl("summary", { text: (members.length ? members.length + " task" : "Gestisci task") + (row2.locked ? " \xB7 bloccata" : "") + (pausePolicy(row2) === false ? " \xB7 senza pause" : "") });
   if (canEdit) {
-    parent.dataset.taskDrop = key3;
+    parent.dataset.taskDrop = key4;
     parent.dataset.dayBlock = id;
   }
-  const change = (fn) => memberEdit(p.daily, id, b.source, (update) => update(key3, fn));
+  const change = (fn) => memberEdit(p.daily, id, b.source, (update) => update(key4, fn));
   let content;
   function renderMembers() {
     if (!details.open) {
@@ -3079,7 +3814,7 @@ function sessionTasks(parent, p, row2, id, session, view) {
     for (const [index, m] of shares.entries()) {
       const line = content.createDiv(), task = liveTask(p, m);
       const title2 = task?.title || m.label.replace(/^⌚ /, "");
-      line.createSpan({ text: (task ? task.done ? "\u2611 " : "\u2610 " : "") + title2 + " \xB7 " + readableDuration(m.share) + " (" + (m.portion ? "quota suddivisa" : m.seconds == null ? "calcolata" : "esplicita") + ") " });
+      line.createSpan({ text: (task ? task.done ? "\u2611 " : "\u2610 " : "") + title2 + " \xB7 " + readableDuration(m.share) + " (" + (m.portion ? "quota suddivisa" : m.seconds == null ? "calcolata" : "esplicita") + ") " + (m.noBreak ? " \xB7 senza pausa" : "") });
       const path = m.path.split("#")[0];
       const link = line.createEl("a", { cls: "internal-link", text: path, attr: { href: m.path } });
       link.onclick = (e) => {
@@ -3098,7 +3833,7 @@ function sessionTasks(parent, p, row2, id, session, view) {
         d.members.splice(index, 1);
       }));
       if (task && !task.done) {
-        action(line, "Trasferisci", () => chooseSession(p, task, b.date, key3));
+        action(line, "Trasferisci", () => chooseSession(p, task, b.date, key4));
         const handle = line.createEl("button", { text: "\u283F", cls: "tempvs-drag-handle", attr: { type: "button", "aria-label": "Trascina " + title2 } });
         handle.onpointerdown = (e) => {
           if (e.button !== 0 || view.orderGesture) return;
@@ -3111,9 +3846,9 @@ function sessionTasks(parent, p, row2, id, session, view) {
             handle.onpointerup = null;
             handle.onpointercancel = null;
             view.orderGesture = false;
-            const target2 = event.type === "pointerup" && doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-task-drop]");
-            if (target2 && target2.dataset.taskDrop !== key3 && target2.dataset.dayBlock === id)
-              addTasks(p, id, target2.dataset.taskDrop, [task], b.source, key3).catch((err) => new import_obsidian2.Notice(err.message));
+            const target3 = event.type === "pointerup" && doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-task-drop]");
+            if (target3 && target3.dataset.taskDrop !== key4 && target3.dataset.dayBlock === id)
+              addTasks(p, id, target3.dataset.taskDrop, [task], b.source, key4).catch((err) => new import_obsidian2.Notice(err.message));
             if (view.orderRefreshPending) {
               view.orderRefreshPending = false;
               view.update(true);
@@ -3127,6 +3862,19 @@ function sessionTasks(parent, p, row2, id, session, view) {
     if (residual) content.createEl("small", { text: readableDuration(residual) + " senza task" });
     if (canEdit) {
       action(content, "Aggiungi task", () => chooseTasks(p, id, row2, b.source));
+      const mode = content.createEl("select", { attr: { "aria-label": "Pause della sessione" } });
+      for (const [value, text] of [["auto", "Pause: automatiche"], ["on", "Pause: attive"], ["off", "Pause: disattivate"]]) mode.createEl("option", { text, attr: { value } });
+      mode.value = row2.pauseMode || "auto";
+      mode.onchange = async () => {
+        try {
+          await change((d) => {
+            d.pauseMode = mode.value === "auto" ? void 0 : mode.value;
+          });
+        } catch (e) {
+          mode.value = row2.pauseMode || "auto";
+          new import_obsidian2.Notice(e.message);
+        }
+      };
       action(content, row2.locked ? "Sblocca sessione" : "Blocca sessione", () => change((d) => {
         d.locked = !d.locked;
       }));
@@ -3134,8 +3882,8 @@ function sessionTasks(parent, p, row2, id, session, view) {
   }
   details.ontoggle = () => {
     if (!details.isConnected) return;
-    if (details.open) opened.add(key3);
-    else opened.delete(key3);
+    if (details.open) opened.add(key4);
+    else opened.delete(key4);
     renderMembers();
   };
   renderMembers();
@@ -3189,116 +3937,37 @@ function undoAlternate(p) {
   return applyOrder(p.daily, p.daily.lastAutoOrder, true).catch((e) => new import_obsidian2.Notice(e.message));
 }
 
-// obsidian/break-task-policy.js
-function nextBreakTarget(sessions, phase, active) {
-  if (phase?.kind !== "break") return null;
-  const boundary = +phase.end;
-  if (active && boundary < +sessionBounds(active).end) {
-    if (!active.noteBlockId || active.finished || active.paused) return null;
-    const work = getPhase(active, new Date(boundary));
-    if (work.kind !== "work" || +work.end <= boundary) return null;
-    const end = +sessionBounds(active).end;
-    const following = +work.end < end ? getPhase(active, work.end) : null;
-    const until = following?.kind === "break" ? +following.end : +work.end;
-    return { ...active, timerStartedAt: new Date(boundary).toISOString(), timerEndsAt: new Date(until).toISOString(), internalBoundary: boundary };
-  }
-  return sessions.filter((s) => !s.finished && !s.paused && !s.dailyRetired && !s.manualSuperseded && s.noteBlockId && +sessionBounds(s).start >= boundary).sort((a, b) => +sessionBounds(a).start - +sessionBounds(b).start)[0] || null;
-}
-var visible = (line) => String(line || "").replace(/<!--.*?-->|(\x60+).*?\1/g, " ");
-function tasksDates(line) {
-  const text = visible(line);
-  const date = (emoji, field) => new RegExp(emoji + "\\s*(\\d{4}-\\d{2}-\\d{2})", "u").exec(text)?.[1] || new RegExp("(?:\\[|\\()" + field + "::\\s*(\\d{4}-\\d{2}-\\d{2})(?:\\]|\\))", "iu").exec(text)?.[1];
-  return { start: date("\u{1F6EB}", "start"), scheduled: date("\u23F3", "scheduled"), due: date("\u{1F4C5}", "due") };
-}
-function eligibleBreakTask(task, day, dependencies, { includeUndated = false } = {}) {
-  if (!task || task.error || !(task.actionable ?? (!task.done && /^\s*(?:[-*+]|\d+[.)])\s+\[[ \/]\]\s+/u.test(task.line || "")))) return false;
-  const { start, scheduled, due } = task.dates || tasksDates(task.line);
-  if (start && start > day || scheduled && scheduled > day) return false;
-  if (!includeUndated && !start && !scheduled && !due) return false;
-  return (task.depends || []).every((id) => dependencies.get(id) === true);
-}
-function breakTaskCandidates(tasks, session, dependencies, options = {}) {
-  const day = localDateString(sessionBounds(session).start), capacity = options.capacity ?? Math.round((+sessionBounds(session).end - +sessionBounds(session).start) / 1e3);
-  return tasks.filter((t) => eligibleBreakTask(t, day, dependencies, options) && (!options.compatible || options.compatible(t))).map((t) => {
-    const residual = t.unestimated ? null : Math.max(0, Number(options.remaining?.(t) ?? t.count * (t.seconds ?? t.minutes * 60)) || 0);
-    return { ...t, residual, fits: residual !== null && residual > 0 && residual <= capacity, dates: t.dates || tasksDates(t.line) };
-  }).sort((a, b) => (b.priority ?? 2) - (a.priority ?? 2) || (a.dates.due || "9999").localeCompare(b.dates.due || "9999") || Number(b.fits) - Number(a.fits) || (a.residual ?? Infinity) - (b.residual ?? Infinity) || a.path.localeCompare(b.path) || a.index - b.index);
-}
-function dependencyIndex(documents) {
-  const result = /* @__PURE__ */ new Map(), duplicates = /* @__PURE__ */ new Set();
-  for (const markdown2 of documents) {
-    let fence = null, frontmatter = false;
-    for (const [i, line] of String(markdown2).split(/\r?\n/).entries()) {
-      if (i === 0 && line.trim() === "---") {
-        frontmatter = true;
-        continue;
-      }
-      if (frontmatter) {
-        if (/^(?:---|\.\.\.)\s*$/.test(line)) frontmatter = false;
-        continue;
-      }
-      const marker2 = /^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
-      if (fence) {
-        if (marker2 && marker2[1][0] === fence[0] && marker2[1].length >= fence.length && !marker2[2].trim()) fence = null;
-        continue;
-      }
-      if (marker2) {
-        fence = marker2[1];
-        continue;
-      }
-      const match = /^\s*(?:[-*+]|\d+[.)])\s+\[([^\]])\]\s+/.exec(line);
-      if (!match) continue;
-      const id = /🆔\s*([\w-]+)/u.exec(visible(line))?.[1] || /(?:\[|\()id::\s*([\w-]+)/iu.exec(visible(line))?.[1];
-      if (!id) continue;
-      if (result.has(id)) duplicates.add(id);
-      result.set(id, /[xX-]/.test(match[1]));
-    }
-  }
-  for (const id of duplicates) result.set(id, false);
-  return result;
-}
-var terminalStatus = (type) => ["DONE", "CANCELLED", "NON_TASK"].includes(type);
-var actionableStatus = (type) => ["TODO", "IN_PROGRESS"].includes(type);
-function tasksSnapshot(plugin) {
-  const tasksPlugin = plugin.app.plugins?.getPlugin?.("obsidian-tasks") || plugin.app.plugins?.plugins?.["obsidian-tasks"];
-  if (!tasksPlugin) return null;
-  try {
-    const list = typeof tasksPlugin.getTasks === "function" ? tasksPlugin.getTasks() : tasksPlugin.apiV1?.queryTasks?.("");
-    if (!Array.isArray(list)) return [];
-    return list;
-  } catch {
-    return [];
-  }
-}
-function semanticTasks(list, documents, tasks) {
-  const byLine = /* @__PURE__ */ new Map(), deps = /* @__PURE__ */ new Map(), duplicates = /* @__PURE__ */ new Set();
-  const date = (v) => {
-    const s = v?.formatAsDate?.() || v?.format?.("YYYY-MM-DD");
-    return /^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s : void 0;
-  };
-  for (const t of list) {
-    const path = t.path, index = t.lineNumber, line = documents.get(path)?.[index];
-    if (line !== t.originalMarkdown) continue;
-    const status = t.status?.type;
-    byLine.set(path + "\0" + index, { actionable: actionableStatus(status), dates: { start: date(t.start || t.startDate), scheduled: date(t.scheduled || t.scheduledDate), due: date(t.due || t.dueDate) }, depends: [...t.dependsOn || []] });
-    if (t.id) {
-      if (deps.has(t.id)) duplicates.add(t.id);
-      deps.set(t.id, terminalStatus(status));
-    }
-  }
-  for (const id of duplicates) deps.set(id, false);
-  return { tasks: tasks.flatMap((t) => {
-    const entry = byLine.get(t.path + "\0" + t.index);
-    return entry ? [{ ...t, ...entry }] : [];
-  }), deps };
-}
-
 // obsidian/break-task-picker.js
-var key2 = (t) => t.path + "#" + (t.id ? "^" + t.id : "line-" + t.index);
-function target(plugin, active, phase) {
+var key3 = (t) => t.path + "#" + (t.id ? "^" + t.id : "line-" + t.index);
+function breakSessionOptions(plugin, active, phase) {
+  if (phase.kind !== "break") return [];
+  const boundary = +phase.end, day = localDateString(new Date(boundary)), prior = active?.noteBlockId;
+  const list = [];
+  for (const [id, b] of Object.entries(plugin.daily.bindings)) {
+    if (b.date !== day && id !== prior) continue;
+    for (const row2 of dayRecords(plugin, id)) {
+      const s = plugin.state.sessions.find((x) => x.id === row2.sessionId);
+      if (row2.locked || !editable(row2, s) || s && +sessionBounds(s).start < boundary) continue;
+      if (!s && !row2.canonical) continue;
+      list.push({ key: row2.sessionId, row: row2, id, source: b.source, session: s, free: !s });
+    }
+  }
+  return list.sort((a, b) => Number(a.free) - Number(b.free) || (a.session ? +sessionBounds(a.session).start : 0) - (b.session ? +sessionBounds(b.session).start : 0) || a.row.slotIndex - b.row.slotIndex);
+}
+function target2(plugin, active, phase, selection) {
   const live = active ? plugin.state.sessions.find((s) => s.id === active.id) : null;
   if (active && !live) return null;
   const session = phase.kind === "work" && phase.editBoundary ? { ...live, timerStartedAt: new Date(phase.editBoundary).toISOString(), timerEndsAt: sessionBounds(live).end.toISOString(), internalBoundary: phase.editBoundary } : nextBreakTarget(plugin.state.sessions, phase, live);
+  if (selection || !session) {
+    const options = breakSessionOptions(plugin, active, phase), chosen = selection ? options.find((o) => o.key === selection) : options[0];
+    if (chosen) {
+      const { row: row3, id: id2, source } = chosen;
+      const start = /* @__PURE__ */ new Date(+phase.end);
+      const preview = chosen.session || { id: row3.sessionId, date: localDateString(start), area: row3.area, noteBlockId: id2, timerStartedAt: start.toISOString(), timerEndsAt: new Date(+start + row3.minutes * 6e4).toISOString() };
+      return { session: preview, id: id2, row: row3, source, free: chosen.free, selection: chosen.key };
+    }
+    if (selection) return null;
+  }
   if (!session) return null;
   const id = session.noteBlockId, b = plugin.daily.bindings[id], row2 = dayRecords(plugin, id).find((r) => r.sessionId === session.id);
   if (!b || !row2 || row2.locked || row2.conflict || !row2.planned) return null;
@@ -3309,9 +3978,9 @@ function target(plugin, active, phase) {
   }
   return editable(row2, session) ? { session, id, row: row2, source: b.source } : null;
 }
-async function snapshot(plugin, active, phase, settings) {
+async function snapshot(plugin, active, phase, settings, selection) {
   await plugin.daily.ready;
-  const dest = target(plugin, active, phase);
+  const dest = target2(plugin, active, phase, selection);
   if (!dest) throw Error("Nessuna sessione futura modificabile nella daily.");
   const sync = plugin.taskSync ?? (plugin.taskSync = new TaskSync(plugin));
   const texts = /* @__PURE__ */ new Map();
@@ -3346,7 +4015,7 @@ async function snapshot(plugin, active, phase, settings) {
   });
   return { ...dest, candidates, members, sync };
 }
-var el = (parent, tag, text) => {
+var el2 = (parent, tag, text) => {
   const node = parent.ownerDocument.createElement(tag);
   if (text !== void 0) node.textContent = text;
   parent.appendChild(node);
@@ -3360,56 +4029,123 @@ var title = (plugin, t) => {
   return typeof value === "string" && value.trim() ? value : t.path;
 };
 function mountBreakTaskPicker(plugin, container, active, phase, settings, stillOpen) {
-  const status = el(container, "p", ""), items = el(container, "div"), suggest = el(container, "button", "Suggerisci una task"), save = el(container, "button", "Conferma associazioni");
+  const status = el2(container, "p", "");
+  const choices = el2(container, "select");
+  choices.setAttribute("aria-label", "Sessione da preparare");
+  const planning = el2(container, "div"), time2 = el2(planning, "input"), duration2 = el2(planning, "input");
+  time2.type = "datetime-local";
+  time2.setAttribute("aria-label", "Nuovo orario");
+  time2.step = "1";
+  duration2.type = "number";
+  duration2.min = "1";
+  duration2.max = "1440";
+  duration2.step = "1";
+  duration2.setAttribute("aria-label", "Durata in minuti");
+  const schedule = el2(planning, "button", "Salva programmazione"), unschedule = el2(planning, "button", "Lascia senza orario");
+  schedule.type = unschedule.type = "button";
+  const items = el2(container, "div"), suggest = el2(container, "button", "Suggerisci una task"), save = el2(container, "button", "Conferma associazioni");
   suggest.type = "button";
   suggest.disabled = true;
   save.type = "button";
   save.disabled = true;
-  let initial = null, selected = /* @__PURE__ */ new Set();
+  let initial = null, selected = /* @__PURE__ */ new Set(), selection;
+  const localInput = (d) => localDateString(d) + "T" + formatTime(d) + ":" + String(d.getSeconds()).padStart(2, "0");
   const alive = () => stillOpen() && container.isConnected;
+  let generation = 0;
   const load = async () => {
+    const request = ++generation;
     status.textContent = "Verifica delle task\u2026";
     items.replaceChildren();
     save.disabled = true;
     suggest.disabled = true;
+    planning.hidden = true;
     try {
       let checkbox2 = function(k, label, detail) {
-        const row2 = el(items, "label");
+        const row2 = el2(items, "label");
         row2.className = "tempvs-break-task-row";
-        const input = el(row2, "input");
+        const input = el2(row2, "input");
         input.type = "checkbox";
         input.checked = selected.has(k);
         input.dataset.taskKey = k;
         input.addEventListener("change", () => input.checked ? selected.add(k) : selected.delete(k));
-        const text = el(row2, "span", label);
-        if (detail) el(text, "small", detail);
+        const text = el2(row2, "span", label);
+        if (detail) el2(text, "small", detail);
       };
       var checkbox = checkbox2;
-      initial = await snapshot(plugin, active, phase, settings);
-      if (!alive()) return;
+      const result = await snapshot(plugin, active, phase, settings, selection);
+      if (!alive() || request !== generation) return;
+      initial = result;
       const { session, candidates, members } = initial;
-      status.textContent = localDateString(sessionBounds(session).start) + " \xB7 " + formatTime(sessionBounds(session).start) + " \xB7 " + session.area;
+      status.textContent = localDateString(sessionBounds(session).start) + " \xB7 " + (initial.free ? "Senza orario" : formatTime(sessionBounds(session).start)) + " \xB7 " + session.area;
+      choices.replaceChildren();
+      const automatic = el2(choices, "option", "Prossima sessione automatica");
+      automatic.value = "";
+      for (const option of breakSessionOptions(plugin, active, phase)) {
+        const label = (option.free ? "Senza orario" : formatTime(sessionBounds(option.session).start)) + " \xB7 " + option.row.area + " \xB7 " + option.row.minutes + "m";
+        el2(choices, "option", label).value = option.key;
+      }
+      choices.value = selection || "";
+      choices.hidden = phase.kind !== "break" || choices.options.length < 2;
+      planning.hidden = phase.kind !== "break" || initial.internal || !initial.row.canonical;
+      time2.value = localInput(sessionBounds(session).start);
+      duration2.value = String(initial.row.minutes);
+      unschedule.disabled = Boolean(initial.free);
+      schedule.disabled = false;
       selected = new Set(members.map((m) => m.path));
-      const candidatesByKey = new Map(candidates.map((t) => [key2(t), t]));
+      const candidatesByKey = new Map(candidates.map((t) => [key3(t), t]));
       for (const m of members) if (!candidatesByKey.has(m.path)) checkbox2(m.path, m.label, "Gi\xE0 associata \xB7 non pi\xF9 idonea oppure non indicizzata");
       for (const t of candidates) checkbox2(
-        key2(t),
+        key3(t),
         t.title,
-        title(plugin, t) + " \xB7 " + (t.area || session.area) + " \xB7 " + (t.residual === null ? "stima non definita" : minutes(t.residual) + " residui") + " \xB7 priorit\xE0 " + (priorities[t.priority ?? 2] || "Normale") + (t.fits ? " \xB7 entro la sessione" : "") + (t.dates.due ? " \xB7 scadenza " + t.dates.due : "") + (t.depends?.length ? " \xB7 dipendenze " + t.depends.join(", ") : "")
+        title(plugin, t) + " \xB7 " + (t.area || session.area) + " \xB7 " + (t.residual === null ? "stima non definita" : minutes(t.residual) + " residui") + " \xB7 priorit\xE0 " + (priorities[t.priority ?? 2] || "Normale") + (t.noBreak ? " \xB7 senza pausa" : "") + (t.fits ? " \xB7 entro la sessione" : "") + (t.dates.due ? " \xB7 scadenza " + t.dates.due : "") + (t.depends?.length ? " \xB7 dipendenze " + t.depends.join(", ") : "")
       );
-      if (!candidates.length && !members.length) el(items, "p", "Nessuna task idonea.");
+      if (!candidates.length && !members.length) el2(items, "p", "Nessuna task idonea.");
       save.disabled = false;
       suggest.disabled = !candidates.length;
     } catch (e) {
-      if (alive()) status.textContent = e.message;
+      if (alive() && request === generation) {
+        status.textContent = e.message;
+        planning.hidden = true;
+      }
     }
   };
+  choices.addEventListener("change", () => {
+    selection = choices.value || void 0;
+    void load();
+  });
+  const reschedule = async (free) => {
+    if (!initial || !alive() || planning.hidden) return;
+    const guard = () => {
+      if (!alive() || Date.now() >= +phase.end) throw Error("La pausa \xE8 terminata.");
+    };
+    schedule.disabled = unschedule.disabled = true;
+    try {
+      const at = free ? null : new Date(time2.value);
+      guard();
+      if (at && +at < +phase.end) throw Error("La sessione non pu\xF2 iniziare prima della fine della pausa.");
+      const key4 = initial.row.sessionId;
+      await replanSession(plugin.daily, initial.id, initial.source, key4, { start: at, minutes: Number(duration2.value) }, guard);
+      selection = key4;
+      if (alive()) {
+        await load();
+        status.textContent += " \xB7 Programmazione salvata";
+      }
+    } catch (e) {
+      if (alive()) {
+        status.textContent = e.message;
+        schedule.disabled = false;
+        unschedule.disabled = Boolean(initial.free);
+      }
+    }
+  };
+  schedule.addEventListener("click", () => void reschedule(false));
+  unschedule.addEventListener("click", () => void reschedule(true));
   suggest.addEventListener("click", () => {
     if (!initial || !alive()) return;
-    const t = initial.candidates.find((t2) => !selected.has(key2(t2)) && t2.fits) || initial.candidates.find((t2) => !selected.has(key2(t2)));
+    const t = initial.candidates.find((t2) => !selected.has(key3(t2)) && t2.fits) || initial.candidates.find((t2) => !selected.has(key3(t2)));
     if (!t) return;
-    selected.add(key2(t));
-    for (const input of items.querySelectorAll("input")) if (input.dataset.taskKey === key2(t)) input.checked = true;
+    selected.add(key3(t));
+    for (const input of items.querySelectorAll("input")) if (input.dataset.taskKey === key3(t)) input.checked = true;
   });
   save.addEventListener("click", async () => {
     if (!initial || !alive() || save.disabled) return;
@@ -3435,19 +4171,19 @@ async function confirmBreakSelection(plugin, active, phase, settings, initial, s
     if (!alive() || Date.now() >= deadline) throw Error("La finestra di preparazione \xE8 terminata.");
   };
   guard();
-  const fresh = await snapshot(plugin, active, phase, settings);
+  const fresh = await snapshot(plugin, active, phase, settings, initial.selection);
   guard();
   if (fresh.session.id !== initial.session.id || fresh.source !== initial.source || +sessionBounds(fresh.session).start !== +sessionBounds(initial.session).start || +sessionBounds(fresh.session).end !== +sessionBounds(initial.session).end)
     throw Error("La pianificazione \xE8 cambiata. Chiudi e riapri il pannello.");
   const old = new Map(initial.members.map((m) => [m.path, m]));
   const keep = fresh.members.filter((m) => selected.has(m.path));
-  const candidates = new Map(fresh.candidates.map((t) => [key2(t), t]));
+  const candidates = new Map(fresh.candidates.map((t) => [key3(t), t]));
   const additions = [];
   for (const k of selected) {
     if (old.has(k)) continue;
     const t = candidates.get(k);
     if (!t) throw Error("Una task \xE8 cambiata o non \xE8 pi\xF9 idonea.");
-    const previous = initial.candidates.find((c) => key2(c) === k);
+    const previous = initial.candidates.find((c) => key3(c) === k);
     if (!previous || previous.line !== t.line) throw Error("Una task \xE8 stata modificata. Riapri il pannello.");
     assertCompatible(plugin, fresh.row, keep, t);
     additions.push(t);
@@ -3456,22 +4192,15 @@ async function confirmBreakSelection(plugin, active, phase, settings, initial, s
   const gross = Math.round(fresh.row.minutes * 60);
   const remaining = splitCredit(gross, keep).capacity;
   if (additions.length && remaining <= 0) throw Error("Nessuna capacit\xE0 residua: rimuovi una quota esistente oppure scegli un\u2019altra sessione.");
-  const explicit = additions.reduce((n, t) => n + (t.seconds || 0), 0);
-  let cumulative = 0, allocated = 0;
-  const pending = additions.map((t) => {
-    if (t.seconds == null) return { ...t, seconds: null };
-    cumulative += t.seconds;
-    const next = explicit > remaining ? Math.round(remaining * cumulative / explicit) : cumulative;
-    const seconds = next - allocated;
-    allocated = next;
-    return { ...t, seconds };
-  });
+  const multiple = keep.length + additions.length > 1;
+  const composite = fresh.row.continuous || multiple || additions.some((t) => t.noBreak);
+  const pending = additions.map((t) => ({ ...t, seconds: t.noBreak && !multiple ? Math.min(t.residual, taskUnitSeconds(t)) : composite ? t.residual : t.seconds == null ? null : Math.min(t.seconds, remaining) }));
   splitCredit(gross, [...keep, ...pending.map((t) => ({ ...taskNote({ ...t, id: t.id || "pending-" + t.index }), seconds: t.seconds }))]);
   const identified = [];
   for (const t of pending) {
     guard();
     const result = await fresh.sync.identify(t);
-    identified.push({ ...result, seconds: t.seconds });
+    identified.push({ ...result, seconds: t.seconds, ...t.noBreak && !multiple && t.count > 1 ? { portion: true } : {} });
   }
   guard();
   const mutate = (draft) => {
@@ -3479,7 +4208,7 @@ async function confirmBreakSelection(plugin, active, phase, settings, initial, s
     draft.members = draft.members.filter((m) => selected.has(m.path));
     for (const t of identified) {
       assertCompatible(plugin, draft, draft.members, t);
-      draft.members.push({ ...taskNote(t), seconds: t.seconds });
+      draft.members.push({ ...taskNote(t), seconds: t.seconds, ...t.portion ? { portion: true } : {} });
     }
   };
   if (fresh.internal) await editProspectiveMembers(
@@ -3521,14 +4250,14 @@ var ImmersiveBreak = class {
     return Boolean(this.root);
   }
   sync(session, phase, eink = false, now = Date.now()) {
-    const key3 = breakKey(session, phase), doc = this.doc;
-    if (!this.settings.enabled || !key3 || key3 === this.settings.dismissed || doc?.hidden || !doc?.body || !doc.createElement || +phase.end <= now) {
+    const key4 = breakKey(session, phase), doc = this.doc;
+    if (!this.settings.enabled || !key4 || key4 === this.settings.dismissed || doc?.hidden || !doc?.body || !doc.createElement || +phase.end <= now) {
       this.close();
       return;
     }
-    if (this.key !== key3) {
+    if (this.key !== key4) {
       this.close();
-      this.open(key3, session, phase);
+      this.open(key4, session, phase);
     }
     if (!this.root) return;
     this.eink = eink;
@@ -3546,7 +4275,7 @@ var ImmersiveBreak = class {
     const instruction = "Tieni premuto per " + this.settings.holdSeconds + " s";
     if (this.instruction.textContent !== instruction) this.instruction.textContent = instruction;
   }
-  open(key3, session, phase) {
+  open(key4, session, phase) {
     const doc = this.doc, win = doc.defaultView || globalThis;
     const root = doc.createElement("div");
     root.className = "tempvs-immersive-break";
@@ -3554,11 +4283,11 @@ var ImmersiveBreak = class {
     root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-label", "PAVSA");
     const append = (parent, tag, cls, text) => {
-      const el2 = doc.createElement(tag);
-      if (cls) el2.className = cls;
-      if (text !== void 0) el2.textContent = text;
-      parent.appendChild(el2);
-      return el2;
+      const el3 = doc.createElement(tag);
+      if (cls) el3.className = cls;
+      if (text !== void 0) el3.textContent = text;
+      parent.appendChild(el3);
+      return el3;
     };
     const main = append(root, "div", "tempvs-immersive-content");
     append(main, "h1", "tempvs-immersive-title", "PAVSA");
@@ -3586,6 +4315,18 @@ var ImmersiveBreak = class {
         } else this.pickerGeneration = null;
       });
     }
+    if (this.settings.taskPicker && this.mountAttribution) {
+      const details = append(main, "details", "tempvs-break-task-picker");
+      append(details, "summary", null, "Attribuisci il lavoro appena svolto");
+      const panel = append(details, "div", "tempvs-break-task-panel");
+      let generation;
+      details.addEventListener("toggle", () => {
+        panel.replaceChildren();
+        generation = {};
+        const current = generation;
+        if (details.open) this.mountAttribution(panel, session, phase, () => this.root === root && details.open && generation === current);
+      });
+    }
     const button2 = append(main, "button", "tempvs-immersive-exit", "Torna alle note");
     button2.type = "button";
     const instruction = append(main, "span", "tempvs-immersive-instruction", "Tieni premuto per " + this.settings.holdSeconds + " s");
@@ -3596,7 +4337,7 @@ var ImmersiveBreak = class {
     hold.value = 0;
     hold.setAttribute("aria-label", "Avanzamento della pressione prolungata");
     this.root = root;
-    this.key = key3;
+    this.key = key4;
     this.win = win;
     this.clock = clock5;
     this.progress = progress;
@@ -3605,9 +4346,9 @@ var ImmersiveBreak = class {
     this.instruction = instruction;
     this.previousFocus = doc.activeElement;
     this.listeners = [];
-    const on = (el2, event, handler, capture = false) => {
-      el2.addEventListener(event, handler, capture);
-      this.listeners.push([el2, event, handler, capture]);
+    const on = (el3, event, handler, capture = false) => {
+      el3.addEventListener(event, handler, capture);
+      this.listeners.push([el3, event, handler, capture]);
     };
     on(button2, "pointerdown", (e) => {
       if (e.button !== 0 || this.holding) return;
@@ -3643,15 +4384,15 @@ var ImmersiveBreak = class {
     on(root, "keydown", (e) => {
       if (e.key === "Tab") {
         e.preventDefault();
-        const focusable = [...root.querySelectorAll("summary,button,input")].filter((el2) => !el2.disabled && el2.getClientRects().length);
+        const focusable = [...root.querySelectorAll("summary,button,input,select")].filter((el3) => !el3.disabled && el3.getClientRects().length);
         const index = focusable.indexOf(doc.activeElement);
         (focusable[(index + (e.shiftKey ? -1 : 1) + focusable.length) % focusable.length] || button2).focus();
       }
       e.stopPropagation();
     });
     doc.body.appendChild(root);
-    this.inertSiblings = [...doc.body.children].filter((el2) => el2 !== root).map((el2) => [el2, el2.inert]);
-    for (const [el2] of this.inertSiblings) el2.inert = true;
+    this.inertSiblings = [...doc.body.children].filter((el3) => el3 !== root).map((el3) => [el3, el3.inert]);
+    for (const [el3] of this.inertSiblings) el3.inert = true;
     on(doc, "focusin", (e) => {
       if (!root.contains(e.target)) button2.focus({ preventScroll: true });
     }, true);
@@ -3678,10 +4419,10 @@ var ImmersiveBreak = class {
     }, this.eink ? 180 : 40);
     this.holdTimeout = win.setTimeout(() => {
       if (!this.holding || !this.root) return;
-      const key3 = this.key;
-      this.settings.dismissed = key3;
+      const key4 = this.key;
+      this.settings.dismissed = key4;
       this.close();
-      this.onDismiss?.(key3);
+      this.onDismiss?.(key4);
     }, duration2);
   }
   cancel() {
@@ -3699,8 +4440,8 @@ var ImmersiveBreak = class {
   close() {
     if (!this.root) return;
     this.cancel();
-    for (const [el2, event, handler, capture] of this.listeners || []) el2.removeEventListener(event, handler, capture);
-    for (const [el2, previous] of this.inertSiblings || []) el2.inert = previous;
+    for (const [el3, event, handler, capture] of this.listeners || []) el3.removeEventListener(event, handler, capture);
+    for (const [el3, previous] of this.inertSiblings || []) el3.inert = previous;
     this.inertSiblings = [];
     const focused = this.root.contains(this.doc.activeElement);
     this.root.remove();
@@ -3735,11 +4476,11 @@ function orderControls(parent, view, sessions) {
   box.createEl("summary", { text: "Riordina sessioni" });
   const selected = view.orderSelection ?? (view.orderSelection = /* @__PURE__ */ new Set());
   for (const id of selected) if (!future.some((s) => s.id === id)) selected.delete(id);
-  const move = async (id, target2) => {
+  const move = async (id, target3) => {
     try {
       if (!selected.has(id)) selected.clear();
       selected.add(id);
-      const times = reorderTimes(sessions, selected, target2);
+      const times = reorderTimes(sessions, selected, target3);
       if (times.size) {
         view.orderOpen = true;
         await plugin.daily.moveTimes(times);
@@ -3790,9 +4531,9 @@ function orderControls(parent, view, sessions) {
       const finish = (event) => {
         if (event.pointerId !== pointer) return;
         const hit = doc.elementFromPoint(event.clientX, event.clientY)?.closest("[data-order-session]");
-        const target2 = ready && hit && box.contains(hit) ? hit.dataset.orderSession : null;
+        const target3 = ready && hit && box.contains(hit) ? hit.dataset.orderSession : null;
         clear();
-        if (target2) void move(s.id, target2);
+        if (target3) void move(s.id, target3);
       };
       doc.addEventListener("pointermove", motion, true);
       doc.addEventListener("pointerup", finish, true);
@@ -3802,14 +4543,14 @@ function orderControls(parent, view, sessions) {
     for (const step of [-1, 1]) {
       const symbol = step < 0 ? "\u2191" : "\u2193";
       const b = row2.createEl("button", { text: symbol, attr: { type: "button", "aria-label": "Sposta " + s.start + (step < 0 ? " prima" : " dopo") } });
-      const target2 = () => {
+      const target3 = () => {
         let i = index + step;
         while (future[i] && selected.has(future[i].id)) i += step;
         return future[i];
       };
       b.disabled = !future[index + step];
       b.onclick = () => {
-        const t = target2();
+        const t = target3();
         if (t) void move(s.id, t.id);
       };
     }
@@ -3834,9 +4575,11 @@ var sections = [
   ["Budget per area", "@Studio = 5h", "Budget lordo della giornata."],
   ["Sessioni consecutive", "+09:00 2h", "Quattro sessioni da 30 minuti (25+5)."],
   ["Senza orario", "+ 1h", "Due sessioni da programmare in seguito."],
+  ["Sessione con riferimento", "+ 1h [[Nota#Heading]]\n+ 30m +09:30 [[Nota]]", "Una sessione unica con riferimento facoltativo. Le task TEMPVS idonee dell\u2019heading sono associate alla sessione."],
   ["Ripetizioni esplicite", "- 30m = 3 +09:00 @Studio", "Tre sessioni da 30 minuti. Puoi indicare pi\xF9 inizi distinti oppure ometterli."],
   ["Ciclo personalizzato", "+11:00 1h30m (40m)", "Due cicli di 40 minuti e uno di 10, sempre in rapporto 5:1."],
   ["Dopo mezzanotte", "+23:30 2h\n+25:30 30m", "25:30 indica l\u201901:30 del giorno seguente."],
+  ["Task senza pausa", "- [ ] Routine \u231A\uFE0F1x3m!\n- [ ] Lettura \u231A\uFE0F1x30m", "Il suffisso ! esenta la task dalle pause automatiche. Una sessione mista conserva la pausa; dal pannello si pu\xF2 cambiare la regola per la singola sessione."],
   ["Sessione conclusa", "+09:00 30m done [[Nota A]] [[Nota B]]", "Le note sono facoltative e il tempo lordo viene suddiviso in parti uguali."],
   ["Consuntivo automatico", "C: 15m @Studio", "Calcolato dalle sole sessioni concluse; non modificare a mano."],
   ["Stima in una nota", "T: 7h @Studio", "Non riserva n\xE9 contabilizza sessioni."],
@@ -3847,7 +4590,7 @@ var ParserGuide = class extends import_obsidian4.Modal {
     const root = this.contentEl;
     root.addClass("tempvs-parser-guide");
     root.createEl("h2", { text: "Guida TEMPVS \xB7 tempo per area" });
-    root.createEl("p", { text: "La daily \xE8 l\u2019unica fonte del tempo giornaliero. Le note si possono associare soltanto a sessioni concluse." });
+    root.createEl("p", { text: "La daily \xE8 l\u2019unica fonte del tempo giornaliero. I riferimenti alle note o agli heading sono facoltativi; puoi aggiungerli prima o dopo la sessione." });
     root.createEl("pre").createEl("code", { text: "@Studio = 5h\n+10:00 1h\n+ 1h\n+15:00 1h30m\n\n@Personale = 2h\n+18:00 30m" });
     for (const [title2, syntax, effect] of sections) {
       const details = root.createEl("details");
@@ -4979,9 +5722,9 @@ var _Time = class _Time {
    */
   fromData(aData, aZone) {
     if (aData) {
-      for (let [key3, value] of Object.entries(aData)) {
-        if (key3 === "icaltype") continue;
-        this[key3] = value;
+      for (let [key4, value] of Object.entries(aData)) {
+        if (key4 === "icaltype") continue;
+        this[key4] = value;
       }
     }
     if (aZone) {
@@ -5648,27 +6391,27 @@ var DEFAULT_VALUE_TYPE$1 = "unknown";
 var DEFAULT_PARAM_TYPE = "text";
 var RFC6868_REPLACE_MAP$1 = { "^'": '"', "^n": "\n", "^^": "^" };
 function parse(input) {
-  let state = {};
-  let root = state.component = [];
-  state.stack = [root];
+  let state2 = {};
+  let root = state2.component = [];
+  state2.stack = [root];
   parse._eachLine(input, function(err, line) {
-    parse._handleContentLine(line, state);
+    parse._handleContentLine(line, state2);
   });
-  if (state.stack.length > 1) {
+  if (state2.stack.length > 1) {
     throw new ParserError(
       "invalid ical body. component began but did not end"
     );
   }
-  state = null;
+  state2 = null;
   return root.length == 1 ? root[0] : root;
 }
 parse.property = function(str, designSet) {
-  let state = {
+  let state2 = {
     component: [[], []],
     designSet: designSet || design.defaultSet
   };
-  parse._handleContentLine(str, state);
-  return state.component[1][0];
+  parse._handleContentLine(str, state2);
+  return state2.component[1][0];
 };
 parse.component = function(str) {
   return parse(str);
@@ -5680,7 +6423,7 @@ var ParserError = class extends Error {
   }
 };
 parse.ParserError = ParserError;
-parse._handleContentLine = function(line, state) {
+parse._handleContentLine = function(line, state2) {
   let valuePos = line.indexOf(VALUE_DELIMITER);
   let paramPos = line.indexOf(PARAM_DELIMITER);
   let lastParamIndex;
@@ -5696,7 +6439,7 @@ parse._handleContentLine = function(line, state) {
   let parsedParams;
   if (paramPos !== -1) {
     name = line.slice(0, Math.max(0, paramPos)).toLowerCase();
-    parsedParams = parse._parseParameters(line.slice(Math.max(0, paramPos)), 0, state.designSet);
+    parsedParams = parse._parseParameters(line.slice(Math.max(0, paramPos)), 0, state2.designSet);
     if (parsedParams[2] == -1) {
       throw new ParserError("Invalid parameters in '" + line + "'");
     }
@@ -5720,19 +6463,19 @@ parse._handleContentLine = function(line, state) {
     value = line.slice(Math.max(0, valuePos + 1));
     if (name === "begin") {
       let newComponent = [value.toLowerCase(), [], []];
-      if (state.stack.length === 1) {
-        state.component.push(newComponent);
+      if (state2.stack.length === 1) {
+        state2.component.push(newComponent);
       } else {
-        state.component[2].push(newComponent);
+        state2.component[2].push(newComponent);
       }
-      state.stack.push(state.component);
-      state.component = newComponent;
-      if (!state.designSet) {
-        state.designSet = design.getDesignSet(state.component[0]);
+      state2.stack.push(state2.component);
+      state2.component = newComponent;
+      if (!state2.designSet) {
+        state2.designSet = design.getDesignSet(state2.component[0]);
       }
       return;
     } else if (name === "end") {
-      state.component = state.stack.pop();
+      state2.component = state2.stack.pop();
       return;
     }
   } else {
@@ -5746,15 +6489,15 @@ parse._handleContentLine = function(line, state) {
   let propertyDetails;
   let splitName;
   let ungroupedName;
-  if (state.designSet.propertyGroups && name.indexOf(".") !== -1) {
+  if (state2.designSet.propertyGroups && name.indexOf(".") !== -1) {
     splitName = name.split(".");
     params.group = splitName[0];
     ungroupedName = splitName[1];
   } else {
     ungroupedName = name;
   }
-  if (ungroupedName in state.designSet.property) {
-    propertyDetails = state.designSet.property[ungroupedName];
+  if (ungroupedName in state2.designSet.property) {
+    propertyDetails = state2.designSet.property[ungroupedName];
     if ("multiValue" in propertyDetails) {
       multiValue = propertyDetails.multiValue;
     }
@@ -5779,22 +6522,22 @@ parse._handleContentLine = function(line, state) {
   delete params.value;
   let result;
   if (multiValue && structuredValue) {
-    value = parse._parseMultiValue(value, structuredValue, valueType, [], multiValue, state.designSet, structuredValue);
+    value = parse._parseMultiValue(value, structuredValue, valueType, [], multiValue, state2.designSet, structuredValue);
     result = [ungroupedName, params, valueType, value];
   } else if (multiValue) {
     result = [ungroupedName, params, valueType];
-    parse._parseMultiValue(value, multiValue, valueType, result, null, state.designSet, false);
+    parse._parseMultiValue(value, multiValue, valueType, result, null, state2.designSet, false);
   } else if (structuredValue) {
-    value = parse._parseMultiValue(value, structuredValue, valueType, [], null, state.designSet, structuredValue);
+    value = parse._parseMultiValue(value, structuredValue, valueType, [], null, state2.designSet, structuredValue);
     result = [ungroupedName, params, valueType, value];
   } else {
-    value = parse._parseValue(value, valueType, state.designSet, false);
+    value = parse._parseValue(value, valueType, state2.designSet, false);
     result = [ungroupedName, params, valueType, value];
   }
-  if (state.component[0] === "vcard" && state.component[1].length === 0 && !(name === "version" && value === "4.0")) {
-    state.designSet = design.getDesignSet("vcard3");
+  if (state2.component[0] === "vcard" && state2.component[1].length === 0 && !(name === "version" && value === "4.0")) {
+    state2.designSet = design.getDesignSet("vcard3");
   }
-  state.component[1].push(result);
+  state2.component[1].push(result);
 };
 parse._parseValue = function(value, type, designSet, structuredValue) {
   if (type in designSet.value && "fromICAL" in designSet.value[type]) {
@@ -6617,14 +7360,14 @@ function pad2(data) {
 function trunc(number) {
   return number < 0 ? Math.ceil(number) : Math.floor(number);
 }
-function extend(source, target2) {
-  for (let key3 in source) {
-    let descr = Object.getOwnPropertyDescriptor(source, key3);
-    if (descr && !Object.getOwnPropertyDescriptor(target2, key3)) {
-      Object.defineProperty(target2, key3, descr);
+function extend(source, target3) {
+  for (let key4 in source) {
+    let descr = Object.getOwnPropertyDescriptor(source, key4);
+    if (descr && !Object.getOwnPropertyDescriptor(target3, key4)) {
+      Object.defineProperty(target3, key4, descr);
     }
   }
-  return target2;
+  return target3;
 }
 var helpers = /* @__PURE__ */ Object.freeze({
   __proto__: null,
@@ -6717,8 +7460,8 @@ var UtcOffset = class _UtcOffset {
    */
   fromData(aData) {
     if (aData) {
-      for (let [key3, value] of Object.entries(aData)) {
-        this[key3] = value;
+      for (let [key4, value] of Object.entries(aData)) {
+        this[key4] = value;
       }
     }
     this._normalize();
@@ -8355,16 +9098,16 @@ var Recur = class _Recur {
    * @param {Array.<Number>=} data.bysetpos             The positionals for the BYSETPOS part
    */
   fromData(data) {
-    for (let key3 in data) {
-      let uckey = key3.toUpperCase();
+    for (let key4 in data) {
+      let uckey = key4.toUpperCase();
       if (uckey in partDesign) {
-        if (Array.isArray(data[key3])) {
-          this.parts[uckey] = data[key3];
+        if (Array.isArray(data[key4])) {
+          this.parts[uckey] = data[key4];
         } else {
-          this.parts[uckey] = [data[key3]];
+          this.parts[uckey] = [data[key4]];
         }
       } else {
-        this[key3] = data[key3];
+        this[key4] = data[key4];
       }
     }
     if (this.interval && typeof this.interval != "number") {
@@ -11201,8 +11944,8 @@ var ComponentParser = class {
     if (typeof options === "undefined") {
       options = {};
     }
-    for (let [key3, value] of Object.entries(options)) {
-      this[key3] = value;
+    for (let [key4, value] of Object.entries(options)) {
+      this[key4] = value;
     }
   }
   /**
@@ -11324,12 +12067,12 @@ function expandCalendar(ics, calendar, days) {
   function add(event, identity3, startTime, endTime) {
     if (event.component.getFirstPropertyValue("status") === "CANCELLED") return;
     const start = startTime.toJSDate(), end = endTime.toJSDate();
-    const key3 = keyPrefix + encode(JSON.stringify([event.uid, identity3]));
+    const key4 = keyPrefix + encode(JSON.stringify([event.uid, identity3]));
     for (const w of windows) {
       if (start >= w.end || end < w.start || end <= w.start && +end !== +start) continue;
       const from = new Date(Math.max(+start, +w.start)), until = new Date(Math.min(+end, +w.end));
       const time2 = startTime.isDate ? "Tutto il giorno" : clock4(from) + "\u2013" + (+until === +w.end ? "24:00" : clock4(until));
-      result.get(w.day).set(key3, { key: key3, time: time2, title: safe(event.summary) || "Evento senza titolo" });
+      result.get(w.day).set(key4, { key: key4, time: time2, title: safe(event.summary) || "Evento senza titolo" });
     }
   }
   const exceptions = events.filter((e) => e.isRecurrenceException());
@@ -11536,16 +12279,16 @@ function renderSyntaxLine(parent, line, areas, openLink) {
   let cursor = 0;
   const links = wikiTokens(line);
   const styles = syntaxTokens(line, areas).filter((token) => !links.some((link) => link.from < token.to && link.to > token.from));
-  for (const { from, to, kind, target: target2, label } of [...styles, ...links].sort((a, b) => a.from - b.from)) {
+  for (const { from, to, kind, target: target3, label } of [...styles, ...links].sort((a, b) => a.from - b.from)) {
     parent.append(line.slice(cursor, from));
     const value = line.slice(from, to);
     if (kind === "wiki") {
-      const task = taskTarget({ path: target2, label });
-      const anchor = parent.createEl("a", { cls: "internal-link", text: task ? task.path.split("/").pop().replace(/\.md$/i, "") : label, attr: { href: "#", "data-href": target2 } });
+      const task = taskTarget({ path: target3, label });
+      const anchor = parent.createEl("a", { cls: "internal-link", text: task ? task.path.split("/").pop().replace(/\.md$/i, "") : label, attr: { href: "#", "data-href": target3 } });
       anchor.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openLink(target2, event.metaKey || event.ctrlKey);
+        openLink(target3, event.metaKey || event.ctrlKey);
       });
       cursor = to;
       continue;
@@ -11657,10 +12400,10 @@ function groupSessions(sessions, estimates = []) {
   const groups = [];
   for (const session of sessions) {
     const notes = sessionNotes(session, estimates);
-    const key3 = JSON.stringify([session.areaId || session.area || session.title, session.noteBlockId || "", session.date, session.members !== void 0 ? session.id : null, notes]);
+    const key4 = JSON.stringify([session.areaId || session.area || session.title, session.noteBlockId || "", session.date, session.members !== void 0 ? session.id : null, notes]);
     const last = groups.at(-1);
-    if (last && last.key === key3 && +sessionBounds(last.sessions.at(-1)).end === +sessionBounds(session).start) last.sessions.push(session);
-    else groups.push({ key: key3, notes, sessions: [session] });
+    if (last && last.key === key4 && +sessionBounds(last.sessions.at(-1)).end === +sessionBounds(session).start) last.sessions.push(session);
+    else groups.push({ key: key4, notes, sessions: [session] });
   }
   return groups;
 }
@@ -11716,9 +12459,9 @@ var NoteEstimates = class {
 };
 
 // obsidian/moved-links.js
-function movedTarget(target2, oldPath, newPath, sourcePath, resolve) {
-  const match = /^([^#]+)(#.*)?$/.exec(target2);
-  if (!match) return target2;
+function movedTarget(target3, oldPath, newPath, sourcePath, resolve) {
+  const match = /^([^#]+)(#.*)?$/.exec(target3);
+  if (!match) return target3;
   const [, raw, fragment = ""] = match;
   let local = raw;
   if (/^\.{1,2}\//.test(raw) && sourcePath) {
@@ -11738,15 +12481,19 @@ function movedTarget(target2, oldPath, newPath, sourcePath, resolve) {
     destination = newPath + path.slice(oldPath.length);
   } else if (withoutMd(oldPath).endsWith("/" + withoutMd(path))) {
     const other = resolve?.(path, sourcePath);
-    if (other && other.path !== newPath) return target2;
+    if (other && other.path !== newPath) return target3;
     destination = newPath;
   } else {
-    return target2;
+    return target3;
   }
   return (raw.startsWith("/") ? "/" : "") + (/\.md$/i.test(path) ? destination : withoutMd(destination)) + fragment;
 }
 function moveBlockLinks(source, move) {
-  return source.replace(/[^\r\n]+/g, (line) => matchCalendarEntry(line) ? line : line.replace(/\[\[([^\]|\n]+)(\|[^\]\n]*)?\]\]/g, (original, path, alias = "") => {
+  return source.replace(/[^\r\n]+/g, (line) => matchCalendarEntry(line) ? line : line.replace(/(cycles=)(\S+)/g, (all, prefix, value) => {
+    if (!line.includes("<!-- tempvs-tasks:")) return all;
+    const cycles = decodeCycles(value).map((c) => ({ ...c, note: c.note ? { ...c.note, path: move(c.note.path) } : null, tasks: c.tasks.map((t) => ({ ...t, path: move(t.path) })) }));
+    return prefix + encodeCycles(cycles);
+  }).replace(/\[\[([^\]|\n]+)(\|[^\]\n]*)?\]\]/g, (original, path, alias = "") => {
     const next = move(path.trim());
     return next === path.trim() ? original : "[[" + next + alias + "]]";
   }));
@@ -11861,10 +12608,10 @@ function renderManualEstimates(parent, source, areas, format) {
 
 // obsidian/daily-blocks.js
 var import_obsidian7 = require("obsidian");
-function newDailyPlanIds(plan, state) {
-  const existing = new Set(state.sessions.map((session) => session.id));
+function newDailyPlanIds(plan, state2) {
+  const existing = new Set(state2.sessions.map((session) => session.id));
   if (plan.records) {
-    for (const record of state.history) existing.add(record.sessionId);
+    for (const record of state2.history) existing.add(record.sessionId);
     const explicit = new Set([...(plan.source || "").matchAll(/<!-- tempvs-allocation:slot-([\w-]+) -->/g)].map((m) => m[1]));
     return plan.records.map((record) => record.sessionId).filter((id) => !existing.has(id) && !explicit.has(id));
   }
@@ -11906,10 +12653,10 @@ var DailyBlocks = class {
     return this.plugin.dailyNotes;
   }
   start() {
-    for (const language2 of ["TEMPVS", "tempvs", "TEMPUS", "tempus"]) this.plugin.registerMarkdownCodeBlockProcessor(language2, (source, el2, ctx) => ctx.addChild(new DailyBlock(el2, this, ctx, source)));
-    this.plugin.registerMarkdownCodeBlockProcessor("tempvs-assegnazioni", (source, el2) => {
-      el2.createEl("strong", { text: "TEMPVS \xB7 Da programmare" });
-      el2.createEl("pre").createEl("code", { text: source.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->/g, "") });
+    for (const language2 of ["TEMPVS", "tempvs", "TEMPUS", "tempus"]) this.plugin.registerMarkdownCodeBlockProcessor(language2, (source, el3, ctx) => ctx.addChild(new DailyBlock(el3, this, ctx, source)));
+    this.plugin.registerMarkdownCodeBlockProcessor("tempvs-assegnazioni", (source, el3) => {
+      el3.createEl("strong", { text: "TEMPVS \xB7 Da programmare" });
+      el3.createEl("pre").createEl("code", { text: source.replace(/\s+<!-- tempvs-allocation:[\w-]+ -->/g, "") });
     });
     const vault = this.plugin.app.vault;
     if (this.plugin.app.workspace.on) this.plugin.registerEvent(this.plugin.app.workspace.on("editor-change", (_editor, view) => {
@@ -12039,13 +12786,13 @@ var DailyBlocks = class {
   }
   async writeAllocations(rows, respectBudget = false, transform) {
     await this.ready;
-    if (rows.some((row2) => row2.note || row2.notes?.length || row2.members?.length)) throw Error("Le sessioni appartengono soltanto alle aree.");
+    if (rows.some((row2) => row2.note && !(row2.note.noBreak && taskTarget(row2.note)) || row2.notes?.length || row2.members?.length)) throw Error("Le sessioni appartengono soltanto alle aree.");
     const allocation = rows[0];
     if (!allocation || rows.some((r) => r.date !== allocation.date)) throw Error("Usa una giornata per operazione.");
     const areas = this.plugin.state.defaults.simple.areas;
     const append = transform || ((text) => rows.reduce((out, row2) => {
       const block2 = findDailyBlocks(out)[0];
-      if (row2.start && row2.note?.seconds == null && row2.note?.label?.startsWith("\u231A ") && block2?.source.trim() && !isRegister(block2.source, areas)) {
+      if (row2.start && !row2.note?.noBreak && row2.note?.seconds == null && row2.note?.label?.startsWith("\u231A ") && block2?.source.trim() && !isRegister(block2.source, areas)) {
         return replaceDailyBlock(out, block2, block2.source + "\n" + legacyRow(row2.area, row2.minutes, row2.start, row2.dayOffset, [row2.note], row2.cycleMinutes, row2.focusMinutes, row2.customBreakMinutes));
       }
       if (!respectBudget || isCanonicalDaily(block2?.source)) return appendUnifiedAllocation(out, row2, areas);
@@ -12294,7 +13041,7 @@ var DailyBlocks = class {
     }
     const notes = (plugin.estimates?.notes || []).filter((n) => relocated(n.path) !== n.path);
     const bindings = Object.values(this.bindings).filter((b) => relocated(b.path) !== b.path);
-    const changed = Object.entries(this.bindings).filter(([, b]) => moveBlockLinks(b.source, (target2) => movedTarget(target2, oldPath, newPath, b.path, (p, s) => plugin.app.metadataCache?.getFirstLinkpathDest?.(p, s))) !== b.source);
+    const changed = Object.entries(this.bindings).filter(([, b]) => moveBlockLinks(b.source, (target3) => movedTarget(target3, oldPath, newPath, b.path, (p, s) => plugin.app.metadataCache?.getFirstLinkpathDest?.(p, s))) !== b.source);
     if (this.ledgerVersions.has(oldPath)) {
       this.ledgerVersions.delete(oldPath);
       this.ledgerVersions.set(newPath, null);
@@ -12315,7 +13062,7 @@ var DailyBlocks = class {
       for (const [id, b] of changed) {
         const ctx = await this.context(b.path);
         if (!ctx || ctx.kind) continue;
-        const source = moveBlockLinks(ctx.block.source, (target2) => movedTarget(target2, oldPath, newPath, b.path, (p, s) => plugin.app.metadataCache?.getFirstLinkpathDest?.(p, s)));
+        const source = moveBlockLinks(ctx.block.source, (target3) => movedTarget(target3, oldPath, newPath, b.path, (p, s) => plugin.app.metadataCache?.getFirstLinkpathDest?.(p, s)));
         if (source !== ctx.block.source) await this.writeSource(ctx.file, id, ctx.block.source, source, ctx.block.lineStart);
         this.schedule(b.path);
       }
@@ -12361,9 +13108,9 @@ var DailyBlocks = class {
         const aliases = Array.isArray(fm?.aliases) ? fm.aliases : [fm?.aliases];
         for (const value of [fm?.title, ...aliases]) {
           if (typeof value !== "string") continue;
-          const key3 = value.trim().normalize().toLowerCase();
-          if (index.has(key3) && index.get(key3) !== file.path) index.set(key3, null);
-          else index.set(key3, file.path);
+          const key4 = value.trim().normalize().toLowerCase();
+          if (index.has(key4) && index.get(key4) !== file.path) index.set(key4, null);
+          else index.set(key4, file.path);
         }
       }
       this.creditAliases = index;
@@ -12372,10 +13119,10 @@ var DailyBlocks = class {
   }
   // T: entries remain manual; only generated C: rows are replaced.
   async syncLedgers(forcePath) {
-    const { app, state } = this.plugin, vault = app.vault;
+    const { app, state: state2 } = this.plugin, vault = app.vault;
     if (!vault?.process || this.indexing || this.unreadDays?.size) return;
-    if (forcePath && !this.ledgerVersions.has(forcePath) && !state.history.some((r) => r.completed)) return;
-    const totals = retrospectiveTotals(state, (id) => this.bindings[id]?.path, (target2, source) => this.resolveCreditPath(target2, source));
+    if (forcePath && !this.ledgerVersions.has(forcePath) && !state2.history.some((r) => r.completed)) return;
+    const totals = retrospectiveTotals(state2, (id) => this.bindings[id]?.path, (target3, source) => this.resolveCreditPath(target3, source));
     const paths = forcePath ? [forcePath] : /* @__PURE__ */ new Set([...totals.keys(), ...this.ledgerVersions.keys()]);
     for (const path of paths) {
       const areas = totals.get(path) || /* @__PURE__ */ new Map(), version = JSON.stringify([...areas].sort());
@@ -12403,7 +13150,7 @@ var DailyBlocks = class {
     return this.queue(async () => {
       if (this.indexing || this.destroyed) return;
       for (const [id, binding] of Object.entries(this.bindings)) {
-        const records = this.plugin.state.history.filter((r) => r.registerBlock === id), selected = new Map([...completed].filter(([key3]) => records.some((r) => r.sessionId === key3 && r.planned)));
+        const records = this.plugin.state.history.filter((r) => r.registerBlock === id), selected = new Map([...completed].filter(([key4]) => records.some((r) => r.sessionId === key4 && r.planned)));
         if (!selected.size) continue;
         const context = await this.context(binding.path);
         if (context?.block.source !== binding.source) throw Error("La daily \xE8 cambiata; sincronizza prima di registrare.");
@@ -12574,8 +13321,8 @@ var DailyBlocks = class {
       const file = context?.file || this.plugin.app.vault.getAbstractFileByPath(path);
       const date = context?.date || this.panelDay(file);
       if (date && file) {
-        const target2 = this.dailyLocation(date).file;
-        if (context?.date || !target2 || target2.path === file.path) await this.loadAllocations(date, file);
+        const target3 = this.dailyLocation(date).file;
+        if (context?.date || !target3 || target3.path === file.path) await this.loadAllocations(date, file);
       }
       if (!context) {
         const hadPartial = this.partialDays.delete(path);
@@ -12640,7 +13387,9 @@ var DailyBlocks = class {
         }
         throw error;
       }
-      await this.commit({ ...context, ...plan, originalSource: context.block.source, keepSource: true });
+      const resolved = await materializeHeadings(this, plan, context);
+      if (resolved !== plan.source) plan = prepareDailyPlan({ source: resolved, date: context.date, blockId, previousSource: binding?.source, protectedBlockIds: this.protectedBlocks(blockId), state: this.plugin.state });
+      await this.commit({ ...context, ...plan, originalSource: context.block.source, keepSource: resolved === context.block.source, preserveSource: true });
       this.errors.delete(path);
       if (this.unreadDays?.delete(path)) await this.syncLedgers();
       this.selectDay(path, context.date);
@@ -12750,6 +13499,7 @@ var DailyBlocks = class {
       if (canonical) {
         const { start, end } = sessionBounds(session), lengths = [(+cut - +start) / 1e3, (+end - +cut) / 1e3];
         const original = siblings.find((h) => h.sessionId === sessionId);
+        if (original?.cycleAttributions !== void 0) throw Error("Una sessione con consuntivi di ciclo non pu\xF2 essere divisa manualmente.");
         const parts = session.members ? distributeParts(session, lengths) : null;
         const byId = new Map(this.plugin.state.sessions.map((s) => [s.id, s]));
         const replacement2 = siblings.flatMap((h) => h.sessionId !== sessionId ? [canonicalSessionLine(h, byId.get(h.sessionId), binding.date)] : [start, cut].map((from, i) => canonicalSessionLine({
@@ -12766,6 +13516,7 @@ var DailyBlocks = class {
         await this.commit({ ...ctx, ...plan2, originalSource: binding.source, preserveSource: true, split: { id: sessionId, row: row2 + at2 } });
         return;
       }
+      if (session.cycleAttributions !== void 0) throw Error("Una sessione con consuntivi di ciclo non pu\xF2 essere divisa manualmente.");
       if (session.members) {
         const { start, end } = sessionBounds(session);
         const lengths = [(+cut - +start) / 1e3, (+end - +cut) / 1e3], parts = distributeParts(session, lengths);
@@ -12783,23 +13534,25 @@ var DailyBlocks = class {
     });
   }
   async syncMemberEstimate(task) {
-    const key3 = task.path + "#^" + task.id, byId = new Map(this.plugin.state.sessions.map((s) => [s.id, s]));
+    const key4 = task.path + "#^" + task.id, byId = new Map(this.plugin.state.sessions.map((s) => [s.id, s]));
     const updates = /* @__PURE__ */ new Map();
     for (const row2 of this.plugin.state.history) {
-      const m = membersOf(row2).find((m2) => m2.path === key3);
-      if (!m || m.portion || !editable(row2, byId.get(row2.sessionId)) || !row2.members && task.seconds == null) continue;
+      const m = membersOf(row2).find((m2) => m2.path === key4);
+      if (!m || !editable(row2, byId.get(row2.sessionId)) || !row2.members && task.seconds == null && !task.noBreak) continue;
       if (task.area && task.area.toLowerCase() !== row2.area.toLowerCase()) throw Error("Conflitto di area nella sessione condivisa.");
       const label = "\u231A " + task.title.replace(/[\[\]|\r\n]/g, " ").trim();
-      if (m.seconds === task.seconds && m.label === label) continue;
+      const seconds = m.portion ? m.seconds : row2.continuous ? taskWorkSeconds(task) : task.seconds;
+      if (m.seconds === seconds && m.label === label && Boolean(m.noBreak) === Boolean(task.noBreak)) continue;
       const list = updates.get(row2.registerBlock) || [];
       list.push({ row: row2, label });
       updates.set(row2.registerBlock, list);
     }
     for (const [id, list] of updates) await memberEdit(this, id, this.bindings[id]?.source, (update) => {
       for (const { row: row2, label } of list) update(row2.sessionId, (draft) => {
-        const m = draft.members.find((m2) => m2.path === key3);
+        const m = draft.members.find((m2) => m2.path === key4);
         if (m) {
-          m.seconds = task.seconds;
+          if (!m.portion) m.seconds = draft.continuous && !(draft.members.length === 1 && !task.noBreak) ? taskWorkSeconds(task) : task.seconds;
+          m.noBreak = task.noBreak === true;
           m.label = label;
         }
       });
@@ -12828,7 +13581,7 @@ var DailyBlocks = class {
       }
       const before = b.source;
       await this.commit({ ...ctx, ...plan, originalSource: before, preserveSource: true });
-      this.lastOrder = { id, day: b.date, before, after: source, until: Math.min(...[...changes].flatMap(([key3, time2]) => [time2, +sessionBounds(sessions.find((s) => s.id === key3)).start])) };
+      this.lastOrder = { id, day: b.date, before, after: source, until: Math.min(...[...changes].flatMap(([key4, time2]) => [time2, +sessionBounds(sessions.find((s) => s.id === key4)).start])) };
       this.plugin.refresh?.(true);
     });
   }
@@ -12863,10 +13616,10 @@ var DailyBlocks = class {
         const sessions = this.plugin.state.sessions.filter((s) => s.noteBlockId === id);
         const byId = new Map(sessions.map((s) => [s.id, s]));
         const replacements = /* @__PURE__ */ new Map();
-        for (const [key3, links] of updates) {
-          const row2 = rows.find((h) => h.sessionId === key3);
+        for (const [key4, links] of updates) {
+          const row2 = rows.find((h) => h.sessionId === key4);
           if (!row2) throw Error("Sessione assente dalla daily.");
-          replacements.set(key3, links === null ? [] : [canonicalSessionLine({ ...row2, linkedNotes: links }, byId.get(key3), binding.date)]);
+          replacements.set(key4, links === null ? [] : [canonicalSessionLine({ ...row2, linkedNotes: links }, byId.get(key4), binding.date)]);
         }
         const rewritten = replaceSessionRows(binding, rows, sessions, replacements);
         lines.splice(0, lines.length, ...rewritten.split("\n"));
@@ -12896,7 +13649,7 @@ var DailyBlocks = class {
           if (/\[\[[^\]]+\]\]/.test(original)) lines[index] = original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g, () => wiki2);
           else if (/^\s*-/.test(original)) lines[index] = original.replace(/^(\s*-\s*)/, (_, prefix) => prefix + wiki2 + " ");
           else lines[index] = original + " " + wiki2;
-          if (row2.members) lines[index] = withMembers(lines[index], sessionId, row2.members, row2.locked);
+          if (row2.members) lines[index] = withMembers(lines[index], sessionId, row2.members, row2.locked, row2.continuous, row2.pauseMode, row2.actualWorkSeconds, row2.cycleAttributions);
           else if (binding.source.split(/\r?\n/)[index].includes("<!-- tempvs-allocation:slot-")) lines[index] += " <!-- tempvs-allocation:slot-" + sessionId + " -->";
         }
       }
@@ -12964,13 +13717,13 @@ var DailyBlocks = class {
           const body = serializeDailyPlan(sessions, binding.date, binding.source);
           const source = explicitDay(binding.source) ? "date: " + binding.date + "\n" + body : body;
           if (source === binding.source) continue;
-          const key3 = archivePlanningKey(this.plugin.state), previousSource = binding.source;
+          const key4 = archivePlanningKey(this.plugin.state), previousSource = binding.source;
           this.applying = true;
           try {
             await this.writeSource(context.file, blockId, previousSource, source, context.block.lineStart);
             try {
               await this.plugin.change(() => {
-                if (archivePlanningKey(this.plugin.state) !== key3) throw Error("Le sessioni sono cambiate durante il salvataggio della nota.");
+                if (archivePlanningKey(this.plugin.state) !== key4) throw Error("Le sessioni sono cambiate durante il salvataggio della nota.");
                 for (const session of this.plugin.state.sessions) if (sessions.some((s) => s.id === session.id)) session.noteBlockId = blockId;
                 this.bindings[blockId] = { ...binding, source, unusedMinutes: 0 };
               });
@@ -13001,8 +13754,8 @@ var DailyBlocks = class {
   }
 };
 var DailyBlock = class extends import_obsidian7.MarkdownRenderChild {
-  constructor(el2, controller, ctx, source) {
-    super(el2);
+  constructor(el3, controller, ctx, source) {
+    super(el3);
     this.controller = controller;
     this.ctx = ctx;
     this.source = source;
@@ -13024,27 +13777,27 @@ var DailyBlock = class extends import_obsidian7.MarkdownRenderChild {
       if (this.disposed || version !== this.version) return;
       this.source = context.block.source;
       if (context.kind === "estimate" || context.kind === "estimate-empty") {
-        const el3 = this.containerEl;
-        const menuOpen = el3.querySelector(".tempvs-estimate-menu")?.open;
-        el3.empty();
-        el3.addClass("tempvs-daily");
+        const el4 = this.containerEl;
+        const menuOpen = el4.querySelector(".tempvs-estimate-menu")?.open;
+        el4.empty();
+        el4.addClass("tempvs-daily");
         const error2 = this.controller.errors.get(this.ctx.sourcePath);
-        if (error2) el3.createEl("p", { text: error2, cls: "tempvs-daily-error" });
+        if (error2) el4.createEl("p", { text: error2, cls: "tempvs-daily-error" });
         const note = this.controller.plugin.estimates?.find(this.ctx.sourcePath);
         if (note && !note.archived) {
-          const box = this.controller.plugin.estimates.render(el3, note);
+          const box = this.controller.plugin.estimates.render(el4, note);
           if (menuOpen && box.querySelector(".tempvs-estimate-menu")) box.querySelector(".tempvs-estimate-menu").open = true;
         }
         return;
       }
-      const el2 = this.containerEl;
-      el2.empty();
-      el2.addClass("tempvs-daily");
+      const el3 = this.containerEl;
+      el3.empty();
+      el3.addClass("tempvs-daily");
       if (context.kind === "ledger") {
-        renderManualEstimates(el2, context.block.source, this.controller.plugin.config.areas, readableDuration);
+        renderManualEstimates(el3, context.block.source, this.controller.plugin.config.areas, readableDuration);
         return;
       }
-      const code = el2.createEl("pre").createEl("code");
+      const code = el3.createEl("pre").createEl("code");
       const records = this.controller.plugin.state.history.filter((h) => h.registerBlock === this.controller.bindingId(this.ctx.sourcePath));
       const plannedRows = new Set(records.filter((r) => r.planned).map((r) => r.sourceRow));
       const areas = this.controller.plugin.config.areas;
@@ -13062,7 +13815,7 @@ var DailyBlock = class extends import_obsidian7.MarkdownRenderChild {
           code.createSpan({ text: "Google Calendar \xB7 " + calendar[1] + " \xB7 " + calendar[2] });
           continue;
         }
-        renderSyntaxLine(code, bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "").replace(/\s+<!-- tempvs-start:\d+ -->\s*$/, ""), this.controller.plugin.config.areas, (target2, newLeaf) => this.controller.plugin.app.workspace.openLinkText(target2, this.ctx.sourcePath, newLeaf).catch((e) => new import_obsidian7.Notice(e.message)));
+        renderSyntaxLine(code, bareSessionRow(line).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/, "").replace(/\s+<!-- tempvs-start:\d+ -->\s*$/, ""), this.controller.plugin.config.areas, (target3, newLeaf) => this.controller.plugin.app.workspace.openLinkText(target3, this.ctx.sourcePath, newLeaf).catch((e) => new import_obsidian7.Notice(e.message)));
         const heading = matchBudgetHeading(line, areas);
         if (heading?.plain) {
           const budget = binding?.budgets?.find((b) => b.area === heading.name);
@@ -13085,17 +13838,17 @@ var DailyBlock = class extends import_obsidian7.MarkdownRenderChild {
         const minutes3 = (items) => new Intl.NumberFormat("it-IT", { maximumFractionDigits: 2 }).format(items.reduce((sum, h) => sum + (h.completedSeconds === void 0 ? h.minutes : h.completedSeconds / 60), 0));
         const planned = rows.filter((row2) => row2.planned), registered = rows.filter((row2) => !row2.planned);
         const summary = (planned.length ? minutes3(planned) + " min pianificati \xB7 " : "") + minutes3(registered) + " min registrati, pause comprese";
-        el2.createEl("small", { text: error || summary, attr: { role: error ? "alert" : "status" } });
+        el3.createEl("small", { text: error || summary, attr: { role: error ? "alert" : "status" } });
         if (!error) {
-          for (const warning of binding?.warnings || []) if (!shown.has(warning)) el2.createEl("small", { cls: "tempvs-muted", text: warning, attr: { role: "status" } });
+          for (const warning of binding?.warnings || []) if (!shown.has(warning)) el3.createEl("small", { cls: "tempvs-muted", text: warning, attr: { role: "status" } });
         }
         const legacy = lines.map((line) => matchBudgetHeading(line, areas)).find((heading) => heading?.legacy);
-        if (legacy && !error) el2.createEl("small", { cls: "tempvs-muted", text: "Per il budget usa " + legacy.name + " = " + legacy.value + legacy.unit + "." });
+        if (legacy && !error) el3.createEl("small", { cls: "tempvs-muted", text: "Per il budget usa " + legacy.name + " = " + legacy.value + legacy.unit + "." });
         return;
       }
       const manual = daySessions(this.controller.plugin.state, context.date, this.controller.bindingId(this.ctx.sourcePath)).filter((s) => s.noteBlockId === this.controller.bindingId(this.ctx.sourcePath));
       const actual = manual.reduce((n, s) => n + (sessionBounds(s).end - sessionBounds(s).start), 0) / 6e4;
-      el2.createEl("small", { text: error || (binding?.source === this.source ? "Intervalli sincronizzati" + (manual.length ? " \xB7 " + new Intl.NumberFormat("it-IT", { maximumFractionDigits: 2 }).format(actual) + " min registrati, pause comprese" : "") + (binding.unusedMinutes ? " \xB7 " + binding.unusedMinutes + " minuti finali liberi" : "") : "Aggiornamento automatico\u2026"), cls: error ? "tempvs-daily-error" : "tempvs-muted", attr: { role: error ? "alert" : "status" } });
+      el3.createEl("small", { text: error || (binding?.source === this.source ? "Intervalli sincronizzati" + (manual.length ? " \xB7 " + new Intl.NumberFormat("it-IT", { maximumFractionDigits: 2 }).format(actual) + " min registrati, pause comprese" : "") + (binding.unusedMinutes ? " \xB7 " + binding.unusedMinutes + " minuti finali liberi" : "") : "Aggiornamento automatico\u2026"), cls: error ? "tempvs-daily-error" : "tempvs-muted", attr: { role: error ? "alert" : "status" } });
     } catch (error) {
       if (this.disposed || version !== this.version) return;
       this.containerEl.empty();
@@ -13401,9 +14154,9 @@ var VIEW_TYPE = "tempvs-timer";
 var ZERO = () => normalizeArchive({ sessions: [] });
 var uuid = () => globalThis.crypto?.randomUUID?.() || String(Date.now()) + "-" + Math.random().toString(36).slice(2);
 var button = (parent, label, action2) => {
-  const el2 = parent.createEl("button", { text: label });
-  el2.addEventListener("click", () => Promise.resolve().then(action2).catch((e) => new import_obsidian10.Notice(e.message)));
-  return el2;
+  const el3 = parent.createEl("button", { text: label });
+  el3.addEventListener("click", () => Promise.resolve().then(action2).catch((e) => new import_obsidian10.Notice(e.message)));
+  return el3;
 };
 var today = () => localDateString();
 var shiftDate = (value, change) => {
@@ -13413,13 +14166,13 @@ var shiftDate = (value, change) => {
   return localDateString(d);
 };
 var iconButton = (parent, icon, label, action2) => {
-  const el2 = parent.createEl("button", { cls: "tempvs-icon-button", attr: { "aria-label": label, "title": label } });
-  (0, import_obsidian10.setIcon)(el2, icon);
-  el2.addEventListener("click", () => Promise.resolve().then(action2).catch((e) => new import_obsidian10.Notice(e.message)));
-  return el2;
+  const el3 = parent.createEl("button", { cls: "tempvs-icon-button", attr: { "aria-label": label, "title": label } });
+  (0, import_obsidian10.setIcon)(el3, icon);
+  el3.addEventListener("click", () => Promise.resolve().then(action2).catch((e) => new import_obsidian10.Notice(e.message)));
+  return el3;
 };
-var setPanel = (el2, show) => {
-  el2.hidden = !show;
+var setPanel = (el3, show) => {
+  el3.hidden = !show;
 };
 var TempvsView = class extends import_obsidian10.ItemView {
   constructor(leaf, plugin) {
@@ -13479,6 +14232,12 @@ var TempvsView = class extends import_obsidian10.ItemView {
     const progress = face.createDiv({ cls: "tempvs-progress", attr: { role: "progressbar", "aria-label": "Avanzamento della fase", "aria-valuemin": "0", "aria-valuemax": "100" } });
     progress.createDiv({ cls: "tempvs-progress-fill" });
     timer.createDiv({ cls: "tempvs-timer-hint" });
+    const sequence = timer.createDiv({ cls: "tempvs-task-sequence" });
+    sequence.createDiv({ cls: "tempvs-sequence-current" });
+    sequence.createDiv({ cls: "tempvs-sequence-next" });
+    const sequenceActions = sequence.createDiv({ cls: "tempvs-controls" });
+    button(sequenceActions, "Passa alla successiva", () => plugin.stepSequence(false));
+    button(sequenceActions, "Continua task", () => plugin.stepSequence(true)).addClass("tempvs-sequence-hold");
     const controls = root.createDiv({ cls: "tempvs-controls tempvs-primary-controls" });
     const pauseButton = button(controls, "Pausa", () => plugin.togglePause());
     pauseButton.addClass("mod-cta", "tempvs-pause-button");
@@ -13533,7 +14292,7 @@ var TempvsView = class extends import_obsidian10.ItemView {
     gross.required = true;
     const presets = form.createDiv({ cls: "tempvs-presets", attr: { role: "group", "aria-label": "Durate rapide" } });
     const updatePresets = () => {
-      for (const el2 of presets.children) el2.setAttribute("aria-pressed", String(el2.dataset.minutes === gross.value));
+      for (const el3 of presets.children) el3.setAttribute("aria-pressed", String(el3.dataset.minutes === gross.value));
     };
     for (const value of [15, 30, 60]) {
       const preset = button(presets, value + " min", () => {
@@ -13683,18 +14442,18 @@ var TempvsView = class extends import_obsidian10.ItemView {
     this.showCreation();
     this.applyPanel();
     if (this.panel) {
-      const el2 = this.containerEl.children[1].querySelector(".tempvs-" + this.panel + "-panel");
-      el2?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "nearest" });
-      el2?.querySelector("select, input, button")?.focus({ preventScroll: true });
+      const el3 = this.containerEl.children[1].querySelector(".tempvs-" + this.panel + "-panel");
+      el3?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "nearest" });
+      el3?.querySelector("select, input, button")?.focus({ preventScroll: true });
     }
   }
   applyPanel() {
     const root = this.containerEl.children[1];
     for (const name of ["create", "sound"]) {
-      const el2 = root.querySelector(".tempvs-" + name + "-panel");
-      if (el2) {
-        el2.id = this.panelId + "-" + name;
-        setPanel(el2, this.panel === name);
+      const el3 = root.querySelector(".tempvs-" + name + "-panel");
+      if (el3) {
+        el3.id = this.panelId + "-" + name;
+        setPanel(el3, this.panel === name);
       }
     }
     for (const trigger of root.querySelectorAll("[data-panel]")) {
@@ -13718,7 +14477,7 @@ var TempvsView = class extends import_obsidian10.ItemView {
   }
   renderSessionControls(parent, row2, session, block2) {
     if (row2 && block2 && this.plugin.taskSync) sessionTasks(parent, this.plugin, row2, block2, session, this);
-    if (row2?.planned && !row2.locked && session && !session.paused && !session.finished && getPhase(session).kind === "work" && this.plugin.active()?.id === session.id && !this.plugin.breakOverlay.visible) {
+    if (row2?.planned && !row2.locked && session && !session.continuous && !session.paused && !session.finished && getPhase(session).kind === "work" && this.plugin.active()?.id === session.id && !this.plugin.breakOverlay.visible) {
       const { start, end } = sessionBounds(session), now = Date.now();
       const cut = +start + (Math.ceil((now - +start) / 6e4) + 1) * 6e4;
       if (cut < +end) button(parent, "Modifica task rimanenti", () => {
@@ -13730,7 +14489,7 @@ var TempvsView = class extends import_obsidian10.ItemView {
         modal.open();
       });
     }
-    if (session?.registerPlanned && sessionBounds(session).end - sessionBounds(session).start >= 12e4)
+    if (session?.registerPlanned && !session.continuous && sessionBounds(session).end - sessionBounds(session).start >= 12e4)
       button(parent, "Dividi qui", () => new SplitSessionModal(this.plugin, session).open());
   }
   update(full = false) {
@@ -13757,6 +14516,19 @@ var TempvsView = class extends import_obsidian10.ItemView {
     progress.setAttribute("aria-valuenow", String(Math.round(phase?.progress || 0)));
     progress.firstElementChild.style.width = (phase?.progress || 0) + "%";
     root.querySelector(".tempvs-timer-hint").textContent = phase ? "Fine sessione alle " + preciseClock(phase.sessionEnd) + (active.paused ? " \xB7 L\u2019orario continua a scorrere" : "") : next ? "Inizio alle " + preciseClock(nextBounds.start) + (next.date !== today() ? " \xB7 " + next.date : "") + " \xB7 fine alle " + preciseClock(nextBounds.end) : "Il tuo prossimo passo: Nuova sessione";
+    const sequence = root.querySelector(".tempvs-task-sequence");
+    if (sequence) {
+      const info = active?.continuous && phase?.kind === "work" ? sequenceView(active) : null;
+      sequence.hidden = !info;
+      if (info) {
+        const label = (m) => m.label.replace(/^⌚ /, "");
+        sequence.querySelector(".tempvs-sequence-current").textContent = info.current ? label(info.current) + " \xB7 " + mmss(Math.ceil(info.remaining)) + " residui / " + mmss(info.current.seconds || 0) + " previsti" : "Tempo libero nella sessione";
+        sequence.querySelector(".tempvs-sequence-next").textContent = info.next.length ? "Successive: " + info.next.map((m) => label(m) + " (" + mmss(m.seconds || 0) + ")").join(" \xB7 ") : "";
+        const buttons = sequence.querySelectorAll("button");
+        for (const b of buttons) b.disabled = !info.current || active.paused;
+        sequence.querySelector(".tempvs-sequence-hold").textContent = info.hold ? "Ripristina avanzamento" : "Continua task";
+      }
+    }
     const pause = root.querySelector(".tempvs-pause-button");
     const finish = root.querySelector(".tempvs-finish-button");
     if (pause) {
@@ -13876,18 +14648,18 @@ var TempvsView = class extends import_obsidian10.ItemView {
       if (ids.length === 1) this.renderSessionControls(item, rows.get(first.id), first, block2);
       if (ids.length > 1) {
         const detail = info.createEl("details", { cls: "tempvs-session-cycles" });
-        const key3 = ids.join("|");
-        detail.open = expanded.has(key3);
+        const key4 = ids.join("|");
+        detail.open = expanded.has(key4);
         detail.addEventListener("toggle", () => {
-          if (detail.open) expanded.add(key3);
-          else expanded.delete(key3);
+          if (detail.open) expanded.add(key4);
+          else expanded.delete(key4);
         });
         detail.createEl("summary", { text: "Singole sessioni" });
         for (const s of group.sessions) {
           const row2 = detail.createDiv({ cls: "tempvs-session-cycle" });
           const { start: start2, end: end2 } = sessionBounds(s);
           const gross = Math.round(s.cycleMinutes * 60), focus = Math.round(gross * 5 / 6);
-          row2.createEl("span", { text: preciseClock(start2) + "\u2013" + preciseClock(end2) + " \xB7 " + (s.finished ? "Conclusa" : end2 <= now ? "Non registrata" : s.id === active?.id ? "In corso" : "Programmata") + (s.cycleMinutes ? " \xB7 " + readableDuration(focus) + " focus / " + readableDuration(gross - focus) + " pausa" : "") });
+          row2.createEl("span", { text: preciseClock(start2) + "\u2013" + preciseClock(end2) + " \xB7 " + (s.finished ? "Conclusa" : end2 <= now ? "Non registrata" : s.id === active?.id ? "In corso" : "Programmata") + (s.breakEnabled === false ? " \xB7 senza pause" : s.cycleMinutes ? " \xB7 " + readableDuration(focus) + " focus / " + readableDuration(gross - focus) + " pausa" : "") });
           this.renderSessionControls(row2, rows.get(s.id), s, block2);
           if (!s.finished && start2 > now) iconButton(row2, "trash-2", "Elimina sessione " + preciseClock(start2), () => plugin.removeSession(s.id));
         }
@@ -13907,6 +14679,14 @@ var TempvsView = class extends import_obsidian10.ItemView {
       const heading = item.createDiv({ cls: "tempvs-allocation-heading" });
       const label = allocation.budgetSession ? allocation.count + (allocation.count === 1 ? " sessione libera da " : " sessioni libere da ") + readableDuration(allocation.seconds) : durationLabel(allocation.minutes) + " \xB7 Da programmare";
       heading.createEl("strong", { text: allocation.area + " \xB7 " + label });
+      if (allocation.unified && allocation.canonical && allocation.date === today()) {
+        const id = allocation.registerBlock, b = plugin.daily.bindings[id];
+        if (b && !allocation.locked) button(heading, "Avvia adesso", () => replanSession(plugin.daily, id, b.source, allocation.id, { immediate: true }));
+      }
+      if (allocation.unified && allocation.registerBlock) {
+        for (const note of allocation.linkedNotes || []) item.createEl("small", { text: note.label || note.path });
+        this.renderSessionControls(item, allocation, null, allocation.registerBlock);
+      }
       if (!allocation.budgetSession) iconButton(heading, "trash-2", "Elimina tempo assegnato", () => plugin.removeAllocation(allocation));
       const links = item.createDiv({ cls: "tempvs-allocation-links" });
       if (allocation.file) {
@@ -13946,18 +14726,18 @@ var TempvsSettings = class extends import_obsidian10.PluginSettingTab {
     this.plugin = plugin;
   }
   display() {
-    const el2 = this.containerEl;
-    const open = new Set([...el2.querySelectorAll("details[open]")].map((item) => item.dataset.section));
-    el2.empty();
-    el2.createEl("h2", { text: "TEMPVS \u2014 Impostazioni" });
-    new import_obsidian10.Setting(el2).setName("Modalit\xE0 e-ink").setDesc("Su questo dispositivo, il conto alla rovescia si aggiorna solo nel pannello visibile. Con Obsidian aperto ricevi un avviso a inizio sessione, pausa e ripresa.").addToggle((t) => t.setValue(this.plugin.eink).onChange((value) => this.plugin.setEink(value)));
-    new import_obsidian10.Setting(el2).setName("Avvisi sonori").setDesc("Segnale udibile ai cambi tra concentrazione e pausa, quando Obsidian \xE8 in primo piano.").addToggle((t) => t.setValue(this.plugin.chimeEnabled).onChange(async (value) => {
+    const el3 = this.containerEl;
+    const open = new Set([...el3.querySelectorAll("details[open]")].map((item) => item.dataset.section));
+    el3.empty();
+    el3.createEl("h2", { text: "TEMPVS \u2014 Impostazioni" });
+    new import_obsidian10.Setting(el3).setName("Modalit\xE0 e-ink").setDesc("Su questo dispositivo, il conto alla rovescia si aggiorna solo nel pannello visibile. Con Obsidian aperto ricevi un avviso a inizio sessione, pausa e ripresa.").addToggle((t) => t.setValue(this.plugin.eink).onChange((value) => this.plugin.setEink(value)));
+    new import_obsidian10.Setting(el3).setName("Avvisi sonori").setDesc("Segnale udibile ai cambi tra concentrazione e pausa, quando Obsidian \xE8 in primo piano.").addToggle((t) => t.setValue(this.plugin.chimeEnabled).onChange(async (value) => {
       this.plugin.chimeEnabled = value;
       if (value) this.plugin.chime.arm();
       await this.plugin.persist();
     }));
     const section = (label) => {
-      const details = el2.createEl("details");
+      const details = el3.createEl("details");
       details.dataset.section = label;
       details.open = open.has(label);
       details.createEl("summary", { text: label });
@@ -13969,12 +14749,12 @@ var TempvsSettings = class extends import_obsidian10.PluginSettingTab {
       await this.plugin.persist();
       await this.plugin.openView(true);
     }));
-    for (const [key3, label, choices] of [
+    for (const [key4, label, choices] of [
       ["timerStyle", "Aspetto del timer", { digits: "Sole cifre", bar: "Cifre con barra", ring: "Cifre con anello" }],
       ["clockSize", "Dimensione delle cifre", { small: "Piccole", medium: "Medie", large: "Grandi" }]
     ]) {
-      new import_obsidian10.Setting(timer).setName(label).addDropdown((d) => d.addOptions(choices).setValue(this.plugin[key3]).onChange(async (value) => {
-        this.plugin[key3] = value;
+      new import_obsidian10.Setting(timer).setName(label).addDropdown((d) => d.addOptions(choices).setValue(this.plugin[key4]).onChange(async (value) => {
+        this.plugin[key4] = value;
         this.plugin.refresh(true);
         await this.plugin.persist();
       }));
@@ -14100,11 +14880,11 @@ var TempvsSettings = class extends import_obsidian10.PluginSettingTab {
         for (const other of this.plugin.config.areas.filter((a) => a.name !== area.name))
           transfer.createEl("option", { text: "Trasferisci in " + other.name, value: other.name });
         heading.addButton((b) => b.setButtonText("Elimina").onClick(async () => {
-          const target2 = transfer.value;
-          if (!await confirmTempvs(this.plugin.app, "Eliminare \xAB" + area.name + "\xBB?", "Le sessioni, le attivit\xE0 e lo storico verranno trasferiti nell'area \xAB" + target2 + "\xBB senza cancellare i tempi registrati.")) return;
+          const target3 = transfer.value;
+          if (!await confirmTempvs(this.plugin.app, "Eliminare \xAB" + area.name + "\xBB?", "Le sessioni, le attivit\xE0 e lo storico verranno trasferiti nell'area \xAB" + target3 + "\xBB senza cancellare i tempi registrati.")) return;
           try {
             await this.plugin.change(() => {
-              this.plugin.remapArea(area.name, target2);
+              this.plugin.remapArea(area.name, target3);
               this.plugin.config.areas = this.plugin.config.areas.filter((a) => a.name !== area.name);
             });
             this.display();
@@ -14183,6 +14963,9 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
     this.prepareBreakTasks = (session, phase, settings = this.breakSettings) => snapshot(this, session, phase, settings);
     this.confirmBreakTasks = (session, phase, settings, initial, selected) => confirmBreakSelection(this, session, phase, settings, initial, selected);
     this.breakOverlay.mountTaskPicker = (container, session, phase, stillOpen) => mountBreakTaskPicker(this, container, session, phase, this.breakSettings, stillOpen);
+    this.prepareBreakAttribution = (session, phase) => attributionSnapshot(this, session, phase);
+    this.confirmBreakAttribution = (session, phase, initial, selection) => saveBreakAttribution(this, session, phase, initial, selection);
+    this.breakOverlay.mountAttribution = (container, session, phase, stillOpen) => mountBreakAttribution(this, container, session, phase, stillOpen);
     this.lastTick = Date.now();
     this.lastSave = Date.now();
     this.lastNoticeCheck = Date.now();
@@ -14466,7 +15249,7 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
     }
     const completed = /* @__PURE__ */ new Map();
     for (const s of this.state.sessions) {
-      const elapsed = measuredFocus(s, this.lastTick, now, this.eink ? Infinity : 15e3);
+      const elapsed = observeCycleWork(s, this.lastTick, now, this.eink ? Infinity : 15e3);
       if (elapsed > 0) {
         s.actualSeconds = (s.actualSeconds || 0) + elapsed;
         this.dirty = true;
@@ -14515,7 +15298,7 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
     for (const s of sessions) {
       if (existing.has(s.id) || s.completed) continue;
       const flags = this.timerFlags[this.timerKey(s)];
-      if (flags && flags.until > Date.now()) Object.assign(s, { paused: flags.paused, finished: flags.finished, actualSeconds: flags.actualSeconds, phaseSchedule: flags.phaseSchedule });
+      if (flags && flags.until > Date.now()) Object.assign(s, { paused: flags.paused, finished: flags.finished, actualSeconds: Math.max(s.actualSeconds || 0, flags.actualSeconds || 0), phaseSchedule: flags.phaseSchedule, sequenceState: flags.sequenceState, observedCycles: flags.observedCycles });
     }
   }
   async persist() {
@@ -14523,7 +15306,7 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
     const defaults = JSON.parse(JSON.stringify(this.state.defaults));
     delete defaults.simple.noteEstimates;
     const now = Date.now();
-    for (const [key3, flags] of Object.entries(this.timerFlags)) if (flags.until <= now) delete this.timerFlags[key3];
+    for (const [key4, flags] of Object.entries(this.timerFlags)) if (flags.until <= now) delete this.timerFlags[key4];
     for (const session of this.state.sessions) {
       const bounds = sessionBounds(session);
       if (session.completed) {
@@ -14531,8 +15314,8 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
         continue;
       }
       if (+bounds.end <= now || +bounds.start > now && !session.phaseSchedule) continue;
-      const key3 = this.timerKey(session);
-      this.timerFlags[key3] = { until: +bounds.end, paused: !!session.paused, finished: !!session.finished, actualSeconds: session.actualSeconds || 0, phaseSchedule: session.phaseSchedule };
+      const key4 = this.timerKey(session);
+      this.timerFlags[key4] = { until: +bounds.end, paused: !!session.paused, finished: !!session.finished, actualSeconds: session.actualSeconds || 0, phaseSchedule: session.phaseSchedule, sequenceState: session.sequenceState, observedCycles: session.observedCycles };
     }
     for (const note of this.estimates?.notes || []) {
       if (note.completed) this.noteFlags[note.path] = { completed: true };
@@ -14613,7 +15396,8 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
       offsetMs: now.getSeconds() * 1e3 + now.getMilliseconds(),
       cycleMinutes,
       focusMinutes: cycleMinutes ? void 0 : focus,
-      customBreakMinutes: pause
+      customBreakMinutes: pause,
+      ...note?.noBreak ? { note } : {}
     });
   }
   async schedule(text, date) {
@@ -14689,6 +15473,16 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
     await this.daily.syncFile(allocation.file.path);
     throw Error("La daily usa ora il blocco unificato. Scegli la riga aggiornata per impostare l\u2019orario.");
   }
+  async stepSequence(hold) {
+    this.record();
+    const s = this.active();
+    if (!s?.continuous || s.paused || getPhase(s).kind !== "work") throw Error("Nessuna task in corso.");
+    await this.change(() => {
+      if (hold) sequenceHold(s);
+      else sequenceNext(s);
+    });
+    this.refresh(true);
+  }
   async togglePause() {
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
@@ -14701,8 +15495,11 @@ var TempvsPlugin = class extends import_obsidian10.Plugin {
   async finish() {
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
-    const bounds = sessionBounds(s), seconds = Math.max(0, Math.min(Math.round((bounds.end - bounds.start) / 1e3), Math.round((Date.now() - bounds.start) / 1e3)));
+    this.record();
+    const bounds = sessionBounds(s);
+    let seconds = 0;
     await this.change(() => {
+      seconds = Math.max(0, Math.min(Math.round((bounds.end - bounds.start) / 1e3), Math.round((Date.now() - bounds.start) / 1e3)));
       s.finished = true;
       s.paused = false;
     });
