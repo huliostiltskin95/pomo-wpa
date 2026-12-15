@@ -77,10 +77,10 @@ export function memberEdit(daily,id,expected,mutate,guard=()=>{}){
    fn(draft);
    // New/edited multi-task sessions use individual work estimates, not Pomodoro shares.
    // Preserve the established grammar and old completed rows.
-   if(draft.members.length>1){
+   if(draft.continuous||draft.members.length>1){
     for(const m of draft.members){if(m.seconds==null){const t=liveTask(p,m);if(t)m.seconds=taskWorkSeconds(t);}}
-    draft.continuous=draft.members.every(m=>m.seconds!=null);
-   }else if(!draft.members.length)draft.continuous=false;
+    draft.continuous=draft.members.length>0&&draft.members.every(m=>m.seconds!=null);
+   }
    splitCredit(Math.round(row.minutes*60),draft.members);
    edits.set(key,[sessionLine(draft,s,b.date)]);
   };

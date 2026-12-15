@@ -101,13 +101,14 @@ export class TaskSync {
    seen.add(r.sessionId);
    if(area&&area!==r.area||day&&day!==r.registerDay)continue;
    const s=byId.get(r.sessionId);
-   if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.minutes*60);
+   if(r.continuous){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
+   else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.minutes*60);
   }
   for(const s of sessions){
    const source=this.daily.bindings[s.noteBlockId]?.path;
    if(!source||seen.has(s.id)||s.dailyRetired||s.manualSuperseded||area&&area!==s.area||day&&day!==s.date)continue;
    const {start,end}=sessionBounds(s);
-   if(s.finished||+end<=now)add(s,source,(+end-+start)/1000);
+   if(!s.continuous&&(s.finished||+end<=now))add(s,source,(+end-+start)/1000);
   }
   return seconds;
  }

@@ -3,8 +3,10 @@
 function state(s){
  const m=s.members||[];
  const x=s.sequenceState;
- if(x&&Array.isArray(x.credited)&&x.credited.length===m.length&&Number.isInteger(x.index)&&x.index>=0&&x.index<=m.length)return x;
- return s.sequenceState={index:0,credited:m.map(()=>0),hold:false};
+ const paths=m.map(t=>t.path);
+ if(x&&Array.isArray(x.credited)&&x.credited.length===m.length&&x.credited.every(n=>Number.isFinite(n)&&n>=0)&&
+    JSON.stringify(x.paths)===JSON.stringify(paths)&&Number.isInteger(x.index)&&x.index>=0&&x.index<=m.length)return x;
+ return s.sequenceState={index:0,credited:m.map(()=>0),paths,hold:false};
 }
 function settle(s,x){
  const m=s.members||[];
@@ -35,7 +37,7 @@ export function sequenceHold(s){
 export function sequenceSnapshot(s,members,gross){
  let left=gross;
  return members.map((m,i)=>{
-  const raw=s?.sequenceState?.credited?.[i];
+  const raw=s?.sequenceState?.paths?.[i]===m.path?s.sequenceState.credited?.[i]:undefined;
   const n=Math.min(left,Number.isFinite(raw)?Math.max(0,Math.floor(raw)):0);left-=n;
   return {...m,actualSeconds:n};
  });

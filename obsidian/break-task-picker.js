@@ -129,7 +129,8 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  // A planned task keeps its residual work duration. Capacity errors are explicit.
  const remaining=splitCredit(gross,keep).capacity;
  if(additions.length&&remaining<=0)throw Error('Nessuna capacità residua: rimuovi una quota esistente oppure scegli un’altra sessione.');
- const pending=additions.map(t=>({...t,seconds:t.residual}));
+ const composite=fresh.row.continuous||keep.length+additions.length>1;
+ const pending=additions.map(t=>({...t,seconds:composite?t.residual:t.seconds==null?null:Math.min(t.seconds,remaining)}));
  // Never shrink individual estimates silently: reject over-capacity selections.
 
  splitCredit(gross,[...keep,...pending.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);

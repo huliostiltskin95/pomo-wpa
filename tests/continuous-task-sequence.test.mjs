@@ -33,3 +33,9 @@ test('historical shared session retains traditional credit and legacy metadata',
  assert.equal(row.continuous,undefined);
  assert.equal(recordedShares({...row,minutes:30},900).shares[0].share,15);
 });
+
+test('runtime cursor cannot credit a different task after a stale snapshot',()=>{
+ const s={continuous:true,members};advanceSequence(s,20);
+ const reversed=[...members].reverse();
+ assert.equal(sequenceSnapshot(s,reversed,20).reduce((n,m)=>n+m.actualSeconds,0),0);
+});

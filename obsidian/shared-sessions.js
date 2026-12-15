@@ -59,6 +59,7 @@ export function readMembers(line){
   members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{}),...(item[5]!==undefined?{actualSeconds:Number(item[5])}:{})});
   rest=rest.slice(item[0].length).trim();
  }
+ if(continuous&&members.some(m=>m.seconds==null)||!continuous&&members.some(m=>m.actualSeconds!==undefined))throw Error('Metadati della sequenza non validi.');
  return {members,locked,...(continuous?{continuous:true}:{})};
 }
 export function withMembers(line,id,members,locked=false,continuous=false){

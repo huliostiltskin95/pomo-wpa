@@ -101,7 +101,7 @@ class TempvsView extends ItemView {
     sequence.createDiv({cls:"tempvs-sequence-current"});
     sequence.createDiv({cls:"tempvs-sequence-next"});
     const sequenceActions=sequence.createDiv({cls:"tempvs-controls"});
-    button(sequenceActions,"Task successiva",()=>plugin.stepSequence(false));
+    button(sequenceActions,"Passa alla successiva",()=>plugin.stepSequence(false));
     button(sequenceActions,"Continua task",()=>plugin.stepSequence(true)).addClass("tempvs-sequence-hold");
     const controls = root.createDiv({cls:"tempvs-controls tempvs-primary-controls"});
     const pauseButton = button(controls,"Pausa",()=>plugin.togglePause());
@@ -347,7 +347,7 @@ class TempvsView extends ItemView {
       sequence.hidden=!info;
       if(info){
         const label=m=>m.label.replace(/^⌚ /,'');
-        sequence.querySelector(".tempvs-sequence-current").textContent=info.current?label(info.current)+" · "+mmss(Math.ceil(info.remaining)):"Tempo libero nella sessione";
+        sequence.querySelector(".tempvs-sequence-current").textContent=info.current?label(info.current)+" · "+mmss(Math.ceil(info.remaining))+" residui / "+mmss(info.current.seconds||0)+" previsti":"Tempo libero nella sessione";
         sequence.querySelector(".tempvs-sequence-next").textContent=info.next.length?"Successive: "+info.next.map(m=>label(m)+" ("+mmss(m.seconds||0)+")").join(" · "):"";
         const buttons=sequence.querySelectorAll("button");for(const b of buttons)b.disabled=!info.current||active.paused;
         sequence.querySelector(".tempvs-sequence-hold").textContent=info.hold?"Ripristina avanzamento":"Continua task";
@@ -1158,8 +1158,9 @@ export default class TempvsPlugin extends Plugin {
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
     this.record();
-    const bounds=sessionBounds(s),seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),s.continuous?Math.floor(s.actualSeconds||0):Math.round((Date.now()-bounds.start)/1000)));
-    await this.change(() => { s.finished = true; s.paused = false; });
+    const bounds=sessionBounds(s);
+    let seconds=0;
+    await this.change(() => { seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),s.continuous?Math.floor(s.actualSeconds||0):Math.round((Date.now()-bounds.start)/1000)));s.finished = true; s.paused = false; });
     if(s.registerPlanned){await this.queueCompleted(new Map([[s.id,seconds]]));if(this.pendingCompletions?.has(s.id))await this.queueCompleted(new Map());}
     this.lastNoticeCheck = Date.now();
     this.lastNotifiedPhase = this.currentNoticePhase(new Date(this.lastNoticeCheck));

@@ -20,7 +20,7 @@ function sessionOptions(p,task,day){
    if(!editable(row,s)||members.some(m=>m.path===task.path+'#^'+task.id))continue;
    try{assertCompatible(p,row,members,task);}catch{continue;}
    const capacity=splitCredit(Math.round(row.minutes*60),members).capacity;
-   rows.push({row,capacity,fits:capacity>=(taskWorkSeconds(task)??1),id,source:b.source});
+   rows.push({row,capacity,fits:capacity>=((row.continuous||members.length?taskWorkSeconds(task):task.seconds)??1),id,source:b.source});
   }
  }
  return rows.sort((a,b)=>Number(b.fits)-Number(a.fits)||Number(b.capacity>0)-Number(a.capacity>0)||(a.row.start||'99').localeCompare(b.row.start||'99'));
@@ -29,9 +29,10 @@ async function addTasks(p,id,key,tasks,expected,origin){
  const current=dayRecords(p,id).find(row=>row.sessionId===key);
  if(!current)throw Error('Sessione non disponibile.');
  const selected=membersOf(current).slice();
+ const composite=current.continuous||selected.length+tasks.length>1;
  for(const t of tasks){
   assertCompatible(p,current,selected,t);
-  selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:taskWorkSeconds(t)});
+  selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:composite?taskWorkSeconds(t):t.seconds});
  }
  if(!origin){
   try{splitCredit(Math.round(current.minutes*60),selected);}
@@ -41,7 +42,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
     if(row.sessionId===key||!editable(row,p.state.sessions.find(s=>s.id===row.sessionId)))return false;
     const members=[...membersOf(row)];
     try{
-     for(const t of tasks){assertCompatible(p,row,members,t);members.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:taskWorkSeconds(t)});}
+     for(const t of tasks){assertCompatible(p,row,members,t);members.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:row.continuous||members.length+tasks.length>1?taskWorkSeconds(t):t.seconds});}
      splitCredit(Math.round(row.minutes*60),members);return true;
     }catch{return false;}
    });
@@ -60,7 +61,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
   update(key,draft=>{
    for(const task of pending){
     assertCompatible(p,draft,draft.members,task);
-    draft.members.push(moving||{...taskNote(task),seconds:taskWorkSeconds(task)});
+    draft.members.push(moving||{...taskNote(task),seconds:composite?taskWorkSeconds(task):task.seconds});
    }
   });
  });
