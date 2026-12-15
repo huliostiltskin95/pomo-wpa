@@ -84,8 +84,8 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   if(slot.canonical)record.canonical=true;
   if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+slot.completedSeconds*1000)):null});
   if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked,...(slot.continuous?{continuous:true}:{}),...(slot.pauseMode?{pauseMode:slot.pauseMode}:{}),...(slot.actualWorkSeconds!==undefined?{actualWorkSeconds:slot.actualWorkSeconds}:{})});
-  if(slot.continuous&&!slot.completed)validateSequence(slot,Math.round(slot.minutes*60),state.defaults);
-  if(record.continuous&&record.completed)recordedShares(record,record.completedSeconds);
+  if((slot.continuous||slot.actualWorkSeconds!==undefined)&&!slot.completed)validateSequence(slot,Math.round(slot.minutes*60),state.defaults);
+  if((record.continuous||record.actualWorkSeconds!==undefined)&&record.completed)recordedShares(record,record.completedSeconds);
    if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
   const cycleMinutes=slot.singleCycle?slot.minutes:slot.cycleMinutes;
@@ -164,7 +164,7 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
   for(const row of state.history){
    if(!row.registerBlock||!bindingPath(row.registerBlock))continue;
    registered.add(row.sessionId);
-   if(row.continuous&&!row.completed)continue;
+   if((row.continuous||row.actualWorkSeconds!==undefined)&&!row.completed)continue;
    for(const credit of fileCredits(row,Math.round(row.minutes*60)))add(credit.path,credit.seconds,bindingPath(row.registerBlock),row.area);
   }
   for(const s of state.sessions){
@@ -177,10 +177,10 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
   return totals;
  }
  for(const r of records.values()){
-  if(r.planned||r.dailyRetired||r.manualSuperseded||r.continuous&&!r.completed)continue;
+  if(r.planned||r.dailyRetired||r.manualSuperseded||(r.continuous||r.actualWorkSeconds!==undefined)&&!r.completed)continue;
   const source=bindingPath(r.noteBlockId)||'';
   const linked=r.linkedNotes?.[0]?.path||estimates[r.noteEstimateId]?.path;
-  if(r.continuous&&r.completed){for(const credit of fileCredits(r,r.completedSeconds))add(credit.path,credit.seconds,source,r.area);continue;}
+  if((r.continuous||r.actualWorkSeconds!==undefined)&&r.completed){for(const credit of fileCredits(r,r.completedSeconds))add(credit.path,credit.seconds,source,r.area);continue;}
   if(r.registerBlock||includePlannedIntervals&&!r.registerPlanned&&r.noteBlockId&&r.start&&r.end){
    add(linked,r.registerBlock?r.minutes*60:(sessionBounds(r).end-sessionBounds(r).start)/1000,source,r.area);
   }else{

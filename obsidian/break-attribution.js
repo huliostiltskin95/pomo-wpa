@@ -1,0 +1,152 @@
+import {sessionBounds,getPhase,mmss} from '../core/tempo-core.js';
+import {prepareDailyPlan} from './daily-plan.js';
+import {canonicalSessionLine} from './canonical-session.js';
+import {replaceSessionRows} from './session-edit.js';
+import {taskNote} from './task-syntax.js';
+import {headingRange} from './heading-associations.js';
+import {recordedShares} from './shared-sessions.js';
+import {sequenceSnapshot} from './task-sequence.js';
+
+// Only the final break of the exact active daily session is editable. Never
+// silently attribute several prior cycles or mark the session finished early.
+function target(p,active,phase){
+ const s=p.state.sessions.find(x=>x.id===active?.id);
+ if(!s||s.finished||s.paused||phase?.kind!=='break'||Date.now()>=+phase.end)throw Error('La pausa è terminata.');
+ const live=getPhase(s,new Date());
+ const bounds=sessionBounds(s);
+ if(live.kind!=='break'||+live.start!==+phase.start||+live.end!==+phase.end)throw Error('La pausa è cambiata.');
+ if(+phase.end!==+bounds.end)throw Error('Questa è una pausa interna: attribuisci il lavoro alla pausa finale della sessione.');
+ const id=s.noteBlockId,b=p.daily.bindings[id],row=p.state.history.find(r=>r.registerBlock===id&&r.sessionId===s.id);
+ if(!b||!row?.canonical||!row.planned||row.locked||row.conflict)throw Error('Attribuzione disponibile per una sessione canonica non bloccata.');
+ const work=Math.min(Math.round(row.minutes*60),Math.max(0,Math.floor(s.actualSeconds||0)));
+ if(!work)throw Error('Nessun tempo di lavoro effettivo registrato.');
+ return {session:s,row,id,source:b.source,work};
+}
+export function attributionSnapshot(p,active,phase){
+ p.record?.();
+ const result=target(p,active,phase),{row,session,work}=result;
+ const members=row.actualWorkSeconds!==undefined?row.members||[]:row.continuous?sequenceSnapshot(session,row.members||[],work):[];
+ return {...result,members,links:row.linkedNotes||[]};
+}
+const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
+function guardFor(phase,alive){return ()=>{if(!alive()||Date.now()>=+phase.end)throw Error('La pausa è terminata.');};}
+async function resolveNote(p,source,input){
+ const value=input.trim().replace(/^\[\[|\]\]$/g,'');
+ if(!value)return [];
+ const [ref,alias]=value.split('|');
+ if(/[\[\]\r\n]/.test(value)||value.split('|').length>2)throw Error('Riferimento non valido.');
+ const at=ref.indexOf('#'),path=at<0?ref:ref.slice(0,at),heading=at<0?'':ref.slice(at+1);
+ const file=p.app.metadataCache?.getFirstLinkpathDest?.(path,source)||p.app.vault.getAbstractFileByPath(path)||p.app.vault.getAbstractFileByPath(path+'.md');
+ if(file?.extension!=='md')throw Error('Nota non trovata: '+path);
+ if(at>=0){if(!heading||heading.startsWith('^'))throw Error('Indica un heading della nota.');headingRange(await p.daily.readMarkdown(file),heading);}
+ const title=p.app.metadataCache?.getFileCache(file)?.frontmatter?.title;
+ return [{path:file.path+(heading?'#'+heading:''),label:alias||[typeof title==='string'&&title.trim()?title:file.basename,heading].filter(Boolean).join(' · ')}];
+}
+export async function saveBreakAttribution(p,active,phase,initial,selection,alive=()=>true){
+ const guard=guardFor(phase,alive);guard();
+ p.record?.();
+ const fresh=target(p,active,phase);
+ if(fresh.id!==initial.id||fresh.row.sessionId!==initial.row.sessionId||fresh.source!==initial.source||fresh.work!==initial.work)throw Error('Il consuntivo è cambiato. Riapri il pannello.');
+ const b=p.daily.bindings[fresh.id],work=fresh.work;
+ const links=selection.note===undefined?fresh.row.linkedNotes||[]:await resolveNote(p,b.path,selection.note);
+ if(links.length>1)throw Error('Scegli un solo riferimento di nota per il tempo residuo.');
+ const entries=selection.tasks||[],seen=new Set();let sum=0;
+ for(const entry of entries){
+  if(!Number.isSafeInteger(entry.seconds)||entry.seconds<=0)throw Error('Indica una durata effettiva positiva in secondi.');
+  const id=entry.member?.path||key(entry.task);
+  if(seen.has(id))throw Error('Task duplicata.');
+  seen.add(id);sum+=entry.seconds;
+ }
+ if(sum>work)throw Error('Il tempo attribuito supera il lavoro effettivo registrato.');
+ const members=[];
+ for(const entry of entries){
+  guard();let note;
+  if(entry.member){
+   const old=(fresh.row.members||[]).find(m=>m.path===entry.member.path);
+   if(!old)throw Error('Associazione modificata. Riapri il pannello.');
+   note={path:old.path,label:old.label};
+  }else{
+   const t=(await p.taskSync.refreshTask(entry.task)).task;
+   if(t.line!==entry.task.line)throw Error('La task è cambiata. Riapri il pannello.');
+   if(t.area&&t.area.toLowerCase()!==fresh.row.area.toLowerCase())throw Error('La task appartiene a un’altra area.');
+   // A task already checked off may legitimately be attributed afterwards.
+   const identified=await p.taskSync.identify({...t,actionable:true});
+   const n=taskNote(identified);note={path:n.path,label:n.label};
+  }
+  members.push({...note,seconds:entry.seconds,actualSeconds:entry.seconds});
+ }
+ guard();
+ return p.daily.queue(async()=>{
+  guard();
+  const current=target(p,active,phase),binding=p.daily.bindings[current.id];
+  if(current.source!==initial.source||current.work!==work)throw Error('Il consuntivo è cambiato. Riapri il pannello.');
+  const ctx=await p.daily.context(binding.path);
+  if(ctx?.block.source!==binding.source)throw Error('La daily è cambiata.');
+  const rows=p.state.history.filter(r=>r.registerBlock===current.id),sessions=p.state.sessions;
+  const draft={...current.row,members,linkedNotes:links,actualWorkSeconds:work};
+  // Do not change pause policy, even for newly attributed ! tasks.
+  recordedShares(draft,Math.round(draft.minutes*60));
+  const line=canonicalSessionLine(draft,current.session,binding.date);
+  const source=replaceSessionRows(binding,rows,sessions,new Map([[draft.sessionId,[line]]]));
+  const plan=prepareDailyPlan({source,date:binding.date,blockId:current.id,state:p.state,previousSource:binding.source,protectedBlockIds:p.daily.protectedBlocks(current.id)});
+  const replacement=plan.sessions.find(s=>s.id===current.session.id);
+  if(plan.records.length!==rows.length||!replacement||+sessionBounds(replacement).start!==+sessionBounds(current.session).start||+sessionBounds(replacement).end!==+sessionBounds(current.session).end||replacement.breakEnabled!==current.session.breakEnabled||replacement.workMinutes!==current.session.workMinutes||replacement.customBreakMinutes!==current.session.customBreakMinutes)throw Error('La modifica altererebbe la sessione o il timer.');
+  guard();await p.daily.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true});
+ });
+}
+const el=(parent,tag,text)=>{const n=parent.ownerDocument.createElement(tag);if(text!==undefined)n.textContent=text;parent.appendChild(n);return n;};
+export async function mountBreakAttribution(p,container,active,phase,alive){
+ const status=el(container,'p','Verifica del consuntivo…');
+ try{
+  let initial=attributionSnapshot(p,active,phase);
+  const choices=new Map(),selected=new Map();
+  for(const m of initial.row.members||[]){
+   const actual=initial.members.find(x=>x.path===m.path)?.actualSeconds??0;
+   choices.set(m.path,{member:m,label:m.label,seconds:actual});
+   if(actual>0)selected.set(m.path,{member:m,seconds:actual});
+  }
+  const tasks=[];
+  for(const file of p.app.vault.getMarkdownFiles()){
+   if(!alive())return;
+   const md=await p.daily.readMarkdown(file);
+   const title=p.app.metadataCache?.getFileCache(file)?.frontmatter?.title||file.basename;
+   for(const t of p.taskSync.index(file.path,md))if(!t.error&&(!t.area||t.area.toLowerCase()===initial.row.area.toLowerCase()))tasks.push({task:t,label:t.title+' · '+title});
+  }
+  if(!alive())return;
+  for(const t of tasks){const k=key(t.task);if(!choices.has(k))choices.set(k,t);}
+  status.textContent='Lavoro registrato: '+mmss(initial.work)+' · '+initial.row.area;
+  const note=el(container,'input');note.type='text';note.setAttribute('aria-label','Nota o heading di riferimento');
+  note.placeholder='Nota#Heading (facoltativo)';note.value=initial.links[0]?.path||'';
+  const originalNote=note.value;
+  const search=el(container,'input');search.type='search';search.placeholder='Cerca task, anche completate';search.setAttribute('aria-label','Cerca task svolte');
+  const list=el(container,'div'),summary=el(container,'p'),save=el(container,'button','Salva attribuzione');save.type='button';
+  const redraw=()=>{
+   list.replaceChildren();
+   const q=search.value.toLowerCase();
+   const keys=[...new Set([...selected.keys(),...[...choices].filter(([,t])=>t.label.toLowerCase().includes(q)).slice(0,30).map(([k])=>k)])];
+   for(const k of keys){
+    const t=choices.get(k),row=el(list,'label'),check=el(row,'input');check.type='checkbox';check.checked=selected.has(k);
+    el(row,'span',t.label);
+    const input=el(row,'input');input.type='number';input.min='1';input.max=String(initial.work);input.step='1';input.placeholder='secondi';input.setAttribute('aria-label','Secondi effettivi: '+t.label);input.value=String(selected.get(k)?.seconds??t.seconds??'');input.disabled=!check.checked;
+    check.addEventListener('change',()=>{if(check.checked){selected.set(k,{...t,seconds:Number(input.value)||0});input.disabled=false;}else{selected.delete(k);input.disabled=true;}total();});
+    input.addEventListener('input',()=>{if(selected.has(k))selected.get(k).seconds=Number(input.value);total();});
+   }
+   total();
+  };
+  const total=()=>{
+   const sum=[...selected.values()].reduce((n,t)=>n+t.seconds,0);
+   summary.textContent='Attribuiti '+mmss(sum)+' / '+mmss(initial.work)+' · quote in secondi';
+   save.disabled=sum>initial.work||[...selected.values()].some(t=>!Number.isSafeInteger(t.seconds)||t.seconds<=0);
+  };
+  search.addEventListener('input',redraw);
+  save.addEventListener('click',async()=>{
+   if(!alive()||save.disabled)return;
+   save.disabled=true;
+   try{
+    await saveBreakAttribution(p,active,phase,initial,{note:note.value===originalNote?undefined:note.value,tasks:[...selected.values()]},alive);
+    if(alive()){container.replaceChildren();await mountBreakAttribution(p,container,active,phase,alive);}
+   }catch(e){if(alive()){status.textContent=e.message;total();}}
+  });
+  redraw();
+ }catch(e){if(alive())status.textContent=e.message;}
+}

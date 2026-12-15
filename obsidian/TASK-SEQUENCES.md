@@ -14,3 +14,6 @@ Da integrare e collaudare: associazione automatica da heading, selezione di sess
 
 ## Programmazione preventiva
 `+ 1h [[Nota#Heading]]` rappresenta una sola sessione, senza orario; `+ 30m +09:30 [[Nota]]` la colloca a un orario preciso. I riferimenti sono facoltativi. Le task idonee dell'heading e delle sottosezioni sono materializzate nella daily durante la sincronizzazione, senza sovrascrivere una selezione manuale già salvata. Dal pannello pausa puoi scegliere una sessione libera o futura, mantenerla senza orario, attribuirle un orario successivo alla pausa e modificarne la durata. La verifica di sovrapposizioni e budget resta attiva.
+
+## Attribuzione durante la pausa finale
+Il pannello facoltativo consente di associare una nota o un heading e più task, anche già completate, con quote effettive espresse in secondi. Il limite è il lavoro osservato, non la durata lorda. Salva sulla stessa riga canonica della daily senza anticipare il completamento, modificare il timer o riaprire le note. La funzione riguarda la pausa finale di una sessione canonica non bloccata, non le pause interne di una fascia più lunga. Il consuntivo definitivo riutilizza le quote confermate.

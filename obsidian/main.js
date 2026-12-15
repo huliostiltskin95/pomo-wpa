@@ -1,3 +1,4 @@
+import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
 import {TaskSync} from './task-sync.js';
 import {sessionTasks} from './shared-ui.js';
@@ -735,6 +736,9 @@ export default class TempvsPlugin extends Plugin {
     this.prepareBreakTasks=(session,phase,settings=this.breakSettings)=>snapshot(this,session,phase,settings);
     this.confirmBreakTasks=(session,phase,settings,initial,selected)=>confirmBreakSelection(this,session,phase,settings,initial,selected);
     this.breakOverlay.mountTaskPicker=(container,session,phase,stillOpen)=>mountBreakTaskPicker(this,container,session,phase,this.breakSettings,stillOpen);
+    this.prepareBreakAttribution=(session,phase)=>attributionSnapshot(this,session,phase);
+    this.confirmBreakAttribution=(session,phase,initial,selection)=>saveBreakAttribution(this,session,phase,initial,selection);
+    this.breakOverlay.mountAttribution=(container,session,phase,stillOpen)=>mountBreakAttribution(this,container,session,phase,stillOpen);
     this.lastTick = Date.now();
     this.lastSave = Date.now();
     // Establish the starting phase without issuing a notification on plugin reload.

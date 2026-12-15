@@ -447,3 +447,33 @@ test('replan a flexible canonical session without duplicates; overlap and stale 
  assert.equal(p.state.history.find(x=>x.sessionId===key).start,null);assert.equal(p.state.sessions.length,1);
  await p.onunload();
 });
+
+
+test('retrospective final break attribution preserves clock, actual work, checkbox and daily credit',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2026-12-15T09:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();
+ const day=await p.app.vault.create('2026-12-15.md','~~~TEMPVS\n@Studio = 1h\n+09:00 30m\n+09:30 30m\n~~~');
+ const note=await p.app.vault.create('A.md','# Lettura\n- [x] Prima ⌚️1x3m! ^a\n- [ ] Seconda ⌚️1x5m ^b');
+ await p.daily.syncFile(day.path);
+ let s=p.state.sessions.find(s=>s.start==='09:00'),key=s.id;
+ time=+new Date('2026-12-15T09:26:00');s.actualSeconds=1500;p.lastTick=time;
+ const phase={kind:'break',start:new Date('2026-12-15T09:25:00'),end:new Date('2026-12-15T09:30:00')};
+ const initial=p.prepareBreakAttribution(s,phase),tasks=p.taskSync.index(note.path,note.text);
+ assert.equal(initial.work,1500);
+ await assert.rejects(p.confirmBreakAttribution(s,phase,initial,{tasks:[{task:tasks[0],seconds:1501}]}),/supera/);
+ await p.confirmBreakAttribution(s,phase,initial,{note:'A#Lettura',tasks:[{task:tasks[0],seconds:180},{task:tasks[1],seconds:300}]});
+ s=p.state.sessions.find(s=>s.id===key);
+ assert.equal(s.finished,false);assert.equal(s.breakEnabled,true);assert.equal(s.actualSeconds,1500);
+ assert.equal(s.start,'09:00');assert.equal(s.end,'09:30');
+ assert.match(day.text,/work=1500s/);assert.doesNotMatch(day.text,/ done/);
+ assert.match(note.text,/- \[x\] Prima/);assert.match(note.text,/- \[ \] Seconda/);
+ await assert.rejects(p.confirmBreakAttribution(s,phase,initial,{tasks:[]}),/cambiato/);
+ time=+phase.end;await p.daily.completeSessions(new Map([[key,1800]]));
+ const r=p.state.history.find(r=>r.sessionId===key);
+ assert.equal(r.completed,true);assert.equal(r.completedSeconds,1800);assert.equal(r.actualWorkSeconds,1500);
+ assert.deepEqual(Array.from(r.members,m=>m.actualSeconds),[180,300]);
+ assert.equal(p.state.history.length,2);assert.match(note.text,/C: 25m @Studio/);
+ await p.onunload();
+});

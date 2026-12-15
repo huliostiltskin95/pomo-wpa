@@ -46,6 +46,7 @@ export function sequenceCapacity(row,gross,defaults={workMinutes:25,breakEnabled
  return Math.floor(gross/period)*focus+Math.min(gross%period,focus);
 }
 export function validateSequence(row,gross,defaults){
+ if(row.actualWorkSeconds!==undefined){const {shares,residual}=recordedShares(row,gross);return {shares,residual,capacity:residual};}
  return splitCredit(row.completed?gross:sequenceCapacity(row,gross,defaults),membersOf(row));
 }
 export function splitCredit(gross,members){
@@ -73,7 +74,7 @@ export function splitCredit(gross,members){
 }
 export function fileCredits(row,gross){
  if(row.members===undefined)return [{path:row.linkedNotes?.[0]?.path,seconds:gross}];
- const {shares,residual}=row.continuous&&row.completed?recordedShares(row,row.completedSeconds??gross):splitCredit(gross,row.members);
+ const {shares,residual}=(row.continuous||row.actualWorkSeconds!==undefined)&&row.completed?recordedShares(row,row.completedSeconds??gross):splitCredit(gross,row.members);
  return [...shares.map(m=>({path:m.path.split('#')[0],seconds:m.share})),{path:primaryNote(row)?.path,seconds:residual}];
 }
 export function readMembers(line){
@@ -94,16 +95,16 @@ export function readMembers(line){
   members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{}),...(item[5]!==undefined?{actualSeconds:Number(item[5])}:{}),...(item[6]?{noBreak:true}:{})});
   rest=rest.slice(item[0].length).trim();
  }
- if(continuous&&members.some(m=>m.seconds==null)||!continuous&&members.some(m=>m.actualSeconds!==undefined))throw Error('Metadati della sequenza non validi.');
- if(work&&(!continuous||!Number.isSafeInteger(Number(work[1]))))throw Error('Consuntivo di lavoro non valido.');
+ if(continuous&&members.some(m=>m.seconds==null)||!continuous&&!work&&members.some(m=>m.actualSeconds!==undefined))throw Error('Metadati della sequenza non validi.');
+ if(work&&!Number.isSafeInteger(Number(work[1])))throw Error('Consuntivo di lavoro non valido.');
  return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{})};
 }
 export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds){
  const links=members.map(m=>{
   if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
-  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+(continuous&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'')+(m.noBreak?'!':'');
+  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+((continuous||actualWorkSeconds!==undefined)&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'')+(m.noBreak?'!':'');
  });
- return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(continuous&&actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
+ return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
 }
 export function decorateRow(line,row){
  return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds);
@@ -128,7 +129,7 @@ export function distributeParts(row,lengths){
 export function recordedShares(row,gross){
  const planned=Math.round(row.minutes*60),members=membersOf(row);
  if(!Number.isSafeInteger(gross)||gross<0||gross>planned)throw Error('Consuntivo non valido.');
- if(row.continuous){
+ if(row.continuous||row.actualWorkSeconds!==undefined){
   let residual=row.actualWorkSeconds??gross;
   if(!Number.isSafeInteger(residual)||residual<0||residual>gross)throw Error('Consuntivo di lavoro superiore alla durata registrata.');
   const shares=members.map(m=>{
