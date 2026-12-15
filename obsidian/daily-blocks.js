@@ -1,6 +1,6 @@
 import {expandCompletedRows,retrospectiveTotals} from './retrospective.js';
 import {movedTarget,moveBlockLinks} from './moved-links.js';
-import {bareSessionRow,membersOf,withMembers,distributeParts} from './shared-sessions.js';
+import {bareSessionRow,membersOf,withMembers,distributeParts,taskWorkSeconds} from './shared-sessions.js';
 import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './session-edit.js';
 import {canonicalSessionLine} from './canonical-session.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
@@ -756,14 +756,14 @@ export class DailyBlocks {
    if(!m||m.portion||!editable(row,byId.get(row.sessionId))||(!row.members&&task.seconds==null))continue;
    if(task.area&&task.area.toLowerCase()!==row.area.toLowerCase())throw Error('Conflitto di area nella sessione condivisa.');
    const label='⌚ '+task.title.replace(/[\[\]|\r\n]/g,' ').trim();
-   if(m.seconds===task.seconds&&m.label===label)continue;
+   if(m.seconds===(row.continuous?taskWorkSeconds(task):task.seconds)&&m.label===label)continue;
    const list=updates.get(row.registerBlock)||[];
    list.push({row,label});updates.set(row.registerBlock,list);
   }
   for(const [id,list] of updates)await memberEdit(this,id,this.bindings[id]?.source,update=>{
    for(const {row,label} of list)update(row.sessionId,draft=>{
     const m=draft.members.find(m=>m.path===key);
-    if(m){m.seconds=task.seconds;m.label=label;}
+    if(m){m.seconds=draft.continuous?taskWorkSeconds(task):task.seconds;m.label=label;}
    });
   });
  }
@@ -853,7 +853,7 @@ export class DailyBlocks {
         if(/\[\[[^\]]+\]\]/.test(original))lines[index]=original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g,()=>wiki);
         else if(/^\s*-/.test(original))lines[index]=original.replace(/^(\s*-\s*)/,(_,prefix)=>prefix+wiki+' ');
         else lines[index]=original+' '+wiki;
-        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked);
+        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous);
         else if(binding.source.split(/\r?\n/)[index].includes('<!-- tempvs-allocation:slot-'))lines[index]+=' <!-- tempvs-allocation:slot-'+sessionId+' -->';
       }
     }

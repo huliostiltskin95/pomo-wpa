@@ -126,19 +126,12 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  }
  if(!additions.length&&keep.length===fresh.members.length)return;
  const gross=Math.round(fresh.row.minutes*60);
- // A task larger than this cycle is still assignable. Explicit per-cycle quotas
- // are capped to available seconds; ordinary estimates use the existing split.
+ // A planned task keeps its residual work duration. Capacity errors are explicit.
  const remaining=splitCredit(gross,keep).capacity;
  if(additions.length&&remaining<=0)throw Error('Nessuna capacità residua: rimuovi una quota esistente oppure scegli un’altra sessione.');
- const explicit=additions.reduce((n,t)=>n+(t.seconds||0),0);
- let cumulative=0,allocated=0;
- const pending=additions.map(t=>{
-  if(t.seconds==null)return {...t,seconds:null};
-  cumulative+=t.seconds;
-  const next=explicit>remaining?Math.round(remaining*cumulative/explicit):cumulative;
-  const seconds=next-allocated;allocated=next;
-  return {...t,seconds};
- });
+ const pending=additions.map(t=>({...t,seconds:t.residual}));
+ // Never shrink individual estimates silently: reject over-capacity selections.
+
  splitCredit(gross,[...keep,...pending.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds}))]);
  const identified=[];
  for(const t of pending){guard();const result=await fresh.sync.identify(t);identified.push({...result,seconds:t.seconds});}

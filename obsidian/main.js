@@ -1,3 +1,4 @@
+import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
 import {TaskSync} from './task-sync.js';
 import {sessionTasks} from './shared-ui.js';
 import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
@@ -96,6 +97,12 @@ class TempvsView extends ItemView {
     const progress=face.createDiv({cls:"tempvs-progress",attr:{role:"progressbar","aria-label":"Avanzamento della fase","aria-valuemin":"0","aria-valuemax":"100"}});
     progress.createDiv({cls:"tempvs-progress-fill"});
     timer.createDiv({cls:"tempvs-timer-hint"});
+    const sequence=timer.createDiv({cls:"tempvs-task-sequence"});
+    sequence.createDiv({cls:"tempvs-sequence-current"});
+    sequence.createDiv({cls:"tempvs-sequence-next"});
+    const sequenceActions=sequence.createDiv({cls:"tempvs-controls"});
+    button(sequenceActions,"Task successiva",()=>plugin.stepSequence(false));
+    button(sequenceActions,"Continua task",()=>plugin.stepSequence(true)).addClass("tempvs-sequence-hold");
     const controls = root.createDiv({cls:"tempvs-controls tempvs-primary-controls"});
     const pauseButton = button(controls,"Pausa",()=>plugin.togglePause());
     pauseButton.addClass("mod-cta","tempvs-pause-button");
@@ -295,7 +302,7 @@ class TempvsView extends ItemView {
   }
   renderSessionControls(parent,row,session,block){
     if(row&&block&&this.plugin.taskSync)sessionTasks(parent,this.plugin,row,block,session,this);
-    if(row?.planned&&!row.locked&&session&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
+    if(row?.planned&&!row.locked&&session&&!session.continuous&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
       const {start,end}=sessionBounds(session),now=Date.now();
       const cut=+start+(Math.ceil((now-+start)/60000)+1)*60000;
       if(cut<+end)button(parent,'Modifica task rimanenti',()=>{
@@ -305,7 +312,7 @@ class TempvsView extends ItemView {
         };modal.open();
       });
     }
-    if(session?.registerPlanned&&sessionBounds(session).end-sessionBounds(session).start>=120000)
+    if(session?.registerPlanned&&!session.continuous&&sessionBounds(session).end-sessionBounds(session).start>=120000)
       button(parent,'Dividi qui',()=>new SplitSessionModal(this.plugin,session).open());
   }
   update(full=false) {
@@ -334,6 +341,18 @@ class TempvsView extends ItemView {
     root.querySelector(".tempvs-timer-hint").textContent=phase
       ? "Fine sessione alle "+preciseClock(phase.sessionEnd)+(active.paused?" · L’orario continua a scorrere":"")
       : next?"Inizio alle "+preciseClock(nextBounds.start)+(next.date!==today()?" · "+next.date:"")+" · fine alle "+preciseClock(nextBounds.end):"Il tuo prossimo passo: Nuova sessione";
+    const sequence=root.querySelector(".tempvs-task-sequence");
+    if(sequence){
+      const info=active?.continuous?sequenceView(active):null;
+      sequence.hidden=!info;
+      if(info){
+        const label=m=>m.label.replace(/^⌚ /,'');
+        sequence.querySelector(".tempvs-sequence-current").textContent=info.current?label(info.current)+" · "+mmss(Math.ceil(info.remaining)):"Tempo libero nella sessione";
+        sequence.querySelector(".tempvs-sequence-next").textContent=info.next.length?"Successive: "+info.next.map(m=>label(m)+" ("+mmss(m.seconds||0)+")").join(" · "):"";
+        const buttons=sequence.querySelectorAll("button");for(const b of buttons)b.disabled=!info.current||active.paused;
+        sequence.querySelector(".tempvs-sequence-hold").textContent=info.hold?"Ripristina avanzamento":"Continua task";
+      }
+    }
     const pause=root.querySelector(".tempvs-pause-button");
     const finish=root.querySelector(".tempvs-finish-button");
     if(pause){pause.disabled=!active;pause.textContent=active?.paused?"Riprendi":"Pausa";}
@@ -456,7 +475,7 @@ class TempvsView extends ItemView {
           const {start,end}=sessionBounds(s);
           const gross=Math.round(s.cycleMinutes*60),focus=Math.round(gross*5/6);
           row.createEl("span",{text:preciseClock(start)+'–'+preciseClock(end)+' · '+(s.finished?'Conclusa':end<=now?'Non registrata':s.id===active?.id?'In corso':'Programmata')+
-            (s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
+            (s.continuous?' · lavoro continuo, senza pause':s.cycleMinutes?' · '+readableDuration(focus)+' focus / '+readableDuration(gross-focus)+' pausa':'')});
           this.renderSessionControls(row,rows.get(s.id),s,block);
           if(!s.finished&&start>now)iconButton(row,"trash-2","Elimina sessione "+preciseClock(start),()=>plugin.removeSession(s.id));
         }
@@ -956,9 +975,9 @@ export default class TempvsPlugin extends Plugin {
     const completed=new Map();
     for (const s of this.state.sessions) {
       const elapsed = measuredFocus(s, this.lastTick, now, this.eink ? Infinity : 15000);
-      if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
+      if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; if(s.continuous)advanceSequence(s,elapsed); this.dirty = true; }
       const bounds=sessionBounds(s);
-      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
+      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,s.continuous?Math.min(Math.round((bounds.end-bounds.start)/1000),Math.floor(s.actualSeconds)):Math.round((bounds.end-bounds.start)/1000));
     }
     this.lastTick = now;
     if(completed.size)this.queueCompleted(completed);
@@ -989,7 +1008,7 @@ export default class TempvsPlugin extends Plugin {
     for(const s of sessions){
       if(existing.has(s.id)||s.completed)continue;
       const flags=this.timerFlags[this.timerKey(s)];
-      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:flags.actualSeconds,phaseSchedule:flags.phaseSchedule});
+      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:flags.actualSeconds,phaseSchedule:flags.phaseSchedule,sequenceState:flags.sequenceState});
     }
   }
   async persist() {
@@ -1003,7 +1022,7 @@ export default class TempvsPlugin extends Plugin {
       if(session.completed){delete this.timerFlags[this.timerKey(session)];continue;}
       if(+bounds.end<=now || +bounds.start>now&&!session.phaseSchedule)continue;
       const key=this.timerKey(session);
-      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule};
+      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule,sequenceState:session.sequenceState};
     }
     for(const note of this.estimates?.notes||[]){
       if(note.completed)this.noteFlags[note.path]={completed:true};
@@ -1121,6 +1140,13 @@ export default class TempvsPlugin extends Plugin {
     await this.daily.syncFile(allocation.file.path);
     throw Error('La daily usa ora il blocco unificato. Scegli la riga aggiornata per impostare l’orario.');
   }
+  async stepSequence(hold) {
+    this.record();
+    const s=this.active();
+    if(!s?.continuous||s.paused)throw Error("Nessuna task in corso.");
+    await this.change(()=>{if(hold)sequenceHold(s);else sequenceNext(s);});
+    this.refresh(true);
+  }
   async togglePause() {
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
@@ -1131,7 +1157,8 @@ export default class TempvsPlugin extends Plugin {
   async finish() {
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
-    const bounds=sessionBounds(s),seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),Math.round((Date.now()-bounds.start)/1000)));
+    this.record();
+    const bounds=sessionBounds(s),seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),s.continuous?Math.floor(s.actualSeconds||0):Math.round((Date.now()-bounds.start)/1000)));
     await this.change(() => { s.finished = true; s.paused = false; });
     if(s.registerPlanned){await this.queueCompleted(new Map([[s.id,seconds]]));if(this.pendingCompletions?.has(s.id))await this.queueCompleted(new Map());}
     this.lastNoticeCheck = Date.now();

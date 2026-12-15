@@ -1,0 +1,6 @@
+# Sessioni articolate in task (sviluppo)
+Una sessione condivisa con più task stimate usa lavoro continuo: la durata di ogni task è interna alla sessione e non comprende pause. La durata totale non cambia. Le task senza stima mantengono il comportamento preesistente. Le nuove associazioni esplicite delle task stimate usano la loro durata; una selezione oltre capacità viene rifiutata con un messaggio, senza riduzione automatica delle stime.
+
+La modalità è registrata nel commento interno già usato per le associazioni della daily; non occorre scriverlo a mano. Il timer complessivo è unico. Il passaggio alla task successiva è automatico alla soglia prevista oppure manuale; Continua task sospende soltanto l'avanzamento automatico. Il completamento delle checkbox rimane indipendente. I consuntivi delle sessioni continue riportano i secondi osservati e la quota effettiva di ogni task, non una ripartizione delle stime. Le registrazioni storiche senza indicatore restano invariate.
+
+Da integrare e collaudare: associazione automatica da heading, selezione di sessioni libere nella pausa e sincronizzazione dei cambiamenti del cursore su più dispositivi; verificare anche la conservazione dei consuntivi in caso di chiusura esattamente alla scadenza. Non pubblicare prima dei controlli.

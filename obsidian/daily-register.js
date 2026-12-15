@@ -1,4 +1,4 @@
-import {fileCredits} from './shared-sessions.js';
+import {fileCredits,recordedShares} from './shared-sessions.js';
 import {isReminder,preciseClock} from './plain-syntax.js';
 import {grossCycle} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
@@ -83,8 +83,9 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
   if(slot.singleCycle)record.cycleMinutes=slot.minutes;
   if(slot.canonical)record.canonical=true;
   if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+slot.completedSeconds*1000)):null});
-  if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked});
-  if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
+  if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked,...(slot.continuous?{continuous:true}:{})});
+  if(record.continuous&&record.completed)recordedShares(record,record.completedSeconds);
+   if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
   const cycleMinutes=slot.singleCycle?slot.minutes:slot.cycleMinutes;
   const cycleFocus=slot.singleCycle?slot.minutes*5/6:
@@ -99,7 +100,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
     {workMinutes:slot.focusMinutes??state.defaults.workMinutes,breakEnabled:state.defaults.breakEnabled,
      ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})}):null;
    sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime.slice(0,5),end:preciseClock(end).slice(0,5),
-    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {})});
+    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {}),...(slot.continuous?{continuous:true,breakEnabled:false,customBreakMinutes:undefined}: {})});
   }
  }
  const other=state.sessions.filter(s=>!claimed.has(s.id)&&s.noteBlockId!==blockId&&!s.dailyRetired&&!s.manualSuperseded);
@@ -127,7 +128,7 @@ export function applyRegister(state,plan){
   const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
   if(s.completed)return {...s,actualSeconds:old?.actualSeconds||0,finished:true,paused:false};
   return {...s,actualSeconds:old?.completed?0:old?.actualSeconds||0,
-   ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.phaseSchedule}: {})};
+   ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.continuous===s.continuous?old.phaseSchedule:undefined,sequenceState:old.continuous===s.continuous?old.sequenceState:undefined}: {})};
  }));
  const obsolete=state.history.filter(h=>(h.registerBlock===plan.blockId||replaced.has(h.sessionId))&&!plan.records.some(r=>r.sessionId===h.sessionId)).map(h=>h.sessionId);
  state.history=state.history.filter(h=>h.registerBlock!==plan.blockId&&!replaced.has(h.sessionId)).concat(plan.records);
@@ -162,6 +163,7 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
   for(const row of state.history){
    if(!row.registerBlock||!bindingPath(row.registerBlock))continue;
    registered.add(row.sessionId);
+   if(row.continuous&&!row.completed)continue;
    for(const credit of fileCredits(row,Math.round(row.minutes*60)))add(credit.path,credit.seconds,bindingPath(row.registerBlock),row.area);
   }
   for(const s of state.sessions){
@@ -174,9 +176,10 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
   return totals;
  }
  for(const r of records.values()){
-  if(r.planned||r.dailyRetired||r.manualSuperseded)continue;
+  if(r.planned||r.dailyRetired||r.manualSuperseded||r.continuous&&!r.completed)continue;
   const source=bindingPath(r.noteBlockId)||'';
   const linked=r.linkedNotes?.[0]?.path||estimates[r.noteEstimateId]?.path;
+  if(r.continuous&&r.completed){for(const credit of fileCredits(r,r.completedSeconds))add(credit.path,credit.seconds,source,r.area);continue;}
   if(r.registerBlock||includePlannedIntervals&&!r.registerPlanned&&r.noteBlockId&&r.start&&r.end){
    add(linked,r.registerBlock?r.minutes*60:(sessionBounds(r).end-sessionBounds(r).start)/1000,source,r.area);
   }else{

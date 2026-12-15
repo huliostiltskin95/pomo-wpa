@@ -11,6 +11,12 @@ export function membersOf(row){
  const note=row.linkedNotes?.[0];
  return taskTarget(note)?[{...note,seconds:null}]:[];
 }
+// The standard TEMPVS estimate is a work duration inside a composite session.
+export function taskWorkSeconds(task){
+ if(task.unestimated)return null;
+ const n=task.count*(task.seconds??task.minutes*60);
+ return Number.isSafeInteger(n)&&n>0?n:null;
+}
 export function splitCredit(gross,members){
  if(!Number.isSafeInteger(gross)||gross<0)throw Error('Durata della sessione non valida.');
  let explicit=0,automatic=0;
@@ -36,7 +42,7 @@ export function splitCredit(gross,members){
 }
 export function fileCredits(row,gross){
  if(row.members===undefined)return [{path:row.linkedNotes?.[0]?.path,seconds:gross}];
- const {shares,residual}=splitCredit(gross,row.members);
+ const {shares,residual}=row.continuous&&row.completed?recordedShares(row,row.completedSeconds??gross):splitCredit(gross,row.members);
  return [...shares.map(m=>({path:m.path.split('#')[0],seconds:m.share})),{path:primaryNote(row)?.path,seconds:residual}];
 }
 export function readMembers(line){
@@ -45,23 +51,25 @@ export function readMembers(line){
  const members=[];let rest=match[1].trim();
  const locked=rest==='!'||rest.startsWith('! ');
  if(locked)rest=rest.slice(1).trim();
+ const continuous=rest==='seq'||rest.startsWith('seq ');
+ if(continuous)rest=rest.slice(3).trim();
  while(rest){
-  const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?=\s|$)/.exec(rest);
+  const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?:\/(\d+)s)?(?=\s|$)/.exec(rest);
   if(!item)throw Error('Riferimento a task non valido nella daily.');
-  members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{})});
+  members.push({path:item[1],label:item[2],seconds:item[3]===undefined?null:Number(item[3]),...(item[4]?{portion:true}:{}),...(item[5]!==undefined?{actualSeconds:Number(item[5])}:{})});
   rest=rest.slice(item[0].length).trim();
  }
- return {members,locked};
+ return {members,locked,...(continuous?{continuous:true}:{})};
 }
-export function withMembers(line,id,members,locked=false){
+export function withMembers(line,id,members,locked=false,continuous=false){
  const links=members.map(m=>{
   if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
-  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''));
+  return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+(continuous&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'');
  });
- return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
+ return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
 }
 export function decorateRow(line,row){
- return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked);
+ return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous);
 }
 export function distributeParts(row,lengths){
  const {shares}=splitCredit(lengths.reduce((a,b)=>a+b,0),membersOf(row));
@@ -83,6 +91,15 @@ export function distributeParts(row,lengths){
 export function recordedShares(row,gross){
  const planned=Math.round(row.minutes*60),members=membersOf(row);
  if(!Number.isSafeInteger(gross)||gross<0||gross>planned)throw Error('Consuntivo non valido.');
+ if(row.continuous){
+  let residual=gross;
+  const shares=members.map(m=>{
+   const share=m.actualSeconds??0;
+   if(!Number.isSafeInteger(share)||share<0||share>residual)throw Error('Consuntivo delle task superiore al lavoro registrato.');
+   residual-=share;return {...m,share};
+  });
+  return {shares,residual};
+ }
  const {shares,residual}=splitCredit(planned,members);
  let cumulative=0,credited=0;
  const actual=shares.map(m=>{

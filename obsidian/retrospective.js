@@ -1,4 +1,5 @@
 import {withMembers,recordedShares} from './shared-sessions.js';
+import {sequenceSnapshot} from './task-sequence.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalDuration,formatCanonicalRow,isCanonicalDaily} from './canonical-daily.js';
 import {localDateString,sessionBounds,formatTime} from '../core/tempo-core.js';
@@ -46,7 +47,8 @@ function individual(r,s,date,canonical,seconds){
  const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,...clock,id:'slot-'+r.sessionId}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
  const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
- return r.members===undefined&&!r.locked?decorated:withMembers(decorated,r.sessionId,r.members||[],r.locked);
+ const members=r.continuous&&seconds!==undefined?sequenceSnapshot(s,r.members||[],seconds):r.members;
+ return members===undefined&&!r.locked?decorated:withMembers(decorated,r.sessionId,members||[],r.locked,r.continuous);
 }
 export function expandCompletedRows(binding,records,sessions,completed){
  const lines=binding.source.split(/\r?\n/),byId=new Map(sessions.map(s=>[s.id,s])),groups=new Map();
@@ -65,7 +67,7 @@ export function expandCompletedRows(binding,records,sessions,completed){
    if(seconds===undefined)continue;
    const line=lines[index].replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'');
    const decorated=decorateCompletion(line+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->',{...r,completed:true,completedSeconds:seconds});
-   lines.splice(index,1,decorated);continue;
+   lines.splice(index,1,r.continuous?withMembers(decorated,r.sessionId,sequenceSnapshot(byId.get(r.sessionId),r.members||[],seconds),r.locked,true):decorated);continue;
   }
   if(!compact&&(!canonical||!core.startsWith('+')))throw Error('Per la registrazione automatica usa la sintassi canonica, compatta o il timer avviato dal pannello.');
   const output=[];

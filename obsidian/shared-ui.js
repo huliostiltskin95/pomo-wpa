@@ -1,7 +1,7 @@
 import {Modal,Notice} from 'obsidian';
 import {formatTime,localDateString} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
-import {membersOf,splitCredit} from './shared-sessions.js';
+import {membersOf,splitCredit,taskWorkSeconds} from './shared-sessions.js';
 import {taskNote} from './task-syntax.js';
 import {dayRecords,editable,liveTask,assertCompatible,memberEdit} from './session-edit.js';
 import {propose,applyOrder} from './alternate.js';
@@ -20,7 +20,7 @@ function sessionOptions(p,task,day){
    if(!editable(row,s)||members.some(m=>m.path===task.path+'#^'+task.id))continue;
    try{assertCompatible(p,row,members,task);}catch{continue;}
    const capacity=splitCredit(Math.round(row.minutes*60),members).capacity;
-   rows.push({row,capacity,fits:capacity>=(task.seconds??1),id,source:b.source});
+   rows.push({row,capacity,fits:capacity>=(taskWorkSeconds(task)??1),id,source:b.source});
   }
  }
  return rows.sort((a,b)=>Number(b.fits)-Number(a.fits)||Number(b.capacity>0)-Number(a.capacity>0)||(a.row.start||'99').localeCompare(b.row.start||'99'));
@@ -31,7 +31,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
  const selected=membersOf(current).slice();
  for(const t of tasks){
   assertCompatible(p,current,selected,t);
-  selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds});
+  selected.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:taskWorkSeconds(t)});
  }
  if(!origin){
   try{splitCredit(Math.round(current.minutes*60),selected);}
@@ -41,7 +41,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
     if(row.sessionId===key||!editable(row,p.state.sessions.find(s=>s.id===row.sessionId)))return false;
     const members=[...membersOf(row)];
     try{
-     for(const t of tasks){assertCompatible(p,row,members,t);members.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.seconds});}
+     for(const t of tasks){assertCompatible(p,row,members,t);members.push({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:taskWorkSeconds(t)});}
      splitCredit(Math.round(row.minutes*60),members);return true;
     }catch{return false;}
    });
@@ -60,7 +60,7 @@ async function addTasks(p,id,key,tasks,expected,origin){
   update(key,draft=>{
    for(const task of pending){
     assertCompatible(p,draft,draft.members,task);
-    draft.members.push(moving||{...taskNote(task),seconds:task.seconds});
+    draft.members.push(moving||{...taskNote(task),seconds:taskWorkSeconds(task)});
    }
   });
  });
