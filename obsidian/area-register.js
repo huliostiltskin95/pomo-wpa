@@ -164,7 +164,7 @@ function parseCanonicalAreaRegister(source,areas){
    }
    const parsed=canonicalRow(planning);
    if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
-   const linkedNotes=[];
+   const linkedNotes=parsed.linkedNotes||[];
    const cycles=canonicalSlots(parsed);
    if(completion&&cycles.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
    const meta=readMembers(raw);

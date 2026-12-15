@@ -21,7 +21,7 @@ export function completedSlot(slot,completion){
  if(!slot.start)throw Error('Una sessione conclusa richiede un orario.');
  const gross=Math.round(slot.minutes*60),seconds=completion.seconds??gross;
  if(seconds<0||seconds>gross)throw Error('Il consuntivo non può superare la durata della sessione.');
- return {...slot,planned:false,completed:true,completedSeconds:seconds,linkedNotes:completion.linkedNotes};
+ return {...slot,planned:false,completed:true,completedSeconds:seconds,linkedNotes:completion.linkedNotes.length?completion.linkedNotes:slot.linkedNotes||[]};
 }
 export function decorateCompletion(line,row){
  if(!row.completed)return line;
@@ -44,7 +44,7 @@ function compactLine(r,clock,count=1){
 }
 function individual(r,s,date,canonical,seconds){
  const clock=clockOf(s,date);
- const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,...clock,id:'slot-'+r.sessionId}):
+ const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:'slot-'+r.sessionId}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
  const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
  const work=r.continuous&&seconds!==undefined?Math.min(seconds,Math.max(0,Math.floor(s?.actualSeconds||0))):r.actualWorkSeconds;

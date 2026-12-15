@@ -10,7 +10,7 @@ export function canonicalSessionLine(row,session,date,override){
  if(start&&localDateString(start)!==date&&localDateString(start)!==localDateString(tomorrow))
   throw Error('L’orario non appartiene alla giornata o al giorno seguente.');
  const line=formatCanonicalRow({minutes:row.minutes,cycleMinutes:row.minutes,
-  notes:row.linkedNotes||[],id:'slot-'+(row.sessionId||row.id),
+  linkedNotes:row.completed?[]:row.linkedNotes||[],id:'slot-'+(row.sessionId||row.id),
   start:start&&formatTime(start),dayOffset:start&&localDateString(start)!==date,
   offsetMs:start&&start.getSeconds()*1000+start.getMilliseconds()});
  const decorated=decorateCompletion(line,row);

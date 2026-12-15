@@ -1,4 +1,5 @@
 import {taskTarget} from './task-syntax.js';
+import {materializeHeadings} from './heading-associations.js';
 import {expandCompletedRows,retrospectiveTotals} from './retrospective.js';
 import {movedTarget,moveBlockLinks} from './moved-links.js';
 import {bareSessionRow,membersOf,withMembers,distributeParts,taskWorkSeconds} from './shared-sessions.js';
@@ -622,7 +623,9 @@ export class DailyBlocks {
    }
    throw error;
   }
-  await this.commit({...context,...plan,originalSource:context.block.source,keepSource:true});
+  const resolved=await materializeHeadings(this,plan,context);
+  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+  await this.commit({...context,...plan,originalSource:context.block.source,keepSource:resolved===context.block.source,preserveSource:true});
   this.errors.delete(path);
   if(this.unreadDays?.delete(path))await this.syncLedgers();
   this.selectDay(path,context.date);

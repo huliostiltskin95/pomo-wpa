@@ -11,7 +11,7 @@ test('canonical budget, implicit area, fixed gross cycle and compound duration w
  assert.deepEqual(slots.map(s=>s.minutes),[30,30,30,30,40,40,10,30,30]);
  assert.deepEqual(slots.map(s=>s.start),['09:00','09:30','10:00','10:30','11:00','11:40','12:20',null,null]);
  assert.ok(slots.every(s=>s.linkedNotes.length===0));
- assert.throws(()=>parseAreaRegister('@Studio = 5h\n+09:00 30m [[Ovidio]]',areas));
+ assert.equal(parseAreaRegister('@Studio = 5h\n+09:00 30m [[Ovidio]]',areas).slots[0].linkedNotes[0].path,'Ovidio');
  assert.ok(slots.every(s=>s.areaId==='study'&&s.planned&&s.singleCycle));
  assert.equal(budgets[0].assigned,16200);
  assert.deepEqual(freeBudgetSessions(budgets[0]),[{count:1,seconds:1800}]);
@@ -72,4 +72,11 @@ test('linked estimates are read from the note, aggregate aliases and keep daily 
  assert.deepEqual(result,{path:'studio/Ovidio.md',label:'Ovidio',today:5400,assigned:14400,estimate:43200,remaining:28800,excess:0});
  controller.context=async()=>({kind:'estimate',block:{source:'@13h'}});
  assert.equal((await linkedDailyEstimates(controller,{file:{path:'daily.md'}},records))[0].estimate,46800);
+});
+
+test('linked canonical rows are one session, optional suffix clock and alias round-trip',()=>{
+ const {slots}=parseAreaRegister('@Studio = 5h\n+ 1h [[Nota#Heading|Routine]]\n+ 30m +11:00 [[Nota]]',areas);
+ assert.equal(slots.length,2);assert.equal(slots[0].minutes,60);assert.equal(slots[0].start,null);assert.deepEqual(slots[0].linkedNotes,[{path:'Nota#Heading',label:'Routine'}]);assert.equal(slots[1].start,'11:00');
+ assert.throws(()=>canonicalRow('+09:00 1h (30m) [[Nota]]'));
+ assert.equal(formatCanonicalRow({minutes:60,cycleMinutes:60,linkedNotes:slots[0].linkedNotes}),'+ 1h [[Nota#Heading|Routine]]');
 });
