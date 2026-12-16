@@ -178,7 +178,22 @@ function correctNoteWork(previous,seconds){
  if(total>0){const baseline=Math.max(previous.actualSeconds||0,total);return Object.fromEntries(Object.entries(work).map(([id,s])=>[id,s*seconds/baseline]));}
  return previous?.noteEstimateId?{[previous.noteEstimateId]:seconds}:{};
 }
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+// Guard automatic replay, not dedicated explicit split/correction operations.
+export function assertRegisterReplaySafe(state,proposal,now=new Date()){
+ const registered=new Set(state.history.filter(h=>h.registerBlock===proposal.blockId).map(h=>h.sessionId));
+ if(!proposal.records&&!registered.size)return;
+ for(const old of state.sessions){
+  if((old.noteBlockId!==proposal.blockId&&!registered.has(old.id))||old.finished||old.completed||old.dailyRetired||old.manualSuperseded)continue;
+  const before=sessionBounds(old);
+  if(!(old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
+  const next=proposal.sessions.find(s=>s.id===old.id);
+  const after=next&&sessionBounds(next);
+  if(!next||!proposal.records?.some(r=>r.sessionId===old.id)||+before.start!==+after.start||+before.end!==+after.end)
+   throw Error('Una sessione TEMPVS è in corso: non rimuovere o modificare la sua fascia durante la sincronizzazione.');
+ }
+}
+
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  if(!validDay(date))throw Error('Data non valida.');
  for(const [index,line] of source.split(/\r?\n/).entries()){
   if(!isReminder(line)&&/\[\[/.test(bareSessionRow(line))&&!completionOfLine(line)&&!(isCanonicalDaily(source)&&/^\s*\+/.test(line)))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
@@ -187,7 +202,9 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
-  return {...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state)}),previousSource,protectedBlockIds};
+  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state)}),previousSource,protectedBlockIds,protectRegisterReplay};
+  if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
+  return proposal;
  }
  const requests=parseDailySource(source,areas),owned=state.sessions.filter(s=>s.noteBlockId===blockId);
  const protectedBlocks=protectedBlockIds===undefined?null:new Set(protectedBlockIds);
@@ -243,9 +260,12 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const conflict=state.sessions.find(s=>!claimed.has(s.id)&&!reconciled.has(s.id)&&!s.dailyRetired&&!s.manualSuperseded&&intersects(s));
  if(conflict)throw Error('Un intervallo appartiene a un’altra nota giornaliera collegata. Correggi anche quella nota.');
  normalizeArchive({...state,sessions:[...other,...candidates]});
- return {date,blockId,sessions:candidates,correctionIds,supersededIds:superseded.map(s=>s.id),retainedIds,retireIds,removeIds:removed.map(s=>s.id),unusedMinutes:requests.reduce((n,r)=>n+(r.unusedMinutes||0),0),planningKey:archivePlanningKey(state),recordedAt:now.toISOString(),source,previousSource,protectedBlockIds};
+ const proposal={date,blockId,sessions:candidates,correctionIds,supersededIds:superseded.map(s=>s.id),retainedIds,retireIds,removeIds:removed.map(s=>s.id),unusedMinutes:requests.reduce((n,r)=>n+(r.unusedMinutes||0),0),planningKey:archivePlanningKey(state),recordedAt:now.toISOString(),source,previousSource,protectedBlockIds,protectRegisterReplay};
+ if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
+ return proposal;
 }
 export function applyDailyPlan(state,proposal){
+ if(proposal.protectRegisterReplay)assertRegisterReplaySafe(state,proposal);
  if(proposal.records){applyRegister(state,proposal);return;}
  const oldRecords=state.history.filter(h=>h.registerBlock===proposal.blockId);
  if(oldRecords.length){

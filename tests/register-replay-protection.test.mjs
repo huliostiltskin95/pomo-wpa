@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeArchive} from '../core/tempo-simple.js';
+import {prepareDailyPlan,applyDailyPlan,assertRegisterReplaySafe} from '../obsidian/daily-plan.js';
+
+const date='2090-10-10', blockId='register-protection';
+const initial='@Studio = 1h\n+09:00 1h [[A]]';
+const split='@Studio = 1h\n+09:00 30m [[A]]\n+09:30 30m [[A]]';
+const omitted='@Studio = 1h';
+const clock=time=>new Date(date+'T'+time);
+function fixture(){
+ const state=normalizeArchive({sessions:[]});let n=0;
+ const plan=(source,time='08:00:00')=>prepareDailyPlan({source,date,blockId,state,previousSource:initial,protectRegisterReplay:true,now:clock(time),id:()=> 'guard-'+(++n)});
+ applyDailyPlan(state,plan(initial));
+ return {state,plan};
+}
+test('automatic register replay rejects resizing or omitting an active slot before mutation (B005/B007)',()=>{
+ const {state,plan}=fixture();
+ state.sessions[0].actualSeconds=420;state.sessions[0].paused=true;
+ const before=JSON.stringify(state);
+ for(const source of [split,omitted]){
+  assert.throws(()=>plan(source,'09:10:00'),/sessione TEMPVS è in corso/);
+  assert.equal(JSON.stringify(state),before);
+ }
+ assert.throws(()=>assertRegisterReplaySafe(state,{blockId,sessions:[],records:[],removeIds:[state.sessions[0].id]},clock('09:10:00')),/sessione TEMPVS è in corso/);
+ assert.equal(JSON.stringify(state),before);
+ const id=state.sessions[0].id;
+ applyDailyPlan(state,plan(initial,'09:10:00'));
+ assert.equal(state.sessions[0].id,id);assert.equal(state.sessions[0].end,'10:00');
+ assert.equal(state.sessions[0].actualSeconds,420);assert.equal(state.sessions[0].paused,true);
+ assert.ok(!state.syncDeleted.sessions.includes(id));assert.ok(!state.syncDeleted.history.includes(id));
+});
+test('automatic register replay detects running interval before first measured tick and allows untouched future plans',()=>{
+ const {state,plan}=fixture();
+ const before=JSON.stringify(state);
+ assert.throws(()=>plan(split,'09:00:00'),/sessione TEMPVS è in corso/);
+ assert.equal(JSON.stringify(state),before);
+ const proposal=plan(split);
+ assert.equal(proposal.sessions.length,2);
+ applyDailyPlan(state,proposal);
+ assert.equal(state.sessions.length,2);
+});
+test('register replay rechecks current state before applying a previously safe proposal',()=>{
+ const {state,plan}=fixture();
+ const proposal=plan(omitted);
+ state.sessions[0].actualSeconds=1;
+ const before=JSON.stringify(state);
+ assert.throws(()=>applyDailyPlan(state,proposal),/sessione TEMPVS è in corso/);
+ assert.equal(JSON.stringify(state),before);
+});

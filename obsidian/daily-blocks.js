@@ -19,7 +19,7 @@ import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-esti
 import {MarkdownRenderChild,Notice,moment} from 'obsidian';
 import {normalizeArchive} from '../core/tempo-simple.js';
 import {sessionBounds} from '../core/tempo-core.js';
-import {validDay,isRegister,applyRegister,findDailyBlocks,blockIdentity,explicitDay,resolveDailyDate,replaceDailyBlock,prepareDailyPlan,applyDailyPlan,serializeDailyPlan,archivePlanningKey,daySessions,isLocked} from './daily-plan.js';
+import {validDay,isRegister,applyRegister,findDailyBlocks,blockIdentity,explicitDay,resolveDailyDate,replaceDailyBlock,prepareDailyPlan,applyDailyPlan,serializeDailyPlan,archivePlanningKey,daySessions,isLocked,assertRegisterReplaySafe} from './daily-plan.js';
 
 function newDailyPlanIds(plan, state) {
   const existing = new Set(state.sessions.map((session) => session.id));
@@ -593,7 +593,9 @@ export class DailyBlocks {
     this.applying=true;
     try{await this.plugin.change(()=>{
      const removeIds=this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id);
-     applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds});
+     const removal={blockId:id,sessions:[],records:[],removeIds};
+     assertRegisterReplaySafe(this.plugin.state,removal);
+     applyRegister(this.plugin.state,removal);
      
      delete this.bindings[id];
     });}finally{this.applying=false;}
@@ -614,7 +616,7 @@ export class DailyBlocks {
   if(!force&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
   let plan;
   try{
-   plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+   plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,state:this.plugin.state});
   }catch(error){
    if(!binding){
     this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas,this.plugin.state.defaults));
@@ -624,7 +626,7 @@ export class DailyBlocks {
    throw error;
   }
   const resolved=await materializeHeadings(this,plan,context);
-  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,state:this.plugin.state});
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:resolved===context.block.source,preserveSource:true});
   this.errors.delete(path);
   if(this.unreadDays?.delete(path))await this.syncLedgers();
@@ -643,7 +645,7 @@ export class DailyBlocks {
   const source=edited===undefined?context.block.source:restoreRowIds(context.block.source,edited);
   const date=explicitDay(source)||context.date;
   if(date!==context.date)throw Error('Per cambiare giorno usa una daily note diversa.');
-  const plan=prepareDailyPlan({source,date,blockId:id,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),state:this.plugin.state});
+  const plan=prepareDailyPlan({source,date,blockId:id,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,state:this.plugin.state});
   return {...context,...plan,originalSource:context.block.source};
  }
  async writeSource(file,id,original,replacement,lineStart){
@@ -663,7 +665,7 @@ export class DailyBlocks {
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
-  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,state:this.plugin.state,id:()=>newIds.shift()||uid()});
+  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,state:this.plugin.state,id:()=>newIds.shift()||uid()});
   const body=prepared.keepSource||prepared.preserveSource||fresh.records?plain(prepared.source):serializeDailyPlan(fresh.sessions,prepared.date,prepared.source);
   const canonical=explicitDay(prepared.originalSource)&&!explicitDay(body)?'date: '+prepared.date+'\n'+body:body;
   const previousBinding=this.bindings[prepared.blockId];
@@ -679,7 +681,7 @@ export class DailyBlocks {
     if(archivePlanningKey(this.plugin.state)!==fresh.planningKey)throw Error('Le sessioni sono cambiate durante il salvataggio. Prepara nuovamente le modifiche.');
     await this.plugin.change(()=>{
      const available=newDailyPlanIds(fresh, this.plugin.state);
-     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,state:this.plugin.state,id:()=>available.shift()||uid()});
+     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
      const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
