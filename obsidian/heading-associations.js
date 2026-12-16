@@ -31,8 +31,8 @@ export function headingTasks(markdown,heading,options={}){
 }
 function headingRef(note){const i=note.path.indexOf('#');return i>=0&&!note.path.slice(i+1).startsWith('^')?{path:note.path.slice(0,i),heading:note.path.slice(i+1)}:null;}
 // Allocate an ordered heading sequence across the source row's individual
-// slots exactly once. Mixed pause policies use the conservative shared focus
-// capacity; a portion is a fixed slice, not a second copy of the task estimate.
+// slots exactly once. Evaluate the pause policy of each prospective slot,
+// not of the entire heading. A portion is a fixed slice of the task estimate.
 export function headingMemberParts(rows,members,defaults){
  if(rows.length===1){
   validateSequence({...rows[0],continuous:true,members},Math.round(rows[0].minutes*60),defaults);
@@ -40,13 +40,19 @@ export function headingMemberParts(rows,members,defaults){
  }
  let member=0,remaining=members[0]?.seconds??0;
  const parts=rows.map(row=>{
-  let free=sequenceCapacity({...row,continuous:true,members},Math.round(row.minutes*60),defaults);
-  const part=[];
-  while(free>0&&member<members.length){
-   const seconds=Math.min(free,remaining);
-   if(seconds>0)part.push({...members[member],seconds,portion:true});
-   free-=seconds;remaining-=seconds;
+  const gross=Math.round(row.minutes*60);
+  const part=[];let used=0;
+  while(member<members.length){
+   const current=members[member];
+   // A regular task can turn an all-noBreak slot into a mixed slot. Never
+   // overfill it under that new policy or reorder the remaining sequence.
+   const capacity=sequenceCapacity({...row,continuous:true,members:[...part,current]},gross,defaults);
+   const seconds=Math.min(Math.max(0,capacity-used),remaining);
+   if(seconds<=0)break;
+   part.push({...current,seconds,portion:true});
+   used+=seconds;remaining-=seconds;
    if(remaining===0){member++;remaining=members[member]?.seconds??0;}
+   else break;
   }
   validateSequence({...row,continuous:true,members:part},Math.round(row.minutes*60),defaults);
   return part;
