@@ -1,0 +1,29 @@
+name: TEMPVS parser baseline PWA checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/parser-baseline-pwa.yml'
+      - 'tests/parser-*-characterization.test.mjs'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: npm run build:all
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Serve staged PWA
+        run: |
+          nohup python3 -m http.server 8123 --bind 127.0.0.1 --directory dist/pwa >/tmp/tempvs-http.log 2>&1 &
+          sleep 2
+      - run: node tests/agenda-v2.e2e.mjs
+      - run: node tests/phase2.e2e.mjs
+      - run: node tests/phase3.e2e.mjs
