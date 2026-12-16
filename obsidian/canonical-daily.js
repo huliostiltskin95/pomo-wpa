@@ -80,6 +80,7 @@ function candidateRow(line) {
   if(start+minutes>2880)throw Error('La fascia oltrepassa il giorno successivo.');
  }
  const linkedNotes=noteLinks(links.join(' '));
+ if((/s$/i.test(duration)||unit!==undefined&&/s$/i.test(unit))&&cycle<minutes)throw Error('Per durate in secondi usa una singola sessione con ciclo esplicito.');
  return {minutes,cycle,start,...(linkedNotes.length?{linkedNotes}:{})};
 }
 /** @param {string} line @param {{candidate?:boolean}} [options] */
@@ -100,6 +101,7 @@ export function canonicalRow(line,options={}) {
   start = h * 60 + m;
   if (start + minutes > 2880) throw Error('La fascia oltrepassa il giorno successivo.');
  }
+ if((/s$/i.test(duration)||unit!==undefined&&/s$/i.test(unit))&&cycle<minutes)throw Error('Per durate in secondi usa una singola sessione con ciclo esplicito.');
  return {minutes,cycle,start,...(linkedNotes.length?{linkedNotes}:{})};
 }
 export function canonicalSlots(row) {
