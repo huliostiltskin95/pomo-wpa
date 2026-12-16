@@ -136,6 +136,25 @@ export class DailyBlocks {
    vault?.getAbstractFileByPath(path)||(activeMatches&&(!settings.folder||active.path===path)?active:null)||(cached&&vault?.getAbstractFileByPath(cached.path));
   return {file:file?.extension==='md'?file:null,path,settings};
  }
+ async dailyTemplate(date,path,settings){
+  const {vault}=this.plugin.app;
+  const template=settings.template&&(
+   this.plugin.app.metadataCache?.getFirstLinkpathDest?.(settings.template,'')||
+   vault.getAbstractFileByPath(settings.template)
+  );
+  const initial=template?.extension==='md'?await vault.read(template):'';
+  const day=moment?.(date,'YYYY-MM-DD',true);
+  const title=path.split('/').at(-1).slice(0,-3);
+  const body=initial.replace(/{{title}}/gi,()=>title)
+   .replace(/{{date(?::([^}]+))?}}/gi,(_all,format)=>day?.format?.(format||'YYYY-MM-DD')||date)
+   .replace(/{{time(?::([^}]+))?}}/gi,(all,format)=>moment?.()?.format?.(format||'HH:mm')||all);
+  return body;
+ }
+ async allocationDraft(date){
+  await this.ready;
+  const {file,path,settings}=this.dailyLocation(date);
+  return file?this.readMarkdown(file):this.dailyTemplate(date,path,settings);
+ }
  async loadAllocations(date,file=this.dailyLocation(date).file){
   if(!file){
    if(this.allocationsByDay.delete(date))this.plugin.refresh?.(true);
@@ -180,16 +199,7 @@ export class DailyBlocks {
      const folder=folders.slice(0,i).join('/');
      if(!vault.getAbstractFileByPath(folder))await vault.createFolder(folder);
     }
-    const template=settings.template&&(
-     this.plugin.app.metadataCache?.getFirstLinkpathDest?.(settings.template,'')||
-     vault.getAbstractFileByPath(settings.template)
-    );
-    const initial=template?.extension==='md'?await vault.read(template):'';
-    const day=moment?.(allocation.date,'YYYY-MM-DD',true);
-    const title=path.split('/').at(-1).slice(0,-3);
-    const body=initial.replace(/{{title}}/gi,()=>title)
-     .replace(/{{date(?::([^}]+))?}}/gi,(_all,format)=>day?.format?.(format||'YYYY-MM-DD')||allocation.date)
-     .replace(/{{time(?::([^}]+))?}}/gi,(all,format)=>moment?.()?.format?.(format||'HH:mm')||all);
+    const body=await this.dailyTemplate(allocation.date,path,settings);
     markdown=append(body);
     this.validateAllocationSource(markdown,allocation.date,path,respectBudget?allocation.area:null);
     file=await vault.create(path,markdown);
