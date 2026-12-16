@@ -20,7 +20,51 @@ export function canonicalBudget(line) {
  const minutes = canonicalMinutes(match[2], true);
  return {name:match[1].trim(),value:String(minutes),unit:'m',plain:true,canonical:true};
 }
-export function canonicalRow(line) {
+// Candidate-only grammar: explicit opt-in, no default runtime change.
+// Keep individual/metadata-bearing historical rows on the established reader.
+function candidateRow(line) {
+ const input=line.trim();
+ if(!input.startsWith('+'))throw Error('Usa +09:00 2h (40m) oppure + 1h [[Nota#Heading]].');
+ const prefix=/^\+(\d{2}:\d{2})(?=\s)/.exec(input);
+ if(!prefix&&!/^\+\s/.test(input))throw Error('Orario o prefisso non valido.');
+ let rest=input.slice(prefix?prefix[0].length:1).trim();
+ let clock=prefix?.[1],duration,unit;
+ const links=[];
+ while(rest){
+  const match=/^(\[\[[^\[\]\r\n]+\]\]|\([^()\s]+\)|\+\d{2}:\d{2}|\S+)(?=\s|$)/.exec(rest);
+  if(!match)throw Error('Parametro non valido.');
+  const token=match[1];
+  if(token.startsWith('[[')){
+   if(!noteLinks(token).length)throw Error('Wikilink non valido.');
+   links.push(token);
+  }else if(token.startsWith('(')){
+   if(unit!==undefined)throw Error('Indica un solo ciclo.');
+   unit=token.slice(1,-1);
+  }else if(token.startsWith('+')){
+   if(clock!==undefined)throw Error('Indica un solo orario di inizio.');
+   if(!/^\+\d{2}:\d{2}$/.test(token))throw Error('Orario non valido.');
+   clock=token.slice(1);
+  }else{
+   if(duration!==undefined)throw Error('Indica una sola durata complessiva.');
+   duration=token;
+  }
+  rest=rest.slice(token.length).trimStart();
+ }
+ if(duration===undefined)throw Error('Indica la durata complessiva.');
+ const minutes=canonicalMinutes(duration),cycle=unit===undefined?30:canonicalMinutes(unit);
+ let start=null;
+ if(clock!==undefined){
+  const [h,m]=clock.split(':').map(Number);
+  if(h>47||m>59)throw Error('Orario non valido: usa HH:MM (00:00–47:59).');
+  start=h*60+m;
+  if(start+minutes>2880)throw Error('La fascia oltrepassa il giorno successivo.');
+ }
+ const linkedNotes=noteLinks(links.join(' '));
+ return {minutes,cycle,start,...(linkedNotes.length?{linkedNotes}:{})};
+}
+/** @param {string} line @param {{candidate?:boolean}} [options] */
+export function canonicalRow(line,options={}) {
+ if(options.candidate)return candidateRow(line);
  const match = /^\+(?:(\d{2}:\d{2}))?\s+([^\s\[]+)(?:\s+\(([^()\s]+)\))?(?:\s+\+(\d{2}:\d{2}))?((?:\s+\[\[[^\[\]\n]+\]\])*)$/.exec(line.trim());
  if (!match) throw Error('Usa +09:00 2h (40m) oppure + 1h [[Nota#Heading]].');
  const [, prefix, duration, unit, suffix, links] = match;
