@@ -77,7 +77,7 @@ test('protected register replay refuses to adopt a running timer without a prior
 
 test('equivalent completed replay preserves measured session data without forbidding intentional daily corrections',()=>{
  const {state,plan}=fixture();
- const done='@Studio = 1h\n+09:00 1h done=3599s [[A]]';
+ const done='@Studio = 1h\n+09:00 1h (1h) done=3599s [[A]]';
  applyDailyPlan(state,plan(done));
  const live=state.sessions[0];
  Object.assign(live,{actualSeconds:2700,actualSource:'timer',noteWork:{estimate:2700},observedCycles:[{work:2700}]});
