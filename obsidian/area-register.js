@@ -128,6 +128,19 @@ function suggestion(line){
 }
 // A canonical daily is intentionally strict. Metadata produced by the plugin
 // is still allowed, but never let a malformed canonical row fall back to legacy.
+// An explicit, local whitespace suggestion. Never choose a duration, area
+// or clock, never touch recorded/identified rows, and never write Markdown.
+export function canonicalSpacingSuggestion(raw,{candidate=false}={}){
+ if(/<!--|\bdone\b/i.test(raw))return null;
+ const match=/^([ \t]*\+\d\d:\d\d)(\d+(?:h(?:\d+m)?|[ms]))(?=\s|$)/i.exec(raw);
+ if(!match)return null;
+ const at=match[1].length;
+ const replacement=raw.slice(0,at)+' '+raw.slice(at);
+ try{
+  canonicalSlots(canonicalRow(replacement,{candidate}));
+ }catch{return null;}
+ return {kind:'insert-space',from:at,to:at,insert:' ',replacement};
+}
 function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=null){
  const budgets=[],slots=[],warnings=[];
  let budget=null,invalidHeading=false,offset=0;
@@ -200,7 +213,9 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
      return h>47||m>59;
     }):[];
    const focus=badClocks.length===1?sourceDiagnostic(code,error.message,index+1,lineOffset,badClocks[0].from,badClocks[0].to):null;
+   const suggestion=budget&&!headingRow?canonicalSpacingSuggestion(raw,{candidate}):null;
    diagnostics.push({...sourceDiagnostic(code,error.message,index+1,lineOffset,from,to),
+    ...(suggestion?{suggestion:{...suggestion,from:lineOffset+suggestion.from,to:lineOffset+suggestion.to}}:{}),
     ...(focus?{focusSpan:focus.span,focusColumn:focus.column}:{}),
     status:incomplete?'incomplete':'invalid',
     remedy:headingRow?'Controlla l’area configurata e usa @Area = 5h.':!budget?'Inserisci prima @Area = DURATA.':error.message});
