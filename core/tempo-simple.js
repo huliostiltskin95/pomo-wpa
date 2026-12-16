@@ -1,6 +1,6 @@
 import {validateEstimates} from './tempo-estimates.js';
 import {normalizeAreaLinks} from './tempo-areas.js';
-import {sessionBounds, localDateString, formatTime, validSession, hasSessionOverlaps, getPhase, normalizeSession, dateTime, pauseMinutes, durationLabel} from './tempo-core.js';
+import {sessionBounds, localDateString, formatTime, validSession, hasSessionOverlaps, getPhase, normalizeSession, dateTime, pauseMinutes, durationLabel, timeToMinutes, decimalDurationMinutes, clockFromMinutes} from './tempo-core.js';
 
 // Color values are stored with areas and survive JSON backup and Dropbox merge.
 export const DEFAULT_AREA_COLORS = Object.freeze({
@@ -146,10 +146,8 @@ export function parseQuick(text,areas) {
     if(range){
       const area=areas.find(a=>a.name.trim().replace(/\s+/g,' ').toLocaleLowerCase()===range[1].trim().replace(/\s+/g,' ').toLocaleLowerCase());
       if(!area)throw Error('Area sconosciuta: '+range[1].trim()+'.');
-      const minutesOf=time=>{const [hours,minutes]=time.split(':').map(Number);return hours*60+minutes;};
-      const timeOf=minutes=>String(Math.floor((minutes%1440)/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
-      const from=minutesOf(range[2]),until=minutesOf(range[3]);
-      const total=(until-from+1440)%1440,value=Number(range[4].replace(',','.'))*(range[5].toLowerCase()==='h'?60:1);
+      const from=timeToMinutes(range[2]),until=timeToMinutes(range[3]);
+      const total=(until-from+1440)%1440,value=decimalDurationMinutes(range[4],range[5]);
       const each=Math.round(value);
       if(Math.abs(value-each)>1e-9)throw Error('La durata lorda deve corrispondere a minuti interi.');
       if(!total)throw Error('La fascia deve avere inizio e fine diversi.');
@@ -158,7 +156,7 @@ export function parseQuick(text,areas) {
       if(each>total)throw Error('La fascia è più breve di una sessione lorda da '+each+' minuti.');
       for(let consumed=0;consumed+each<=total;consumed+=each){
         const at=from+consumed;
-        sessions.push({area:area.name,...(area.id?{areaId:area.id}:{}),minutes:each,cycleMinutes:each,rangeSession:true,start:timeOf(at),...(at>=1440?{dayOffset:1}:{})});
+        sessions.push({area:area.name,...(area.id?{areaId:area.id}:{}),minutes:each,cycleMinutes:each,rangeSession:true,start:clockFromMinutes(at),...(at>=1440?{dayOffset:1}:{})});
       }
       if(total%each)sessions[sessions.length-1].unusedMinutes=total%each;
       return sessions;
@@ -166,7 +164,7 @@ export function parseQuick(text,areas) {
     const match=input.match(/^(.+?)\s+@(\d+(?:[.,]\d+)?)\s*(h|min|m)(.*)$/i);
     if(!match)throw Error('Usa: Studio +14:00-16:00 -30m oppure Studio @2h +14:00 -60m.');
     const area=areas.find(a=>a.name.toLocaleLowerCase()===match[1].trim().toLocaleLowerCase());
-    const minutes=Math.round(Number(match[2].replace(',','.'))*(match[3].toLowerCase()==='h'?60:1));
+    const minutes=Math.round(decimalDurationMinutes(match[2],match[3]));
     if(!area || minutes<1 || minutes>10080)throw Error('Controlla area e durata lorda (da 1 minuto a 168 ore).');
     let start,focusMinutes,customBreakMinutes,cycleMinutes;
     for(const token of match[4].trim().split(/\s+/).filter(Boolean)) {
