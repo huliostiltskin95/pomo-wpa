@@ -46,7 +46,7 @@ test('D009 candidate: historical completed and individually identified rows stay
  assert.deepEqual(daily(written),daily(written,false));
 });
 test('D005 candidate: abbreviated estimates are explicit slot vectors, legacy task unchanged',()=>{
- for(const [token,want] of [['2h',[30,30,30,30]],['1h30m',[30,30,30]],['30m',[30]],['40m',[30,10]],['3m!',[3]]]){
+ for(const [token,want] of [['2h',[30,30,30,30]],['1h30m',[30,30,30]],['30m',[30]],['40m',[30,10]],['3m!',[3]],['40m!',[30,10]],['1h30m!',[30,30,30]],['24h!',Array(48).fill(30)]]){
   const t=parseTask('- [ ] Lettura ⌚️'+token+' @Studio',{candidate:true});
   assert.equal(t.error,undefined);
   assert.deepEqual(t.slotMinutes,want);
@@ -58,7 +58,7 @@ test('D005 candidate: abbreviated estimates are explicit slot vectors, legacy ta
  const line='- [ ] Routine ⌚️2x40m=15m! +15:00 +18:00 @Studio 🆔 a ⛔ b';
  assert.deepEqual(parseTask(line,{candidate:true}),parseTask(line));
  assert.ok(parseTask('- [ ] Lettura ⌚️40m').error);
- for(const token of ['0m','1h60m','25h','40m!','40m=15m','40m +12:00 +13:00 +14:00']){
+ for(const token of ['0m','1h60m','25h','40m=15m','40m=15m!','40m +12:00 +13:00 +14:00']){
   assert.ok(parseTask('- [ ] Lettura ⌚️'+token,{candidate:true}).error,token);
  }
 });
@@ -270,3 +270,14 @@ test('heading assignments respect Tasks dates on each effective day across midni
  await assert.rejects(materializeHeadings(daily,plan,context),/Capacità insufficiente/);
  assert.equal(identified,2);
 });
+
+ test('Q07: no-break abbreviations retain per-slot timing and explicit quotas only',()=>{
+  const task=parseTask('- [ ] Routine ⌚️40m! +23:45 @Studio 🆔 a',{candidate:true});
+  assert.equal(task.error,undefined);
+  assert.equal(task.noBreak,true);
+  assert.deepEqual(startsFor(task,'2027-01-15').map(x=>[x.date,x.start]),[['2027-01-15','23:45'],['2027-01-16','00:15']]);
+  assert.equal(taskTimingText(task,['15:00','18:00']).text,'⌚️40m! +15:00 +18:00');
+  assert.ok(parseTask('- [ ] Routine ⌚️40m=15m!',{candidate:true}).error);
+  const explicit='- [ ] Routine ⌚️2x30m=15m! +15:00 +18:00 @Studio';
+  assert.deepEqual(parseTask(explicit,{candidate:true}),parseTask(explicit));
+ });
