@@ -189,7 +189,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
    const code=headingRow?'DAILY_BUDGET':!budget?'DAILY_AREA_REQUIRED':'DAILY_ROW';
    // Only clear, bounded prefixes count as incomplete; this never permits saving.
    const incomplete=headingRow?/^@[^@=+\[\]]+\s*=\s*$/.test(line):
-    Boolean(budget)&&/^\+(?:(?:[0-3]\d|4[0-7]):[0-5]\d)?$/.test(line);
+    Boolean(budget)&&/^\+(?:[0-4]|(?:[0-3]\d|4[0-7])(?::(?:[0-5]\d?)?)?)?$/.test(line);
    const from=Math.max(0,raw.search(/\S/)),to=raw.trimEnd().length;
    diagnostics.push({...sourceDiagnostic(code,error.message,index+1,lineOffset,from,to),
     status:incomplete?'incomplete':'invalid',
