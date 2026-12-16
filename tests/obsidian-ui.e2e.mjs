@@ -94,6 +94,16 @@ try {
   });
   await page.waitForFunction(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').length===4);
   const daily=page.locator('.daily-container');
+  await daily.locator('.tempvs-area-summary').first().waitFor();
+  assert.equal(await daily.locator('.tempvs-area-summary[open]').count(),0);
+  assert.match(await daily.locator('.tempvs-area-summary').first().textContent(),/Budget 3 h.*Programmato 1 h 30 min.*3 sessioni.*Residuo 1 h 30 min/s);
+  const dailyBefore=await page.evaluate(()=>({text:testDaily.text,history:JSON.stringify(plugin.state.history)}));
+  await daily.locator('.tempvs-area-summary').first().locator('summary').click();
+  assert.equal(await daily.locator('.tempvs-area-summary[open]').count(),1);
+  assert.ok(await daily.locator('.tempvs-summary-slot').first().isVisible());
+  await daily.locator('.tempvs-area-summary').first().locator('summary').click();
+  assert.deepEqual(await page.evaluate(()=>({text:testDaily.text,history:JSON.stringify(plugin.state.history)})),dailyBefore);
+  await daily.locator('.tempvs-register-source > summary').click();
   await daily.locator('code').waitFor();
   assert.match(await daily.textContent(),/Pianificata/);
   assert.ok(await daily.locator('.tempvs-syntax-time').count()>0);
@@ -104,8 +114,8 @@ try {
     testDaily.text=testDaily.text.replace('done','done [[Lettura|Leggi]]');
     await plugin.daily.syncFile(testDaily.path);plugin.refresh(true);
   });
-  await daily.getByRole('link',{name:'Leggi'}).waitFor();
-  await daily.getByRole('link',{name:'Leggi'}).click();
+  await daily.locator('.tempvs-register-source').getByRole('link',{name:'Leggi'}).waitFor();
+  await daily.locator('.tempvs-register-source').getByRole('link',{name:'Leggi'}).click();
   assert.deepEqual(await page.evaluate(()=>openedResource),['Lettura','2099-11-06.md',false]);
   await page.waitForFunction(()=>document.querySelector('.estimate-container')?.textContent.includes('Consuntivo automatico'));
   assert.match(await page.locator('.estimate-container').textContent(),/30 min/);
@@ -116,6 +126,17 @@ try {
     assert(await page.evaluate(()=>document.querySelector('.tempvs-root').scrollWidth<=document.querySelector('.tempvs-root').clientWidth),'panel overflow '+width);
     assert(await daily.evaluate(el=>el.scrollWidth<=el.clientWidth),'daily overflow '+width);
   }
+  await page.evaluate(async()=>{
+    const root=document.body.createDiv({cls:'invalid-daily-container'});
+    const file=await plugin.app.vault.create('2099-11-08.md','~~~TEMPVS\n@Studio = 5h\n+25:75 2h\n~~~');
+    try{await plugin.daily.syncFile(file.path);}catch{}
+    plugin.processors.TEMPVS('',root,{sourcePath:file.path,getSectionInfo:()=>({lineStart:0}),addChild:child=>child.onload()});
+  });
+  const invalidDaily=page.locator('.invalid-daily-container');
+  await invalidDaily.locator('[role=alert]').waitFor();
+  assert.match(await invalidDaily.locator('[role=alert]').textContent(),/Riga 2/);
+  assert.equal(await invalidDaily.locator('.tempvs-area-summary[open]').count(),0);
+  console.log('D007 daily summary: closed areas, exact totals, read-only disclosure and visible invalid row passed.');
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
   assert.match(await page.locator('.tempvs-parser-guide details[open]').textContent(),/done/);
