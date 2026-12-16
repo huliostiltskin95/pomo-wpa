@@ -165,3 +165,62 @@ test('D009 group marker cannot simply be replaced by individual slot markers wit
   }
  }
 });
+
+
+test('Q06 historical heading import remains intact while an ordinary heading is materialized',async()=>{
+ const marker='<!-- tempvs-allocation:group-q06 -->';
+ const historic='+09:00 1h [[Historical#Mattina|Storico]] '+marker;
+ const source='@Studio = 2h\n'+historic+'\n+11:00 30m [[Routine#Mattina|Alias]]\n+12:00 30m done=750s [[Credit]] <!-- tempvs-allocation:slot-q06-credit -->';
+ const state=candidate.normalizeArchive({sessions:[]});let n=0;
+ const plan=candidate.prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,now:new Date(date+'T08:00:00'),id:()=> 'q06-'+(++n)});
+ const {materializeHeadings}=await import('../obsidian/heading-associations.js');
+ const {fileTasks}=await import('../obsidian/task-syntax.js');
+ // No file for the historical heading: the excluded row must not be resolved.
+ const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x20m ^a'};
+ const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
+ const identified=[],warnings=[];
+ const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified.push(t.path);return t;}};
+ const daily={plugin:{app:{vault},taskSync,state},readMarkdown:async f=>f.text};
+ const written=await materializeHeadings(daily,plan,{file:{path:date+'.md'}},message=>warnings.push(message));
+ assert.equal(written.split('\n')[1],historic);
+ assert.match(written,/tempvs-tasks:/);assert.deepEqual(identified,['Routine.md']);
+ assert.equal(warnings.length,1);assert.match(warnings[0],/Riga 2/);
+ assert.equal(written.split('\n').at(-1),source.split('\n').at(-1));
+ const fence='\x60\x60\x60';
+ const body=fence+'TEMPVS\n'+written+'\n'+fence+'\n\n'+fence+'TEMPVS-assegnazioni\nStudio @1h '+marker+'\n'+fence+'\n';
+ for(const api of [old,candidate]){
+  const merged=api.mergeAllocationBlocks(body,{path:date+'.md'},date,state.defaults.simple.areas);
+  const input=merged.split(fence+'TEMPVS\n')[1].split('\n'+fence)[0];
+  assert.equal(input,written);
+  let i=0;
+  const seed=api.normalizeArchive({sessions:[]});
+  const apply=()=>{
+   const p=api.prepareDailyPlan({source:input,date,blockId,state:seed,candidateGrammar:api===candidate,now:new Date(date+'T08:00:00'),id:()=> 'q06-replay-'+(++i)});
+   assert.equal(p.budgets[0].assigned,7200);
+   api.applyDailyPlan(seed,p);
+   return seed.history.map(r=>[r.sessionId,r.minutes,r.completedSeconds,r.linkedNotes,r.members]);
+  };
+  const expected=apply();
+  assert.equal(expected.length,3);assert.deepEqual(expected.map(x=>x[1]),[60,30,30]);
+  assert.equal(expected[2][2],750);
+  assert.deepEqual(apply(),expected);
+  assert.equal(api.retrospectiveTotals(seed,()=> 'daily.md',p=>p).get('Credit').get('Studio'),750);
+ }
+});
+
+test('Q08 second-exact legacy allocation cannot be inserted into a 1.2.0 canonical budget',async()=>{
+ for(const [api,root] of [[old,baseline],[candidate,process.cwd()]]){
+  const {parseAreaRegister}=await import(pathToFileURL(resolve(root,'obsidian/area-register.js')).href);
+  const areas=api.normalizeArchive({sessions:[]}).defaults.simple.areas;
+  const allocation={area:'Studio',minutes:27.5,cycleMinutes:27.5,start:'18:00',offsetMs:12345,note:{path:'A',label:'Alias'},id:'slot-q08'};
+  const row=api.unifiedAllocationRow(allocation);
+  assert.match(row,/@1650s/);assert.match(row,/18:00:12\.345/);
+  const legacy=parseAreaRegister('Studio = 2h\n'+row,areas);
+  assert.equal(legacy.slots.length,1);
+  assert.equal(legacy.slots[0].minutes*60,1650);
+  assert.equal(legacy.slots[0].offset,12.345);
+  assert.deepEqual(legacy.slots[0].linkedNotes,[allocation.note]);
+  assert.throws(()=>parseAreaRegister('@Studio = 2h\n'+row,areas,{},{candidate:api===candidate}));
+  assert.throws(()=>api.appendUnifiedAllocation('~~~TEMPVS\n@Studio = 2h\n~~~',allocation,areas,{candidate:api===candidate}),/minuti interi/);
+ }
+});
