@@ -5,6 +5,7 @@ import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
 import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText,remainingTaskSlots} from './task-syntax.js';
 import {findDailyBlocks,replaceDailyBlock,validDay} from './daily-plan.js';
 import {appendUnifiedAllocation} from './daily-allocations.js';
+import {isCanonicalDaily} from './canonical-daily.js';
 import {legacyRecords,legacyRow} from './session-order.js';
 import {isRegister} from './daily-register.js';
 import {noteLinks} from './notes-integration.js';
@@ -168,7 +169,7 @@ export class TaskSync {
   }
   // A second-exact legacy row must be writable by the completion writer:
   // its existing explicit-member form preserves the sole task's gross share.
-  const legacy=source?.trim()&&!/^\s*@[^\d@+\[\]\r\n][^@+\[\]\r\n]*\s*=/m.test(source);
+  const legacy=!isCanonicalDaily(source);
   return requests.reduce((body,row)=>appendUnifiedAllocation(body,legacy&&!Number.isInteger(row.minutes)&&row.note.seconds===undefined?
    {...row,note:{...row.note,seconds:Math.round(row.minutes*60)}}:row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
  }
