@@ -645,9 +645,11 @@ export class DailyBlocks {
    }
    throw error;
   }
-  const resolved=await materializeHeadings(this,plan,context);
+  const headingWarnings=[];
+  const resolved=await materializeHeadings(this,plan,context,message=>headingWarnings.push(message));
   if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,state:this.plugin.state});
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:resolved===context.block.source,preserveSource:true});
+  if(headingWarnings.length)new Notice('TEMPVS: '+headingWarnings.join('\n'));
   this.errors.delete(path);
   if(this.unreadDays?.delete(path))await this.syncLedgers();
   this.selectDay(path,context.date);
