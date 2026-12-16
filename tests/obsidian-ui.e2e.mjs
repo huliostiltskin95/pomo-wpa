@@ -128,14 +128,17 @@ try {
   }
   await page.evaluate(async()=>{
     const root=document.body.createDiv({cls:'invalid-daily-container'});
-    const file=await plugin.app.vault.create('2099-11-08.md','~~~TEMPVS\n@Studio = 5h\n+25:75 2h\n~~~');
+    const file=await plugin.app.vault.create('2099-11-08.md','~~~TEMPVS\n@Studio = 5h\n+25:75 2h\n+\n~~~');
     try{await plugin.daily.syncFile(file.path);}catch{}
     plugin.processors.TEMPVS('',root,{sourcePath:file.path,getSectionInfo:()=>({lineStart:0}),addChild:child=>child.onload()});
   });
   const invalidDaily=page.locator('.invalid-daily-container');
   await invalidDaily.locator('[role=alert]').waitFor();
-  assert.match(await invalidDaily.locator('[role=alert]').textContent(),/Riga 2/);
-  assert.equal(await invalidDaily.locator('.tempvs-area-summary[open]').count(),0);
+  const diagnostics=await invalidDaily.locator('[role=alert]').textContent();
+  assert.match(diagnostics,/Riga 2, colonna 1 · DAILY_ROW/);
+  assert.match(diagnostics,/Riga 3, colonna 1 · DAILY_ROW · Incompleta/);
+  assert.equal(await invalidDaily.locator('.tempvs-area-summary').count(),0);
+  assert.equal(await invalidDaily.locator('.tempvs-register-source[open]').count(),0);
   console.log('D007 daily summary: closed areas, exact totals, read-only disclosure and visible invalid row passed.');
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
