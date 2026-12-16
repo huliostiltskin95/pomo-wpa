@@ -105,7 +105,8 @@ export async function openTaskAtCursor(plugin,editor,file){
 }
 export async function taskModal(plugin,original){
  assertTaskDialogAllowed(plugin);
- const sync=plugin.taskSync,task=await sync.identify(original),areas=sync.areas(task),note=taskNote(task);
+ const sync=plugin.taskSync,task=(await sync.refreshTask(original)).task,areas=sync.areas(task);
+ if(task.line!==original.line||task.done||task.unestimated)throw Error('La task è cambiata. Riapri la nota.');
  assertTaskDialogAllowed(plugin);
  const modal=new Modal(plugin.app);modal.onClose=()=>modal.contentEl.empty();
  modal.onOpen=()=>{
@@ -134,13 +135,12 @@ export async function taskModal(plugin,original){
   }));
   action(form,'Associa a una sessione esistente',async()=>{await check();modal.close();chooseSession(plugin,task,day.value);});
   action(form,'Assegna sessioni libere o budget',async()=>{
-   await check();modal.close();
+   await check();const note=taskNote(await sync.identify(task));assertTaskDialogAllowed(plugin);modal.close();
    await plugin.estimates.planNote({id:note.path,path:note.path,title:note.label},areas.filter(a=>a.name===area.value),day.value);
   });
   action(form,'Avvia timer adesso',async()=>{
    await check();
-   if(task.slotMinutes)await sync.enqueue(()=>sync.startManual(task,area.value,Boolean(additional?.checked)));
-   else await plugin.start(area.value,taskSlotMinutes(task,0),25,undefined,note,taskSlotMinutes(task,0));
+   await sync.enqueue(async()=>{await check();await sync.startManual(task,area.value,Boolean(additional?.checked));});
    modal.close();
   });
  };modal.open();
