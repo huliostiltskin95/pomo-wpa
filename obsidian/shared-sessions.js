@@ -1,7 +1,7 @@
 import {decodeCycles,encodeCycles,cycleShares,cycleFileCredits,validateCycles} from './cycle-attribution.js';
 // The daily keeps the source links, their order and the explicit seconds.
 // Computed shares are derived from that snapshot, including after a restart.
-import {taskTarget} from './task-syntax.js';
+import {taskTarget,taskGrossMinutes,taskSlotMinutes} from './task-syntax.js';
 
 const marker=/\s+<!-- tempvs-tasks:([\s\S]*?) -->/;
 const identity=/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/;
@@ -15,12 +15,12 @@ export function membersOf(row){
 // The standard TEMPVS estimate is a work duration inside a composite session.
 export function taskUnitSeconds(task){
  if(task.unestimated)return null;
- const n=task.seconds??task.minutes*60;
+ const n=task.seconds??taskSlotMinutes(task,0)*60;
  return Number.isSafeInteger(n)&&n>0?n:null;
 }
 export function taskWorkSeconds(task){
  if(task.unestimated)return null;
- const n=task.count*(task.seconds??task.minutes*60);
+ const n=task.seconds==null?taskGrossMinutes(task)*60:task.count*task.seconds;
  return Number.isSafeInteger(n)&&n>0?n:null;
 }
 // Sequence structure and pause policy are independent. Empty/mixed selections
