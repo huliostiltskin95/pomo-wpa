@@ -329,3 +329,7 @@
 .tempvs-summary-slot{border-inline-start:1px solid var(--background-modifier-border);padding:.35em .6em;margin:.3em 0 .3em 1em;font-size:var(--font-ui-small)}
 .tempvs-summary-link{display:block;overflow-wrap:anywhere}
 .tempvs-daily-warning{color:var(--text-warning,var(--text-normal));font-size:var(--font-ui-small);margin:.35em 0}
+
+/* Row diagnostics are independent of syntax colors and never change text. */
+.cm-editor .tempvs-diagnostic-invalid { text-decoration: underline dashed var(--text-error); text-underline-offset: 3px; }
+.cm-editor .tempvs-diagnostic-incomplete { text-decoration: underline dotted var(--text-muted); text-underline-offset: 3px; }
