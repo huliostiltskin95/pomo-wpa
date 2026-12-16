@@ -63,3 +63,47 @@ test('canonical clock prefixes remain non-saveable and distinguish impossible di
  }
  assert.deepEqual(diagnoseCanonicalRegister('@Studio = 1h\n+09:00 30m',areas),[]);
 });
+
+import {canonicalRowTokens,canonicalRow,canonicalSlots} from '../obsidian/canonical-daily.js';
+import {syntaxTokens,wikiTokens} from '../obsidian/syntax.js';
+
+test('canonical lexer and renderer share physical spans and preserve candidate meaning',()=>{
+ const line='  +23:30 1h30m (40m) [[📚#I|Titolo con spazi]]  ';
+ const {tokens,error}=canonicalRowTokens(line);
+ assert.equal(error,null);
+ assert.deepEqual(tokens.map(t=>[t.kind,line.slice(t.from,t.to)]),[
+  ['time','+23:30'],['duration','1h30m'],['cycle','(40m)'],['wiki','[[📚#I|Titolo con spazi]]']
+ ]);
+ const row=canonicalRow(line,{candidate:true});
+ assert.deepEqual(canonicalSlots(row).map(s=>[s.start,s.dayOffset,s.minutes]),[
+  ['23:30',0,40],['00:10',1,40],['00:50',1,10]
+ ]);
+ const spans=syntaxTokens(line,areas);
+ assert.deepEqual(spans.map(t=>[t.kind,line.slice(t.from,t.to)]),[
+  ['time','+23:30'],['duration','1h30m'],['punctuation','('],['duration','40m'],
+  ['punctuation',')'],['punctuation','[['],['link','📚'],['section','#I'],
+  ['punctuation','|'],['alias','Titolo con spazi'],['punctuation',']]']
+ ]);
+ assert.ok(spans.every((s,i)=>s.from<s.to&&(!i||spans[i-1].to<=s.from)));
+ assert.equal(wikiTokens(line)[0].target,'📚#I');
+ assert.throws(()=>canonicalRow(line),/una sola sessione/);
+});
+
+test('canonical lexical recognition is not validation and leaves legacy and incomplete rows usable',()=>{
+ const line='+ 1h [[Nota|alias]] +09:00 (40m)';
+ assert.equal(canonicalRowTokens(line).error,null);
+ assert.equal(canonicalRow(line,{candidate:true}).cycle,40);
+ for(const invalid of ['+99:00 30m','+ 30m 1h','+ 30m +09:00 +10:00','+ 1h60m']){
+  assert.equal(canonicalRowTokens(invalid).error,null);
+  assert.throws(()=>canonicalRow(invalid,{candidate:true}));
+  assert.ok(syntaxTokens(invalid,areas).length);
+ }
+ const partial='+ 1h [[Nota#I|Tit';
+ assert.equal(wikiTokens(partial).length,0);
+ assert.ok(syntaxTokens(partial,areas).some(t=>t.kind==='alias'));
+ assert.throws(()=>canonicalRow('+09:',{candidate:true}));
+ const legacy='  - 2-3 +18:00';
+ assert.deepEqual(syntaxTokens(legacy,areas).map(t=>[t.kind,legacy.slice(t.from,t.to)]),[
+  ['punctuation','-'],['count','2-3'],['time','+18:00']
+ ]);
+});
