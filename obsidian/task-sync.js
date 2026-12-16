@@ -166,7 +166,11 @@ export class TaskSync {
    const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
    return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
   }
-  return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
+  // A second-exact legacy row must be writable by the completion writer:
+  // its existing explicit-member form preserves the sole task's gross share.
+  const legacy=source?.trim()&&!/^\s*@[^\d@+\[\]\r\n][^@+\[\]\r\n]*\s*=/m.test(source);
+  return requests.reduce((body,row)=>appendUnifiedAllocation(body,legacy&&!Number.isInteger(row.minutes)&&row.note.seconds===undefined?
+   {...row,note:{...row.note,seconds:Math.round(row.minutes*60)}}:row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
  }
  async startManual(original,area,additional=false){
   const now=new Date();
