@@ -2,7 +2,7 @@ import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-session
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
-import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats} from './task-syntax.js';
+import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText} from './task-syntax.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {appendUnifiedAllocation} from './daily-allocations.js';
 import {legacyRecords,legacyRow} from './session-order.js';
@@ -178,7 +178,7 @@ export class TaskSync {
   const remove=new Set(mutable.map(r=>r.sourceRow));
   if([...remove].some(row=>!Number.isInteger(row)||keep.has(row)))throw Error('La riga contiene anche sessioni svolte. Modifica le sessioni future dalla daily.');
   if(!firstSchedule&&slots.slice(protectedRows.length).some(s=>s.instant<=Date.now()))throw Error('Modifica soltanto gli orari futuri. Le sessioni svolte sono nello storico.');
-  const requests=slots.slice(protectedRows.length).map((s,i)=>({id:'slot-'+(mutable[i]?.sessionId||makeId()),date:day,area,minutes:task.minutes,cycleMinutes:task.minutes,
+  const requests=slots.slice(protectedRows.length).map((s,i)=>({id:'slot-'+(mutable[i]?.sessionId||makeId()),date:day,area,minutes:taskSlotMinutes(task,i+protectedRows.length),cycleMinutes:taskSlotMinutes(task,i+protectedRows.length),
    start:s.start,dayOffset:s.date!==day,note:taskNote(task)}));
   const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
   const transform=text=>{
@@ -203,7 +203,7 @@ export class TaskSync {
  async reflect(task){
   const {rows}=this.stats(task);
   const list=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
-  const full=list.length===task.count&&list.every(r=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===task.minutes&&r.registerDay===list[0].registerDay);
+  const full=list.length===task.count&&list.every((r,i)=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===taskSlotMinutes(task,i)&&r.registerDay===list[0].registerDay);
   let clocks=[];
   if(full){
    const times=list.map(r=>r.start);
@@ -215,8 +215,7 @@ export class TaskSync {
    else if(compact)clocks=[times[0]];
   }
   if(clocks.join()===task.times.join())return;
-  const text='⌚️'+task.count+'x'+task.minutes+'m'+(task.quota||'')+(task.noBreak?'!':'')+clocks.map(c=>' +'+c).join('');
-  const token=[task.count+'x'+task.minutes+'m',...clocks.map(c=>'+'+c)].join(',');
+  const {text,token}=taskTimingText(task,clocks);
   await this.edit(task,line=>markTask(line.slice(0,task.start)+text+line.slice(task.end),task.id,list[0]?.registerDay||task.day,token));
  }
  changed(before='',after=''){
