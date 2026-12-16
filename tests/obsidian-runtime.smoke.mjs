@@ -543,3 +543,33 @@ test('startup reconciliation of a missing daily protects its active register tim
  assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
  await p.onunload();
 });
+
+test('missing daily delete and recovery preserve a finished timer until explicit completion succeeds',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');
+ const callbacks=new Map(),api=p.app.vault;
+ api.on=(event,callback)=>{const entries=callbacks.get(event)||[];entries.push(callback);callbacks.set(event,entries);return {};};
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const live=p.state.sessions[0],id=live.id,binding=p.daily.bindingId(vault.file.path);
+ Object.assign(live,{finished:true,actualSeconds:2700,actualSource:'timer'});
+ const before=JSON.parse(JSON.stringify(live));
+ const lookup=api.getAbstractFileByPath,list=api.getMarkdownFiles;
+ api.getAbstractFileByPath=()=>null;api.getMarkdownFiles=()=>[];
+ for(const callback of callbacks.get('delete'))callback(vault.file);
+ await p.daily.chain.catch(()=>{});
+ assert.equal(p.daily.bindingId(vault.file.path),binding);
+ assert.ok(p.daily.unreadDays.has(vault.file.path));
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions[0])),before);
+ assert.match(p.daily.errors.get(vault.file.path),/in attesa di registrazione/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ api.getAbstractFileByPath=lookup;api.getMarkdownFiles=list;
+ await p.daily.syncFile(vault.file.path);
+ assert.ok(!p.daily.unreadDays.has(vault.file.path));assert.ok(!p.daily.errors.has(vault.file.path));
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions[0])),before);
+ await p.daily.completeSessions(new Map([[id,3599]]));
+ const record=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(record.completed,true);assert.equal(record.completedSeconds,3599);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,2700);
+ assert.match(vault.text(),/done=3599s/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ await p.onunload();
+});

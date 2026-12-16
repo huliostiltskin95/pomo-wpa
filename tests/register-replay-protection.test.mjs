@@ -91,3 +91,21 @@ test('equivalent completed replay preserves measured session data without forbid
  applyDailyPlan(state,plan(done.replace('3599s','3500s')));
  assert.equal(state.history[0].completedSeconds,3500);
 });
+
+test('finished planned timer survives equivalent replay and refuses automatic changes before done is written',()=>{
+ const {state,plan}=fixture();
+ const live=state.sessions[0];
+ Object.assign(live,{finished:true,actualSeconds:2700,actualSource:'timer',noteWork:{estimate:2700},observedCycles:[{work:2700}]});
+ const snapshot=JSON.parse(JSON.stringify(live)),before=JSON.stringify(state);
+ for(const source of [split,omitted,initial.replace('[[A]]','[[B]]'),'@Studio = 1h\n+09:00 1h (1h) done=3599s [[A]]']){
+  assert.throws(()=>plan(source,'10:00:00'),/in attesa di registrazione/);
+  assert.equal(JSON.stringify(state),before);
+ }
+ assert.throws(()=>assertRegisterReplaySafe(state,{blockId,sessions:[],records:[],removeIds:[live.id]},clock('10:00:00')),/in attesa di registrazione/);
+ const proposal=plan(initial.replace('\n+','\n\n+'),'10:00:00');
+ applyDailyPlan(state,proposal);
+ assert.deepEqual(JSON.parse(JSON.stringify(state.sessions[0])),snapshot);
+ assert.equal(state.history[0].sourceRow,2);
+ assert.ok(state.history[0].planned);
+ assert.ok(!state.syncDeleted.sessions.includes(live.id));assert.ok(!state.syncDeleted.history.includes(live.id));
+});

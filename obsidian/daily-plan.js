@@ -194,6 +194,15 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
   const next=proposal.sessions.find(s=>s.id===old.id);
   const after=next&&sessionBounds(next);
   const previous=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
+  // A finished timer can still be waiting for its planned row to be
+  // written as done. Keep its measured state until the completion writer
+  // succeeds; automatic replay must not silently replace that pending row.
+  if(old.finished&&!old.completed&&(previous?.planned||old.registerPlanned)){
+   if(!previous?.planned||!record?.planned||!after||+before.start!==+after.start||+before.end!==+after.end||replayKey(previous)!==replayKey(record))
+    throw Error('Una sessione TEMPVS è terminata ed è in attesa di registrazione: ripristina la riga originale prima di sincronizzare.');
+   preserved.add(old.id);
+   continue;
+  }
   // An unchanged completed row is not a retrospective correction.
   if(old.finished||old.completed){
    if(previous?.completed&&record?.completed&&after&&+before.start===+after.start&&+before.end===+after.end&&replayKey(previous)===replayKey(record))preserved.add(old.id);

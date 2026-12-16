@@ -74,13 +74,18 @@ export class DailyBlocks {
     
     this.plugin.taskSync?.files.delete(file.path);this.plugin.taskSync?.ledgerAreas.delete(file.path);
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
-    if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
+    const hadPartial=this.partialDays.delete(file.path);
     const id=this.bindingId(file.path);
-    if(id)this.queue(async()=>{
-     if(this.bindings[id]?.path!==file.path||vault.getAbstractFileByPath(file.path))return;
-     this.removeMissingBinding(id);
-     await this.syncLedgers();this.plugin.refresh(true);
-    }).catch(error=>{this.errors.set(file.path,error.message);(this.unreadDays??=new Set()).add(file.path);new Notice('TEMPVS: '+error.message);this.plugin.refresh?.(true);});
+    if(id){
+     // Block ledger writes until the missing binding is safely reconciled.
+     (this.unreadDays??=new Set()).add(file.path);
+     this.queue(async()=>{
+      if(this.bindings[id]?.path!==file.path||vault.getAbstractFileByPath(file.path))return;
+      this.removeMissingBinding(id);
+      this.unreadDays.delete(file.path);this.errors.delete(file.path);
+      await this.syncLedgers();this.plugin.refresh(true);
+     }).catch(error=>{this.errors.set(file.path,error.message);(this.unreadDays??=new Set()).add(file.path);new Notice('TEMPVS: '+error.message);this.plugin.refresh?.(true);});
+    }else if(hadPartial||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     this.plugin.refresh?.(true);
    }));
    this.plugin.registerEvent(vault.on('delete',file=>{this.plugin.estimates?.archive(file.path).catch(e=>new Notice(e.message));}));
@@ -600,14 +605,17 @@ export class DailyBlocks {
   }
   if(!context){
    const hadPartial=this.partialDays.delete(path);
-   const wasUnread=this.unreadDays?.delete(path);
    const id=this.bindingId(path);
    if(id){
     this.applying=true;
     try{await this.plugin.change(()=>{
      this.removeMissingBinding(id);
-    });}finally{this.applying=false;}
+    });}catch(error){
+     (this.unreadDays??=new Set()).add(path);this.errors.set(path,error.message);throw error;
+    }finally{this.applying=false;}
    }
+   const wasUnread=this.unreadDays?.delete(path);
+   this.errors.delete(path);
    await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();else if(!this.indexing)await this.syncLedgers(path);return;
   }
   if(context.kind==='ledger'){
@@ -621,7 +629,7 @@ export class DailyBlocks {
   const blockId=this.bindingId(path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,path,context.date);
   const binding=this.bindings[blockId];
-  if(!force&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
+  if(!force&&!this.unreadDays?.has(path)&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
   let plan;
   try{
    plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,state:this.plugin.state});
