@@ -977,6 +977,52 @@ export class DailyBlocks {
 
  destroy(){this.destroyed=true;clearTimeout(this.creditRefresh);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();for(const child of this.children)child.disposed=true;this.children.clear();}
 }
+// Read-only projection of an already accepted register. Do not prepare/apply
+// a second plan or reuse records for a changed source.
+function renderRegisterSummary(el,binding,records,sessions,opened,openLink){
+ const groups=new Map();
+ for(const budget of binding.budgets||[])groups.set(budget.areaId,{area:budget.area,budget,rows:[]});
+ for(const row of records){
+  if(!groups.has(row.areaId))groups.set(row.areaId,{area:row.area,budget:null,rows:[]});
+  groups.get(row.areaId).rows.push(row);
+ }
+ const byId=new Map(sessions.map(s=>[s.id,s]));
+ for(const [id,{area,budget,rows}] of groups){
+  const planned=rows.filter(r=>r.planned).reduce((sum,r)=>sum+Math.round(r.minutes*60),0);
+  const recorded=rows.filter(r=>!r.planned).reduce((sum,r)=>sum+(r.completedSeconds??Math.round(r.minutes*60)),0);
+  const assigned=budget?.assigned??rows.reduce((sum,r)=>sum+Math.round(r.minutes*60),0);
+  const remaining=budget?.seconds==null?null:budget.seconds-assigned;
+  const details=el.createEl('details',{cls:'tempvs-area-summary',attr:{'data-area-id':id}});
+  details.open=opened.has(id);
+  const heading=details.createEl('summary');
+  heading.createEl('strong',{text:area});
+  heading.createSpan({cls:'tempvs-summary-metrics',text:[
+   'Budget '+(budget?.seconds==null?'—':readableDuration(budget.seconds)),
+   'Programmato '+readableDuration(planned),
+   'Registrato '+readableDuration(recorded),
+   rows.length+' sessioni',
+   remaining===null?'Residuo —':(remaining<0?'Eccedenza ':'Residuo ')+readableDuration(Math.abs(remaining))
+  ].join(' · ')});
+  if(!rows.length)details.createEl('p',{cls:'tempvs-muted',text:'Nessuna sessione.'});
+  for(const row of rows){
+   const item=details.createDiv({cls:'tempvs-summary-slot'});
+   const session=byId.get(row.sessionId),bounds=session&&sessionBounds(session);
+   const end=row.end||(bounds?bounds.end.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',...(bounds.end.getSeconds()?{second:'2-digit'}:{})}):null);
+   const gross=row.completedSeconds??Math.round(row.minutes*60);
+   const clock=row.start?(row.date!==row.registerDay?row.date+' ':'')+row.start+(end?'–'+end:''):'Senza orario';
+   const pause=row.pauseMode==='off'||session?.breakEnabled===false?'Senza pausa':
+    session?.customBreakMinutes!==undefined?'Pausa '+readableDuration(Math.round(session.customBreakMinutes*60)):
+    row.cycleMinutes!==undefined?'Ciclo lordo '+readableDuration(Math.round(row.cycleMinutes*60))+' · focus/pausa 5:1':
+    session?.breakEnabled?'Focus/pausa secondo timer':'Pausa secondo configurazione';
+   item.createEl('div',{text:clock+' · '+readableDuration(gross)+' · '+(row.planned?'Pianificata':'Registrata')});
+   item.createEl('small',{cls:'tempvs-muted',text:pause+(row.conflict?' · Conflitto orario':'')});
+   for(const note of membersOf(row)){
+    const link=item.createEl('a',{cls:'internal-link tempvs-summary-link',text:note.label||note.path,attr:{href:'#','data-href':note.path}});
+    link.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openLink(note.path,event.metaKey||event.ctrlKey);});
+   }
+  }
+ }
+}
 class DailyBlock extends MarkdownRenderChild {
  constructor(el,controller,ctx,source){super(el);this.controller=controller;this.ctx=ctx;this.source=source;this.disposed=false;}
  onload(){this.controller.children.add(this);this.refresh();this.controller.schedule(this.ctx.sourcePath);}
@@ -999,18 +1045,35 @@ class DailyBlock extends MarkdownRenderChild {
     }
     return;
    }
-   const el=this.containerEl;el.empty();el.addClass('tempvs-daily');
+   const el=this.containerEl;
+   const opened=new Set(Array.from(el.querySelectorAll('.tempvs-area-summary[open]')).map(node=>node.getAttribute('data-area-id')));
+   const sourceOpen=el.querySelector('.tempvs-register-source')?.open;
+   el.empty();el.addClass('tempvs-daily');
    if(context.kind==='ledger'){
     renderManualEstimates(el,context.block.source,this.controller.plugin.config.areas,readableDuration);
     return;
    }
-   const code=el.createEl('pre').createEl('code');
    const records=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
    const plannedRows=new Set(records.filter(r=>r.planned).map(r=>r.sourceRow));
    const areas=this.controller.plugin.config.areas;
    const register=isRegister(this.source,areas);
    const saved=this.controller.bindings[this.controller.bindingId(this.ctx.sourcePath)];
    const binding=saved?.source===this.source?saved:null;
+   const error=this.controller.errors.get(this.ctx.sourcePath);
+   const openLink=(target,newLeaf)=>this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message));
+   let sourceRoot=el;
+   if(register){
+    if(error)el.createEl('p',{text:error,cls:'tempvs-daily-error',attr:{role:'alert'}});
+    if(!binding&&!error)el.createEl('small',{text:'Riepilogo in attesa di sincronizzazione.',attr:{role:'status'}});
+    if(binding&&!error){
+     renderRegisterSummary(el,binding,records,this.controller.plugin.state.sessions,opened,openLink);
+     for(const warning of binding.warnings||[])el.createEl('p',{cls:'tempvs-daily-warning',text:warning,attr:{role:'status'}});
+    }
+    sourceRoot=el.createEl('details',{cls:'tempvs-register-source'});
+    sourceRoot.open=Boolean(sourceOpen||error);
+    sourceRoot.createEl('summary',{text:'Righe TEMPVS'});
+   }
+   const code=sourceRoot.createEl('pre').createEl('code');
    const shown=new Set();
    const lines=plain(this.source).split('\n');
    for(const [index,line] of lines.entries()){
@@ -1037,16 +1100,14 @@ class DailyBlock extends MarkdownRenderChild {
      if(warning.startsWith(prefix)){code.createSpan({cls:'tempvs-muted',text:' · '+warning.slice(prefix.length)});shown.add(warning);}
     }
    }
-   const error=this.controller.errors.get(this.ctx.sourcePath);
    if(register){
     const rows=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
     const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+(h.completedSeconds===undefined?h.minutes:h.completedSeconds/60),0));
     const planned=rows.filter(row=>row.planned),registered=rows.filter(row=>!row.planned);
     const summary=(planned.length?minutes(planned)+' min pianificati · ':'')+minutes(registered)+' min registrati, pause comprese';
-    el.createEl('small',{text:error||summary,attr:{role:error?'alert':'status'}});
-    if(!error)for(const warning of binding?.warnings||[])if(!shown.has(warning))el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
+    if(binding&&!error)sourceRoot.createEl('small',{text:summary,attr:{role:'status'}});
     const legacy=lines.map(line=>matchBudgetHeading(line,areas)).find(heading=>heading?.legacy);
-    if(legacy&&!error)el.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
+    if(legacy&&!error)sourceRoot.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
     return;
    }
    const manual=daySessions(this.controller.plugin.state,context.date,this.controller.bindingId(this.ctx.sourcePath)).filter(s=>s.noteBlockId===this.controller.bindingId(this.ctx.sourcePath));
