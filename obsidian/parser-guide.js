@@ -8,6 +8,7 @@ const sections=[
  ['Ciclo personalizzato','+11:00 1h30m (40m)','Due cicli di 40 minuti e uno di 10, sempre in rapporto 5:1.'],
  ['Dopo mezzanotte','+23:30 2h\n+25:30 30m','25:30 indica l’01:30 del giorno seguente.'],
  ['Task senza pausa','- [ ] Routine ⌚️1x3m!\n- [ ] Lettura ⌚️1x30m','Il suffisso ! esenta la task dalle pause automatiche. Una sessione mista conserva la pausa; dal pannello si può cambiare la regola per la singola sessione.'],
+ ['Avvio di una task','TEMPVS: Pianifica task sotto il cursore','L’avvio preciso e la programmazione del residuo richiedono un registro per area (anche legacy) o una daily vuota. Le vecchie fasce senza registro restano leggibili e non sono convertite automaticamente.'],
  ['Sessione conclusa','+09:00 30m done [[Nota A]] [[Nota B]]','Le note sono facoltative e il tempo lordo viene suddiviso in parti uguali.'],
  ['Consuntivo automatico','C: 15m @Studio','Calcolato dalle sole sessioni concluse; non modificare a mano.'],
  ['Stima in una nota','T: 7h @Studio','Non riserva né contabilizza sessioni.'],
