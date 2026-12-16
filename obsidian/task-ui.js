@@ -100,15 +100,18 @@ export async function taskModal(plugin,original){
   const day=field(form,'Giorno','date',localDateString());
   const time=field(form,'Inizio','time',task.times[0]||formatTime(new Date()));
   const count=field(form,'Sessioni','number','1',{min:'1',step:'1',...(task.slotMinutes?{max:String(task.count)}:{})});
+  const additional=task.slotMinutes?form.createEl('label',{text:'Sessioni aggiuntive (oltre la stima) '}).createEl('input',{attr:{type:'checkbox'}}):null;
   const check=async()=>{
-   if((await sync.refreshTask(task)).task.done)throw Error('La task è completata.');
+   const live=(await sync.refreshTask(task)).task;
+   if(live.line!==task.line)throw Error('La task è cambiata. Riapri la nota.');
+   if(live.done)throw Error('La task è completata.');
    if(!validDay(day.value))throw Error('Scegli una giornata.');
   };
   if(task.times.length&&task.signature!==task.token)
    action(form,'Applica gli orari scritti nella task',()=>sync.enqueue(async()=>{await sync.apply(task,area.value);modal.close();}));
   action(form,'Programma nella daily',()=>sync.enqueue(async()=>{
    await check();if(!count.reportValidity()||!time.reportValidity())return;
-   await sync.scheduleManual(task,day.value,area.value,time.value,count.valueAsNumber);
+   await sync.scheduleManual(task,day.value,area.value,time.value,count.valueAsNumber,Boolean(additional?.checked));
    modal.close();
   }));
   action(form,'Associa a una sessione esistente',async()=>{await check();modal.close();chooseSession(plugin,task,day.value);});
