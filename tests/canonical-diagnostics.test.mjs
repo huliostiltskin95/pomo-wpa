@@ -182,3 +182,20 @@ test('budget completion avoids legacy, scoped, nested, duplicate and trailing so
   assert.equal(budgetCompletion(source,source.lastIndexOf('@Stu')+4,areas),null,source);
  }
 });
+
+import {canonicalTextPreview} from '../obsidian/daily-summary.js';
+
+test('canonical text preview returns exact ordinary-reader totals and never partial invalid groups',()=>{
+ const source='@Studio = 2h\r\n+23:30 1h30m (40m)\r\n+ 30m done=1799s [[📚#I|Titolo]]';
+ const result=canonicalTextPreview(source,areas);
+ assert.deepEqual(result.diagnostics,[]);
+ const [g]=result.groups;
+ assert.deepEqual([g.budgetSeconds,g.assigned,g.planned,g.recorded,g.remaining,g.count],[7200,7200,5400,1799,0,4]);
+ assert.deepEqual(g.rows.slice(0,3).map(r=>[r.start,r.dayOffset,r.minutes]),[['23:30',0,40],['00:10',1,40],['00:50',1,10]]);
+ assert.deepEqual(canonicalTextPreview(source,areas),result);
+ const invalid=canonicalTextPreview('@Studio = 2h\n+99:00 30m\n+',areas);
+ assert.equal(invalid.groups.length,0);
+ assert.deepEqual(invalid.diagnostics.map(d=>[d.line,d.status]),[[2,'invalid'],[3,'incomplete']]);
+ assert.equal(canonicalTextPreview('Studio @1h',areas).diagnostics[0].code,'DAILY_CANONICAL_REQUIRED');
+ assert.equal(canonicalTextPreview('@Studio = 1h\n+09:00 1h (30m) [[Nota]]',areas).groups.length,0);
+});
