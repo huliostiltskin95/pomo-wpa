@@ -919,3 +919,30 @@ test('candidate immediate start consumes the remaining slot after real completio
  assert.equal(day.text,before);assert.equal(JSON.stringify(p.state),archive);
  await p.onunload();
 });
+
+test('candidate partial recorded credit does not silently consume a whole estimated slot or change the daily',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-21',realDate=Date;let now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('PartialResidual.md','- [ ] Lettura ⌚️40m @Studio ^partial');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='15:00'),id=first.id;
+ now=+new Date(date+'T15:12:34.567');
+ Object.assign(first,{finished:true,actualSeconds:600,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[id,750]]));
+ const completed=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(completed.completed,true);assert.equal(completed.completedSeconds,750);
+ assert.equal(p.taskSync.stats(task).seconds,750);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.match(day.text,/done=750s/);
+ const before=day.text,archive=JSON.stringify(p.state),taskText=note.text;
+ await assert.rejects(p.taskSync.startManual(task,'Studio'),/non corrispondono alla stima/);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','18:00',1),/non corrispondono alla stima/);
+ assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
