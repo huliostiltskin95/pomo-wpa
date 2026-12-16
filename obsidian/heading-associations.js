@@ -1,6 +1,6 @@
 import {fileTasks,taskNote} from './task-syntax.js';
 import {eligibleBreakTask,dependencyIndex,tasksSnapshot,semanticTasks} from './break-task-policy.js';
-import {validateSequence,taskWorkSeconds} from './shared-sessions.js';
+import {validateSequence,sequenceCapacity,taskWorkSeconds} from './shared-sessions.js';
 import {canonicalSessionLine} from './canonical-session.js';
 import {sessionBounds,localDateString} from '../core/tempo-core.js';
 
@@ -30,20 +30,52 @@ export function headingTasks(markdown,heading,options={}){
  return fileTasks(markdown,false,options).filter(t=>t.index>=from&&t.index<to&&!t.error);
 }
 function headingRef(note){const i=note.path.indexOf('#');return i>=0&&!note.path.slice(i+1).startsWith('^')?{path:note.path.slice(0,i),heading:note.path.slice(i+1)}:null;}
+// Allocate an ordered heading sequence across the source row's individual
+// slots exactly once. Mixed pause policies use the conservative shared focus
+// capacity; a portion is a fixed slice, not a second copy of the task estimate.
+export function headingMemberParts(rows,members,defaults){
+ if(rows.length===1){
+  validateSequence({...rows[0],continuous:true,members},Math.round(rows[0].minutes*60),defaults);
+  return [members];
+ }
+ let member=0,remaining=members[0]?.seconds??0;
+ const parts=rows.map(row=>{
+  let free=sequenceCapacity({...row,continuous:true,members},Math.round(row.minutes*60),defaults);
+  const part=[];
+  while(free>0&&member<members.length){
+   const seconds=Math.min(free,remaining);
+   if(seconds>0)part.push({...members[member],seconds,portion:true});
+   free-=seconds;remaining-=seconds;
+   if(remaining===0){member++;remaining=members[member]?.seconds??0;}
+  }
+  validateSequence({...row,continuous:true,members:part},Math.round(row.minutes*60),defaults);
+  return part;
+ });
+ if(member<members.length)throw Error('Capacità insufficiente per le task dell’heading nel gruppo.');
+ return parts;
+}
+
 // Materialize once into the existing daily member metadata. An explicit member
 // list (including an empty list) is a user decision and must not be overwritten.
 export async function materializeHeadings(daily,plan,context){
  const p=daily.plugin,sync=p.taskSync;
  if(!sync||!plan.records||plan.date<localDateString())return plan.source;
  const byId=new Map(plan.sessions.map(s=>[s.id,s]));
- const rows=plan.records.filter(r=>r.canonical&&r.planned&&!r.locked&&!r.conflict&&r.members===undefined&&r.linkedNotes?.some(headingRef)&&(!r.start||byId.has(r.sessionId)&&+sessionBounds(byId.get(r.sessionId)).start>Date.now()));
+ const eligible=r=>r.canonical&&r.planned&&!r.completed&&!r.locked&&!r.conflict&&r.members===undefined&&r.linkedNotes?.some(headingRef)&&(!r.start||byId.has(r.sessionId)&&+sessionBounds(byId.get(r.sessionId)).start>Date.now());
+ const groups=new Map();
+ for(const r of plan.records){const group=groups.get(r.sourceRow)||[];group.push(r);groups.set(r.sourceRow,group);}
+ // Never rewrite only a subset of a grouped source row.
+ const rows=[...groups.values()].filter(group=>group.every(eligible));
  if(!rows.length)return plan.source;
  const docs=new Map();
  for(const file of p.app.vault.getMarkdownFiles())docs.set(file.path,await daily.readMarkdown(file));
  const native=tasksSnapshot(p),lineMap=new Map([...docs].map(([path,text])=>[path,text.split(/\r?\n/)]));
  const deps=native===null?dependencyIndex(docs.values()):semanticTasks(native,lineMap,[]).deps;
  const lines=plan.source.split(/\r?\n/);
- for(const r of rows){
+ const replacements=new Map(),pending=[];
+ for(const group of rows){
+  const r=group[0];
+  if(group.length>1&&/<!-- tempvs-allocation:/.test(lines[r.sourceRow]))throw Error('Materializza prima il gruppo con identificatore di assegnazione senza perdere il marker.');
   const found=[],seen=new Set();
   for(const note of r.linkedNotes){
    const ref=headingRef(note);if(!ref)continue;
@@ -59,18 +91,24 @@ export async function materializeHeadings(daily,plan,context){
    }
   }
   if(!found.length)continue;
-  const draft={...r,continuous:true,members:found.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.workSeconds}))};
-  validateSequence(draft,Math.round(r.minutes*60),p.state.defaults);
-  draft.members=[];
+  const members=found.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.workSeconds}));
+  headingMemberParts(group,members,p.state.defaults);
+  pending.push({group,found});
+ }
+ // Validate all groups before identifying any task (which may write its ID).
+ for(const {group,found} of pending){
+  const members=[];
   for(const t of found){
    // Refresh the text from disk; earlier ID writes must not invalidate later tasks.
    const file=p.app.vault.getAbstractFileByPath(t.path),current=await daily.readMarkdown(file);
-   const live=sync.index(t.path,current).find(n=>n.index===t.index&&n.line===t.line);
+   const live=sync.index(t.path,current).find(n=>n.index===t.index&&(n.line===t.line||t.id===undefined&&n.id&&n.line.replace(/ \\^[\\w-]+$/,'')===t.line));
    if(!live)throw Error('Una task dell’heading è cambiata. Riapri la daily.');
    const identified=await sync.identify({...live,actionable:t.actionable});
-   draft.members.push({...taskNote(identified),seconds:t.workSeconds});
+   members.push({...taskNote(identified),seconds:t.workSeconds});
   }
-  lines[r.sourceRow]=canonicalSessionLine(draft,byId.get(r.sessionId),plan.date);
+  const parts=headingMemberParts(group,members,p.state.defaults);
+  replacements.set(group[0].sourceRow,group.map((row,i)=>canonicalSessionLine({...row,continuous:true,members:parts[i]},byId.get(row.sessionId),plan.date)));
  }
+ for(const [index,replacement] of [...replacements].sort((a,b)=>b[0]-a[0]))lines.splice(index,1,...replacement);
  return lines.join('\n');
 }
