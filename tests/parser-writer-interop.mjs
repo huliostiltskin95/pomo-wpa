@@ -134,3 +134,34 @@ test('D009 actual heading writer across midnight preserves portions and slot ide
   assert.deepEqual(snapshot(replay(other,rewritten,rebuilt)),expected);
  }
 });
+
+
+test('D009 group marker cannot simply be replaced by individual slot markers without losing legacy deduplication',()=>{
+ const group='<!-- tempvs-allocation:group-marker -->';
+ const a='<!-- tempvs-allocation:slot-marker-a -->',b='<!-- tempvs-allocation:slot-marker-b -->';
+ const fence='\x60\x60\x60';
+ const original='@Studio = 2h\n+ 1h '+group;
+ const individual='@Studio = 2h\n+ 30m '+a+'\n+ 30m '+b;
+ const markdown=source=>fence+'TEMPVS\n'+source+'\n'+fence+'\n\n'+fence+'TEMPVS-assegnazioni\nStudio @1h '+group+'\n'+fence+'\n';
+ const extract=body=>body.split(fence+'TEMPVS\n')[1].split('\n'+fence)[0];
+ for(const api of [old,candidate]){
+  const state=api.normalizeArchive({sessions:[]});const areas=state.defaults.simple.areas;
+  let n=0;
+  const prepare=source=>api.prepareDailyPlan({source,date,blockId,state,candidateGrammar:api===candidate,id:()=> 'generated-'+(++n)});
+  const merge=source=>extract(api.mergeAllocationBlocks(markdown(source),{path:date+'.md'},date,areas));
+  assert.equal(prepare(merge(original)).budgets[0].assigned,3600);
+  assert.equal(prepare(individual).budgets[0].assigned,3600);
+  assert.equal(prepare(merge(individual)).budgets[0].assigned,7200);
+  // A group marker on the first row avoids importing twice, but no longer
+  // carries that row's individual identity on a fresh replay.
+  const onlyGroup=individual.replace(a,group);
+  const plan=prepare(merge(onlyGroup));
+  assert.equal(plan.budgets[0].assigned,3600);
+  assert.notEqual(plan.records[0].sessionId,'marker-a');
+  assert.equal(plan.records[1].sessionId,'marker-b');
+  // Both obvious ways to stack the existing suffixes are invalid syntax.
+  for(const both of [a+' '+group,group+' '+a]){
+   assert.throws(()=>prepare(individual.replace(a,both)));
+  }
+ }
+});
