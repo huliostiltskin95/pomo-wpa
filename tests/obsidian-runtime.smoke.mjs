@@ -940,10 +940,27 @@ test('candidate partial recorded credit does not silently consume a whole estima
  assert.equal(p.taskSync.stats(task).seconds,750);
  assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
  assert.match(day.text,/done=750s/);
- const before=day.text,archive=JSON.stringify(p.state),taskText=note.text;
- await assert.rejects(p.taskSync.startManual(task,'Studio'),/non corrispondono alla stima/);
- await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','18:00',1),/non corrispondono alla stima/);
- assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
+ const oldCredit=JSON.stringify(completed),taskText=note.text;
+ // Use a non-overlapping start; never move or recalculate the historical row.
+ now=+new Date(date+'T18:00:12.345');
+ await p.taskSync.startManual(task,'Studio');
+ const second=p.state.history.find(r=>r.registerDay===date&&r.sessionId!==id);
+ assert.ok(second);assert.equal(second.minutes*60,1650);
+ const timer=p.state.sessions.find(s=>s.id===second.sessionId);
+ assert.equal(+new Date(timer.timerStartedAt),now);
+ assert.equal(+new Date(timer.timerEndsAt),now+1650000);
+ assert.equal(JSON.stringify(p.state.history.find(r=>r.sessionId===id)),oldCredit);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.equal(p.taskSync.stats(task).seconds,750);
+ assert.equal(p.taskSync.stats(task).scheduled,1);
+ assert.match(day.text,/1650s/);assert.match(day.text,/tempvs-start:12345/);
+ const written=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','20:00',1),/superiore a quelle residue/);
+ assert.equal(day.text,written);assert.equal(JSON.stringify(p.state),archive);
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);assert.equal(p.state.history.find(r=>r.sessionId===second.sessionId).minutes*60,1650);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.match(taskText,/^- \[ \]/);assert.match(note.text,/^- \[ \]/);
  await p.onunload();
 });
 
