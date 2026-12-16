@@ -142,3 +142,26 @@ test('D004/D006 candidate formatter round trips new groups and keeps metadata ro
  assert.throws(()=>formatCanonicalRow({minutes:60,cycleMinutes:30,linkedNotes:links,id:'group-test'},{candidate:true}));
  assert.throws(()=>formatCanonicalRow({minutes:60,linkedNotes:[{path:'A|B',label:'Alias'}]},{candidate:true}));
 });
+
+import {canonicalPlannerRows,appendUnifiedAllocation} from '../obsidian/daily-allocations.js';
+test('D009 ordinary allocation writers retain links and cycle durations under both readers',()=>{
+ const links=[{path:'A#Heading',label:'Alias'}];
+ const planner=canonicalPlannerRows('23:30 1x60m [[A#Heading|Alias]]','Studio',areas);
+ for(const candidate of [false,true]){
+  const slots=daily(planner,candidate).slots;
+  assert.deepEqual(durations(slots),[60]);
+  assert.deepEqual(slots[0].linkedNotes,links);
+ }
+ const markdown='Before\n\n```TEMPVS\n@Studio = 5h\n```\n\nAfter\n';
+ const row={area:'Studio',minutes:90,cycleMinutes:40,start:'23:30',note:links[0]};
+ const written=appendUnifiedAllocation(markdown,row,areas);
+ const source=written.split('```TEMPVS\n')[1].split('\n```')[0];
+ for(const candidate of [false,true]){
+  const slots=parseAreaRegister(source,areas,undefined,{candidate}).slots;
+  assert.deepEqual(durations(slots),[40,40,10]);
+  assert.deepEqual(slots.map(s=>[s.start,s.dayOffset]),[['23:30',0],['00:10',1],['00:50',1]]);
+  assert.ok(slots.every(s=>JSON.stringify(s.linkedNotes)===JSON.stringify(links)));
+ }
+ assert.ok(written.startsWith('Before\n\n')&&written.endsWith('\n\nAfter\n'));
+ assert.throws(()=>appendUnifiedAllocation(markdown,{...row,id:'group-a'},areas),/righe individuali/);
+});
