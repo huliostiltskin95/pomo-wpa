@@ -199,3 +199,21 @@ test('canonical text preview returns exact ordinary-reader totals and never part
  assert.equal(canonicalTextPreview('Studio @1h',areas).diagnostics[0].code,'DAILY_CANONICAL_REQUIRED');
  assert.equal(canonicalTextPreview('@Studio = 1h\n+09:00 1h (30m) [[Nota]]',areas).groups.length,0);
 });
+
+import {findDailyBlocks,replaceDailyBlock} from '../obsidian/daily-plan.js';
+
+test('daily block patches preserve unchanged physical lines, mixed endings and a no-op byte for byte',()=>{
+ const original='# 📚\r\n~~~TEMPVS\n@Studio = 2h\r\n+ 30m\n+09:00 30m done=1799s [[A|Titolo]] <!-- tempvs-allocation:slot-history -->\r\n~~~\nEsterno\r\n~~~TEMPVS\r\nT: 2h @Studio\r\n~~~\r\n';
+ const [block]=findDailyBlocks(original);
+ assert.equal(replaceDailyBlock(original,block,block.source.replace(/\r\n/g,'\n')),original);
+ const changed=replaceDailyBlock(original,block,block.source.replace('+ 30m','+ 40m'));
+ const expected=original.replace('+ 30m\n','+ 40m\r\n');
+ assert.equal(changed,expected);
+ assert.equal(findDailyBlocks(changed)[1].source,'T: 2h @Studio');
+ const [after]=findDailyBlocks(changed);
+ assert.equal(replaceDailyBlock(changed,after,after.source),changed);
+ const empty='~~~TEMPVS\n~~~\r\n';
+ assert.equal(replaceDailyBlock(empty,findDailyBlocks(empty)[0],''),empty);
+ const lf='Altro\r\n~~~TEMPVS\n@Studio = 1h\n+ 30m\n~~~\n';
+ assert.equal(replaceDailyBlock(lf,findDailyBlocks(lf)[0],'@Studio = 1h\n+ 40m'),lf.replace('+ 30m','+ 40m'));
+});
