@@ -4,6 +4,12 @@ La grammatica ordinaria rimane attiva. In una daily, il budget `@Studio = 5h` no
 
 Nelle task Markdown usa ancora `⌚️3x30m`, oppure `⌚️1x30m=5m @Studio` per una quota esplicita, e `!` per una task senza pausa. La stima non crea sessioni da sola; il completamento della task resta manuale.
 
+### Strumenti di verifica del testo
+
+- **Prova sintassi TEMPVS**: apri una bozza separata dal blocco canonico, modifica il testo e premi **Verifica sintassi**. Consulta il riepilogo o gli errori (riga, colonna e rimedio), quindi **Chiudi anteprima**. Nessuna scrittura nella daily o nell'archivio. La prova non verifica sovrapposizioni o sicurezza del commit.
+- Le correzioni formali suggerite sono copiabili su richiesta, mai applicate automaticamente. Controlla la riga prima di incollarle.
+- Nel singolo blocco canonico non associato a un'intestazione, il completamento dell'editor può proporre aree configurate dopo `@` e unità m/h per una quantità già digitata. L'inserimento richiede una scelta esplicita nella UI dell'host; nessuna quantità o orario viene inventato. Il popup va verificato nell'Obsidian reale.
+
 ### Candidato, non ancora attivato
 
 - D004/D006: `+09:00 1h (30m) [[Nota#Heading|Titolo]]` crea due cicli da 30 minuti solo nel profilo candidato; i collegamenti non cambiano la suddivisione.
