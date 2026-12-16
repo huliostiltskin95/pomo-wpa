@@ -622,3 +622,19 @@ test('future register reordering and undo preserve an unrelated running timer',a
  assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
  await p.onunload();
 });
+
+
+test('canonical split writer keeps original ID and unrelated paused timer',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[A]]\n+10:00 30m [[B]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{b:300}});
+ const before=JSON.parse(JSON.stringify(other)),source=p.daily.bindings[first.noteBlockId].source;
+ await p.daily.splitSession(first.id,'09:30',source);
+ assert.equal(p.state.sessions.length,3);
+ assert.equal(p.state.sessions.find(s=>s.id===first.id).end,'09:30');
+ assert.ok(p.state.sessions.some(s=>s.start==='09:30'&&s.end==='10:00'));
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),before);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});

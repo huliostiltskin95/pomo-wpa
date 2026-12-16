@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeArchive} from '../core/tempo-simple.js';
+import {preserveSplitTimerParts} from '../obsidian/split-session.js';
 import {prepareDailyPlan,applyDailyPlan,assertRegisterReplaySafe,replayKey} from '../obsidian/daily-plan.js';
 
 const date='2090-10-10', blockId='register-protection';
@@ -190,4 +191,22 @@ test('intentional register corrections cannot rewrite unselected historical cred
  const corrected=prepare(selected);
  assert.equal(corrected.records.find(r=>r.sessionId===first.sessionId).completedSeconds,1790);
  assert.equal(corrected.records.find(r=>r.sessionId===other.sessionId).completedSeconds,1798);
+});
+
+
+test('split timer retains total measured work and individual note credits',()=>{
+ const {state}=fixture();
+ const live=state.sessions[0];
+ Object.assign(live,{actualSeconds:2100,actualSource:'timer',noteWork:{a:1400,b:700}});
+ const source='@Studio = 1h\n+09:00 30m [[A]] <!-- tempvs-allocation:slot-'+live.id+' -->\n+09:30 30m <!-- tempvs-allocation:slot-split-2 -->';
+ const proposal=prepareDailyPlan({source,date,blockId,state,previousSource:initial,now:clock('09:40:00')});
+ const parts=proposal.sessions;
+ preserveSplitTimerParts(live,parts,+clock('09:40:00'));
+ assert.equal(parts[0].id,live.id);
+ assert.equal(parts.reduce((n,s)=>n+s.actualSeconds,0),2100);
+ for(const key of ['a','b'])assert.equal(parts.reduce((n,s)=>n+(s.noteWork?.[key]||0),0),live.noteWork[key]);
+ assert.equal(parts[0].actualSource,'timer');
+ assert.equal(parts[1].actualSource,'timer');
+ assert.equal(parts[0].actualSeconds,1800);
+ assert.equal(parts[1].actualSeconds,300);
 });

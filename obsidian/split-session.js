@@ -48,5 +48,21 @@ export function preserveSplitTimerParts(original,parts,now=Date.now()){
    session.observedCycles=Object.fromEntries(Object.entries(original.observedCycles||{}).filter(([end])=>Number(end)>+bounds.start&&Number(end)<=+bounds.end));
    session.paused=original.paused;
    session.finished=original.finished;
+   if(original.actualSource!==undefined&&session.actualSeconds>0)session.actualSource=original.actualSource;
+ }
+ // noteWork is measured credit, not a fresh estimate. Retain the total for
+ // every estimate ID; divide it only across the portions with measured work.
+ if(original.noteWork){
+  const measured=parts.filter(s=>s.actualSeconds>0);
+  const recipients=measured.length?measured:parts.slice(0,1);
+  const total=recipients.reduce((n,s)=>n+s.actualSeconds,0);
+  for(const s of parts)s.noteWork={};
+  for(const [key,seconds] of Object.entries(original.noteWork)){
+   let left=seconds;
+   for(const [i,s] of recipients.entries()){
+    const credit=i===recipients.length-1?left:total>0?seconds*s.actualSeconds/total:0;
+    s.noteWork[key]=credit;left-=credit;
+   }
+  }
  }
 }
