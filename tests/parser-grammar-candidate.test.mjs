@@ -165,3 +165,46 @@ test('D009 ordinary allocation writers retain links and cycle durations under bo
  assert.ok(written.startsWith('Before\n\n')&&written.endsWith('\n\nAfter\n'));
  assert.throws(()=>appendUnifiedAllocation(markdown,{...row,id:'group-a'},areas),/righe individuali/);
 });
+
+import {materializeHeadings,headingMemberParts} from '../obsidian/heading-associations.js';
+test('D009 grouped heading materialization preserves siblings, IDs and task quotas',async()=>{
+ const source='@Studio = 2h\n+09:00 1h [[Routine#Mattina|Alias]]\n+11:00 30m';
+ const date='2090-10-10',blockId='heading-candidate',state=normalizeArchive({sessions:[]});
+ let n=0,identified=0;
+ const plan=prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,id:()=> 'heading-'+(++n)});
+ assert.deepEqual(plan.records.map(r=>r.minutes),[30,30,30]);
+ const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b\n# Sera\n- [ ] C ⌚️1x5m ^c'};
+ const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
+ const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified++;return t;}};
+ const daily={plugin:{app:{vault},taskSync,state},readMarkdown:async f=>f.text};
+ const context={file:{path:date+'.md'}};
+ const resolved=await materializeHeadings(daily,plan,context);
+ assert.equal(identified,2);
+ assert.equal(resolved.split('\n').length,4);
+ assert.ok(resolved.endsWith('+11:00 30m'));
+ const ids=plan.records.slice(0,2).map(r=>r.sessionId);
+ for(const candidateGrammar of [false,true]){
+  const replay=prepareDailyPlan({source:resolved,date,blockId,state,candidateGrammar,id:()=> 'other-'+(++n)});
+  assert.deepEqual(replay.records.map(r=>r.minutes),[30,30,30]);
+  assert.deepEqual(replay.records.slice(0,2).map(r=>r.sessionId),ids);
+  assert.deepEqual(replay.records.slice(0,2).map(r=>r.members.map(m=>[m.path,m.seconds,m.portion])),[
+   [['Routine.md#^a',1500,true]],[['Routine.md#^a',300,true],['Routine.md#^b',900,true]]]);
+  assert.ok(replay.records.slice(0,2).every(r=>r.linkedNotes[0].label==='Alias'));
+  assert.ok(replay.records.every(r=>r.planned&&!r.completed));
+  assert.equal(replay.budgets[0].assigned,5400);
+  assert.equal(await materializeHeadings(daily,replay,context),resolved);
+ }
+ const marked={...plan,source:source.replace('[[Routine#Mattina|Alias]]','[[Routine#Mattina|Alias]] <!-- tempvs-allocation:group-marker -->')};
+ await assert.rejects(materializeHeadings(daily,marked,context),/marker/);
+ assert.equal(identified,2);
+ const protectedPlan={...plan,records:plan.records.map((r,i)=>i===0?{...r,locked:true}:r)};
+ assert.equal(await materializeHeadings(daily,protectedPlan,context),source);
+ assert.equal(identified,2);
+});
+test('heading group capacity preflight never multiplies quota; preserves noBreak and residual',()=>{
+ const rows=[{canonical:true,minutes:30,cycleMinutes:30},{canonical:true,minutes:10,cycleMinutes:10}];
+ const member={path:'A.md#^a',label:'A',seconds:2400,noBreak:true};
+ const parts=headingMemberParts(rows,[member],{});
+ assert.deepEqual(parts.map(p=>p.map(m=>[m.seconds,m.noBreak,m.portion])),[[[1800,true,true]],[[600,true,true]]]);
+ assert.throws(()=>headingMemberParts(rows,[{...member,noBreak:false}],{}),/Capacità insufficiente/);
+});
