@@ -20,7 +20,7 @@ const members=[{path:'A.md#^a',label:'A',seconds:1200,actualSeconds:1000,noBreak
 const shared='@Studio = 1h\n'+old.withMembers('+09:00 1h (1h) done=3000s','shared-history',members,true,true,'off',2500);
 function replay(api,source,archive){
  const state=api.normalizeArchive(archive?JSON.parse(JSON.stringify(archive)):{sessions:[]});
- const proposal=api.prepareDailyPlan({source,date,blockId,state,protectRegisterReplay:true,now:new Date(date+'T12:00:00'),id:()=>{throw Error('Unexpected new ID')}});
+ const proposal=api.prepareDailyPlan({source,date,blockId,state,protectRegisterReplay:true,candidateGrammar:api===candidate,now:new Date(date+'T12:00:00'),id:()=>{throw Error('Unexpected new ID')}});
  api.applyDailyPlan(state,proposal);
  return state;
 }
