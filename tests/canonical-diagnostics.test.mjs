@@ -46,3 +46,20 @@ test('editor diagnostics map physical fence spans without touching outside Markd
  const [unclosed]=physicalDailyBlocks('~~~TEMPVS\n@Studio = 1h\n+',true);
  assert.equal(editorDiagnosticSpans(unclosed,areas)[0].status,'incomplete');
 });
+
+test('canonical clock prefixes remain non-saveable and distinguish impossible digits',()=>{
+ for(const [row,status] of [
+  ['+','incomplete'],['+0','incomplete'],['+4','incomplete'],
+  ['+09','incomplete'],['+09:','incomplete'],['+09:5','incomplete'],
+  ['+47:5','incomplete'],['+09:00','incomplete'],
+  ['+5','invalid'],['+48','invalid'],['+99:','invalid'],
+  ['+09:6','invalid'],['+09:60','invalid']
+ ]){
+  const source='@Studio = 1h\n'+row;
+  const [d]=diagnoseCanonicalRegister(source,areas);
+  assert.equal(d.status,status,row);
+  assert.equal(source.slice(d.span.start,d.span.end),row);
+  assert.throws(()=>parseAreaRegister(source,areas),/Riga 2/,row);
+ }
+ assert.deepEqual(diagnoseCanonicalRegister('@Studio = 1h\n+09:00 30m',areas),[]);
+});
