@@ -120,7 +120,10 @@ export async function taskModal(plugin,original){
    await plugin.estimates.planNote({id:note.path,path:note.path,title:note.label},areas.filter(a=>a.name===area.value),day.value);
   });
   action(form,'Avvia timer adesso',async()=>{
-   await check();await plugin.start(area.value,taskSlotMinutes(task,0),25,undefined,note,taskSlotMinutes(task,0));modal.close();
+   await check();
+   if(task.slotMinutes)await sync.enqueue(()=>sync.startManual(task,area.value,Boolean(additional?.checked)));
+   else await plugin.start(area.value,taskSlotMinutes(task,0),25,undefined,note,taskSlotMinutes(task,0));
+   modal.close();
   });
  };modal.open();
 }
