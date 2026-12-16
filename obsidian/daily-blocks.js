@@ -1,3 +1,4 @@
+import {registerSummary} from './daily-summary.js';
 import {taskTarget} from './task-syntax.js';
 import {materializeHeadings} from './heading-associations.js';
 import {expandCompletedRows,retrospectiveTotals} from './retrospective.js';
@@ -980,27 +981,17 @@ export class DailyBlocks {
 // Read-only projection of an already accepted register. Do not prepare/apply
 // a second plan or reuse records for a changed source.
 function renderRegisterSummary(el,binding,records,sessions,opened,openLink){
- const groups=new Map();
- for(const budget of binding.budgets||[])groups.set(budget.areaId,{area:budget.area,budget,rows:[]});
- for(const row of records){
-  if(!groups.has(row.areaId))groups.set(row.areaId,{area:row.area,budget:null,rows:[]});
-  groups.get(row.areaId).rows.push(row);
- }
  const byId=new Map(sessions.map(s=>[s.id,s]));
- for(const [id,{area,budget,rows}] of groups){
-  const planned=rows.filter(r=>r.planned).reduce((sum,r)=>sum+Math.round(r.minutes*60),0);
-  const recorded=rows.filter(r=>!r.planned).reduce((sum,r)=>sum+(r.completedSeconds??Math.round(r.minutes*60)),0);
-  const assigned=budget?.assigned??rows.reduce((sum,r)=>sum+Math.round(r.minutes*60),0);
-  const remaining=budget?.seconds==null?null:budget.seconds-assigned;
+ for(const {areaId:id,area,budgetSeconds,planned,recorded,remaining,count,rows} of registerSummary(binding,records)){
   const details=el.createEl('details',{cls:'tempvs-area-summary',attr:{'data-area-id':id}});
   details.open=opened.has(id);
   const heading=details.createEl('summary');
   heading.createEl('strong',{text:area});
   heading.createSpan({cls:'tempvs-summary-metrics',text:[
-   'Budget '+(budget?.seconds==null?'—':readableDuration(budget.seconds)),
+   'Budget '+(budgetSeconds==null?'—':readableDuration(budgetSeconds)),
    'Programmato '+readableDuration(planned),
    'Registrato '+readableDuration(recorded),
-   rows.length+' sessioni',
+   count+' sessioni',
    remaining===null?'Residuo —':(remaining<0?'Eccedenza ':'Residuo ')+readableDuration(Math.abs(remaining))
   ].join(' · ')});
   if(!rows.length)details.createEl('p',{cls:'tempvs-muted',text:'Nessuna sessione.'});
@@ -1070,7 +1061,7 @@ class DailyBlock extends MarkdownRenderChild {
      for(const warning of binding.warnings||[])el.createEl('p',{cls:'tempvs-daily-warning',text:warning,attr:{role:'status'}});
     }
     sourceRoot=el.createEl('details',{cls:'tempvs-register-source'});
-    sourceRoot.open=Boolean(sourceOpen||error);
+    sourceRoot.open=Boolean(sourceOpen);
     sourceRoot.createEl('summary',{text:'Righe TEMPVS'});
    }
    const code=sourceRoot.createEl('pre').createEl('code');
@@ -1113,6 +1104,6 @@ class DailyBlock extends MarkdownRenderChild {
    const manual=daySessions(this.controller.plugin.state,context.date,this.controller.bindingId(this.ctx.sourcePath)).filter(s=>s.noteBlockId===this.controller.bindingId(this.ctx.sourcePath));
    const actual=manual.reduce((n,s)=>n+(sessionBounds(s).end-sessionBounds(s).start),0)/60000;
    el.createEl('small',{text:error|| (binding?.source===this.source?'Intervalli sincronizzati'+(manual.length?' · '+new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(actual)+' min registrati, pause comprese':'')+(binding.unusedMinutes?' · '+binding.unusedMinutes+' minuti finali liberi':''):'Aggiornamento automatico…'),cls:error?'tempvs-daily-error':'tempvs-muted',attr:{role:error?'alert':'status'}});
-  }catch(error){if(this.disposed||version!==this.version)return;this.containerEl.empty();this.containerEl.createEl('p',{text:error.message,cls:'tempvs-daily-error'});}
+  }catch(error){if(this.disposed||version!==this.version)return;this.containerEl.empty();this.containerEl.createEl('p',{text:error.message,cls:'tempvs-daily-error',attr:{role:'alert'}});}
  }
 }
