@@ -126,11 +126,15 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
 export function applyRegister(state,plan,preserved=new Set()){
  const replaced=new Set([...plan.removeIds,...plan.records.map(r=>r.sessionId)]);
  const existing=new Map(state.sessions.map(s=>[s.id,s]));
+ const completions=new Map(plan.registerCompletions||[]);
  state.sessions=state.sessions.filter(s=>!replaced.has(s.id)).concat(plan.sessions.map(s=>{
   const old=existing.get(s.id);
   if(old&&preserved.has(s.id))return old;
   const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
-  if(s.completed)return {...s,actualSeconds:plan.records.find(r=>r.sessionId===s.id)?.actualWorkSeconds??old?.actualSeconds??0,finished:true,paused:false};
+  if(s.completed){
+   const measured=old&&completions.has(s.id)?Object.fromEntries(['actualSource','noteWork','observedCycles','phaseSchedule','sequenceState'].filter(key=>old[key]!==undefined).map(key=>[key,old[key]])):{};
+   return {...s,...measured,actualSeconds:plan.records.find(r=>r.sessionId===s.id)?.actualWorkSeconds??old?.actualSeconds??0,finished:true,paused:false};
+  }
   const confirmed=s.cycleAttributions?.reduce((n,c)=>n+c.work,0)||0;
   return {...s,actualSeconds:Math.max(confirmed,old?.completed?0:old?.actualSeconds||0),
    ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.continuous===s.continuous&&old.breakEnabled===s.breakEnabled?old.phaseSchedule:undefined,sequenceState:old.continuous===s.continuous?old.sequenceState:undefined,observedCycles:old.observedCycles}: {})};

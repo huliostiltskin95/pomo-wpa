@@ -573,3 +573,20 @@ test('missing daily delete and recovery preserve a finished timer until explicit
  assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
  await p.onunload();
 });
+
+test('completion writer protects another live session and keeps measured metadata on the selected session',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 30m [[A]]\n+09:30 30m [[B]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions[0],other=p.state.sessions[1];
+ Object.assign(first,{finished:true,actualSeconds:1400,actualSource:'timer',noteWork:{estimate:1400}});
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{estimate:300}});
+ const before=JSON.parse(JSON.stringify(other));
+ await p.daily.completeSessions(new Map([[first.id,1799]]));
+ const done=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(done.completed,true);assert.equal(done.actualSeconds,1400);assert.equal(done.actualSource,'timer');
+ assert.equal(done.noteWork.estimate,1400);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),before);
+ assert.match(vault.text(),/done=1799s/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(other.id));assert.ok(!p.state.syncDeleted.history.includes(other.id));
+ await p.onunload();
+});

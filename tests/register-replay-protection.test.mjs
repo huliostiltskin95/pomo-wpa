@@ -109,3 +109,26 @@ test('finished planned timer survives equivalent replay and refuses automatic ch
  assert.ok(state.history[0].planned);
  assert.ok(!state.syncDeleted.sessions.includes(live.id));assert.ok(!state.syncDeleted.history.includes(live.id));
 });
+
+test('scoped completion preserves other live timers and rejects changes outside the selected completion',()=>{
+ const state=normalizeArchive({sessions:[]});let n=0;
+ const source='@Studio = 1h\n+09:00 30m [[A]]\n+09:30 30m [[B]]';
+ const base={date,blockId,state,protectRegisterReplay:true,now:clock('08:00:00'),id:()=> 'completion-'+(++n)};
+ applyDailyPlan(state,prepareDailyPlan({...base,source}));
+ const first=state.sessions[0],other=state.sessions[1];
+ Object.assign(first,{finished:true,actualSeconds:1400,actualSource:'timer',noteWork:{estimate:1400}});
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{estimate:300}});
+ const original=JSON.stringify(state),otherSnapshot=JSON.parse(JSON.stringify(other));
+ const completedSource='@Studio = 1h\n+09:00 30m done=1799s [[A]] <!-- tempvs-allocation:slot-'+first.id+' -->\n+09:30 30m [[B]]';
+ const complete={...base,previousSource:source,source:completedSource,now:clock('09:40:00'),registerCompletions:[[first.id,1799]]};
+ assert.throws(()=>prepareDailyPlan({...complete,source:completedSource.replace('[[B]]','[[C]]')}),/sessione TEMPVS è in corso/);
+ assert.throws(()=>prepareDailyPlan({...complete,registerCompletions:[[first.id,1798]]}),/selezionata per la registrazione/);
+ assert.equal(JSON.stringify(state),original);
+ applyDailyPlan(state,prepareDailyPlan(complete));
+ assert.deepEqual(JSON.parse(JSON.stringify(state.sessions.find(s=>s.id===other.id))),otherSnapshot);
+ const done=state.sessions.find(s=>s.id===first.id);
+ assert.equal(done.completed,true);assert.equal(done.actualSeconds,1400);assert.equal(done.actualSource,'timer');
+ assert.deepEqual(done.noteWork,{estimate:1400});
+ assert.equal(state.history.find(r=>r.sessionId===first.id).completedSeconds,1799);
+ assert.ok(!state.syncDeleted.sessions.includes(other.id));assert.ok(!state.syncDeleted.history.includes(other.id));
+});
