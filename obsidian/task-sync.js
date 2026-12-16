@@ -1,7 +1,7 @@
 import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
-import {localDateString,sessionBounds} from '../core/tempo-core.js';
+import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
 import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText,remainingTaskSlots} from './task-syntax.js';
 import {findDailyBlocks,replaceDailyBlock,validDay} from './daily-plan.js';
 import {appendUnifiedAllocation} from './daily-allocations.js';
@@ -161,17 +161,23 @@ export class TaskSync {
  appendTaskRequests(text,requests,task,source){
   if(source?.trim()&&!isRegister(source,this.plugin.config.areas)&&requests.length){
    if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
+   if(requests.some(r=>r.offsetMs!==undefined))throw Error('L’avvio preciso di una task richiede un blocco giornaliero per aree.');
    const current=findDailyBlocks(text)[0];
    const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
    return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
   }
   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
  }
- async scheduleManual(original,day,area,clock,count,additional=false){
+ async startManual(original,area,additional=false){
+  const now=new Date();
+  return this.scheduleManual(original,localDateString(now),area,formatTime(now),1,additional,now.getSeconds()*1000+now.getMilliseconds());
+ }
+ async scheduleManual(original,day,area,clock,count,additional=false,offsetMs){
   const current=(await this.refreshTask(original)).task;
   if(current.line!==original.line)throw Error('La task è cambiata. Riapri la nota.');
   if(current.done||current.unestimated)throw Error('Serve una task aperta con stima.');
   if(!validDay(day)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock))throw Error('Scegli una giornata e un orario validi.');
+  if(offsetMs!==undefined&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||count!==1))throw Error('Avvio preciso non valido.');
   if(!Number.isSafeInteger(count)||count<1||current.slotMinutes&&count>current.count)throw Error('Numero di sessioni non valido.');
   if(!this.areas(current).some(a=>a.name===area))throw Error('Scegli un’area valida per la task.');
   const remaining=task=>task.slotMinutes?(additional?task.slotMinutes:remainingTaskSlots(task,task.id?this.stats(task).rows:[])):null;
@@ -181,7 +187,7 @@ export class TaskSync {
   const selected=remaining(task);
   if(JSON.stringify(selected)!==JSON.stringify(available))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
   const selection={...task,count,times:[clock],...(selected?{slotMinutes:selected.slice(0,count)}:{})};
-  const requests=startsFor(selection,day).map((s,i)=>({id:'slot-'+makeId(),date:day,area,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day,note:taskNote(task)}));
+  const requests=startsFor(selection,day).map((s,i)=>({id:'slot-'+makeId(),date:day,area,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day,note:taskNote(task),...(offsetMs!==undefined?{offsetMs}:{})}));
   const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
   await this.daily.writeAllocations([{date:day,area}],false,text=>{
    const block=findDailyBlocks(text)[0];
