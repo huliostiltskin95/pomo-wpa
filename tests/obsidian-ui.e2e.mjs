@@ -128,7 +128,7 @@ try {
   }
   await page.evaluate(async()=>{
     const root=document.body.createDiv({cls:'invalid-daily-container'});
-    const file=await plugin.app.vault.create('2099-11-08.md','~~~TEMPVS\n@Studio = 5h\n+25:75 2h\n+\n~~~');
+    const file=await plugin.app.vault.create('2099-11-08.md','~~~TEMPVS\n@Studio = 5h\n+25:75 2h\n+\n+09:0030m\n~~~');
     try{await plugin.daily.syncFile(file.path);}catch{}
     plugin.processors.TEMPVS('',root,{sourcePath:file.path,getSectionInfo:()=>({lineStart:0}),addChild:child=>child.onload()});
   });
@@ -139,6 +139,21 @@ try {
   assert.match(diagnostics,/Riga 3, colonna 1 · DAILY_ROW · Incompleta/);
   assert.equal(await invalidDaily.locator('.tempvs-area-summary').count(),0);
   assert.equal(await invalidDaily.locator('.tempvs-register-source[open]').count(),0);
+  const suggested=invalidDaily.locator('.tempvs-diagnostic-suggestion');
+  assert.equal(await suggested.locator('code').textContent(),'+09:00 30m');
+  const beforeCopy=await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{globalThis.copiedTempvsRow=text;}}});
+    const file=plugin.app.vault.getAbstractFileByPath('2099-11-08.md');
+    return {text:file.text,history:JSON.stringify(plugin.state.history),sessions:JSON.stringify(plugin.state.sessions)};
+  });
+  await suggested.getByRole('button',{name:'Copia riga corretta'}).click();
+  assert.equal(await page.evaluate(()=>globalThis.copiedTempvsRow),'+09:00 30m');
+  assert.deepEqual(await page.evaluate(()=>{
+    const file=plugin.app.vault.getAbstractFileByPath('2099-11-08.md');
+    return {text:file.text,history:JSON.stringify(plugin.state.history),sessions:JSON.stringify(plugin.state.sessions)};
+  }),beforeCopy);
+  await page.evaluate(()=>{delete navigator.clipboard;delete globalThis.copiedTempvsRow;});
+  console.log('Canonical whitespace suggestion: explicit copy, daily and archive unchanged.');
   console.log('D007 daily summary: closed areas, exact totals, read-only disclosure and visible invalid row passed.');
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
