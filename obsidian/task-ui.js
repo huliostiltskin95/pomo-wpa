@@ -89,8 +89,24 @@ function timeModal(plugin,row){
   });
  };modal.open();
 }
+function assertTaskDialogAllowed(plugin){
+ if(plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva usa soltanto il selettore della prossima sessione.');
+}
+export async function openTaskAtCursor(plugin,editor,file){
+ assertTaskDialogAllowed(plugin);
+ if(!file?.path||file.extension!=='md')throw Error('Apri una nota Markdown.');
+ const snapshot=editor.getValue(),index=editor.getCursor().line;
+ const text=await plugin.daily.readMarkdown(file);
+ assertTaskDialogAllowed(plugin);
+ if(editor.getValue()!==snapshot||editor.getCursor().line!==index||snapshot.replace(/\r\n/g,'\n')!==text.replace(/\r\n/g,'\n'))throw Error('La nota è cambiata. Salva e riprova.');
+ const task=plugin.taskSync.index(file.path,text).find(t=>t.index===index);
+ if(!task||task.error||task.done||task.unestimated)throw Error('Posiziona il cursore su una task aperta con stima TEMPVS valida.');
+ return taskModal(plugin,task);
+}
 export async function taskModal(plugin,original){
+ assertTaskDialogAllowed(plugin);
  const sync=plugin.taskSync,task=await sync.identify(original),areas=sync.areas(task),note=taskNote(task);
+ assertTaskDialogAllowed(plugin);
  const modal=new Modal(plugin.app);modal.onClose=()=>modal.contentEl.empty();
  modal.onOpen=()=>{
   modal.contentEl.createEl('h3',{text:task.title});
@@ -102,13 +118,15 @@ export async function taskModal(plugin,original){
   const count=field(form,'Sessioni','number','1',{min:'1',step:'1',...(task.slotMinutes?{max:String(task.count)}:{})});
   const additional=task.slotMinutes?form.createEl('label',{text:'Sessioni aggiuntive (oltre la stima) '}).createEl('input',{attr:{type:'checkbox'}}):null;
   const check=async()=>{
+   assertTaskDialogAllowed(plugin);
    const live=(await sync.refreshTask(task)).task;
+   assertTaskDialogAllowed(plugin);
    if(live.line!==task.line)throw Error('La task è cambiata. Riapri la nota.');
    if(live.done)throw Error('La task è completata.');
    if(!validDay(day.value))throw Error('Scegli una giornata.');
   };
   if(task.times.length&&task.signature!==task.token)
-   action(form,'Applica gli orari scritti nella task',()=>sync.enqueue(async()=>{await sync.apply(task,area.value);modal.close();}));
+   action(form,'Applica gli orari scritti nella task',()=>sync.enqueue(async()=>{await check();await sync.apply(task,area.value);modal.close();}));
   action(form,'Programma nella daily',()=>sync.enqueue(async()=>{
    await check();if(!count.reportValidity()||!time.reportValidity())return;
    await sync.scheduleManual(task,day.value,area.value,time.value,count.valueAsNumber,Boolean(additional?.checked));
