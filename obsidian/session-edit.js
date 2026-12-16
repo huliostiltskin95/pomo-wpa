@@ -152,9 +152,10 @@ export function replanSession(daily,id,expected,key,{start,minutes,immediate=fal
   const at=immediate?new Date():start===null?null:new Date(start);
   if(at&&(!Number.isFinite(+at)||!immediate&&+at<=Date.now()))throw Error('Indica un orario futuro valido.');
   const duration=minutes??row.minutes;
-  if(!Number.isSafeInteger(duration)||duration<1||duration>1440)throw Error('Indica una durata in minuti interi positivi.');
+  const seconds=Math.round(duration*60);
+  if(!Number.isSafeInteger(seconds)||seconds<1||seconds>86400||duration!==seconds/60||(!Number.isSafeInteger(duration)&&duration!==row.minutes))throw Error('Mantieni la durata esatta esistente oppure indica minuti interi positivi.');
   const draft={...row,minutes:duration,cycleMinutes:duration};
-  validateSequence(draft,duration*60,p.state.defaults);
+  validateSequence(draft,seconds,p.state.defaults);
   const line=canonicalSessionLine(draft,null,b.date,at);
   const source=replaceSessionRows(b,records,sessions,new Map([[key,[line]]]));
   const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
