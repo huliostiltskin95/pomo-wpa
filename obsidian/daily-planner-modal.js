@@ -62,6 +62,8 @@ export class CanonicalPreviewModal extends Modal {
   const input=el.createEl('textarea',{attr:{'aria-label':'Testo TEMPVS di prova',rows:'8',style:'width:100%;box-sizing:border-box;resize:vertical'}});
   input.value=this.source;
   const check=el.createEl('button',{text:'Verifica sintassi',attr:{type:'button'}});
+  const close=el.createEl('button',{text:'Chiudi anteprima',attr:{type:'button'}});
+  close.addEventListener('click',()=>this.close());
   const output=el.createDiv({cls:'tempvs-text-preview-result',attr:{'aria-live':'polite'}});
   input.addEventListener('input',()=>{output.empty();});
   const refresh=()=>{
