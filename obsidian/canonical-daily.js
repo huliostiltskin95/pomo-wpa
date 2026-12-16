@@ -11,6 +11,26 @@ export function canonicalMinutes(text, allowZero = false) {
   throw Error('Durata non valida: usa minuti interi, fino a 24h.');
  return total;
 }
+// Q09: seconds are accepted only in daily session rows, not in budgets
+// or task estimates. Preserve the existing minutes-only public helper.
+function rowMinutes(text) {
+ const match=/^(\d+)s$/i.exec(text);
+ if(!match)return canonicalMinutes(text);
+ const seconds=Number(match[1]);
+ if(!Number.isSafeInteger(seconds)||seconds<1||seconds>86400)
+  throw Error('Durata non valida: usa secondi interi positivi, fino a 24h.');
+ return seconds/60;
+}
+function wholeSeconds(minutes) {
+ const seconds=Math.round(minutes*60);
+ if(!Number.isFinite(minutes)||Math.abs(minutes*60-seconds)>1e-8||seconds<1||seconds>86400)
+  throw Error('La sintassi canonica richiede secondi interi positivi, fino a 24h.');
+ return seconds;
+}
+function rowDuration(minutes) {
+ const seconds=wholeSeconds(minutes);
+ return seconds%60?seconds+'s':canonicalDuration(seconds/60);
+}
 // Deliberately distinguish @Studio = 5h from an estimate such as @12h.
 export const isCanonicalDaily = source => (source || '').split(/\r?\n/).some(line =>
  /^\s*@[^\d@+\[\]\r\n][^@+\[\]\r\n]*\s*=/.test(line));
@@ -51,7 +71,7 @@ function candidateRow(line) {
   rest=rest.slice(token.length).trimStart();
  }
  if(duration===undefined)throw Error('Indica la durata complessiva.');
- const minutes=canonicalMinutes(duration),cycle=unit===undefined?30:canonicalMinutes(unit);
+ const minutes=rowMinutes(duration),cycle=unit===undefined?30:rowMinutes(unit);
  let start=null;
  if(clock!==undefined){
   const [h,m]=clock.split(':').map(Number);
@@ -70,8 +90,8 @@ export function canonicalRow(line,options={}) {
  const [, prefix, duration, unit, suffix, links] = match;
  if(prefix&&suffix)throw Error('Indica un solo orario di inizio.');
  const clock=prefix||suffix,linkedNotes=noteLinks(links);
- const minutes = canonicalMinutes(duration);
- const cycle = unit === undefined ? (linkedNotes.length?minutes:30) : canonicalMinutes(unit);
+ const minutes = rowMinutes(duration);
+ const cycle = unit === undefined ? (linkedNotes.length?minutes:30) : rowMinutes(unit);
  if(linkedNotes.length&&cycle<minutes)throw Error('Una riga con riferimenti rappresenta una sola sessione; indica le sessioni separatamente.');
  let start = null;
  if (clock) {
@@ -84,10 +104,12 @@ export function canonicalRow(line,options={}) {
 }
 export function canonicalSlots(row) {
  const slots=[];
- for(let elapsed=0;elapsed<row.minutes;elapsed+=row.cycle){
-  const at=row.start===null?null:row.start+elapsed;
-  const start=at===null?null:String(Math.floor(at/60)%24).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
-  slots.push({minutes:Math.min(row.cycle,row.minutes-elapsed),start,dayOffset:at!==null&&at>=1440?1:0,singleCycle:true,planned:true,...(row.linkedNotes?{linkedNotes:row.linkedNotes}:{})});
+ const total=wholeSeconds(row.minutes),cycle=wholeSeconds(row.cycle);
+ for(let elapsed=0;elapsed<total;elapsed+=cycle){
+  const at=row.start===null?null:row.start*60+elapsed;
+  const minute=at===null?null:Math.floor(at/60);
+  const start=minute===null?null:String(Math.floor(minute/60)%24).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+  slots.push({minutes:Math.min(cycle,total-elapsed)/60,start,dayOffset:minute!==null&&minute>=1440?1:0,singleCycle:true,planned:true,...(at!==null&&at%60?{offset:at%60}:{}),...(row.linkedNotes?{linkedNotes:row.linkedNotes}:{})});
  }
  return slots;
 }
@@ -120,14 +142,14 @@ export function formatCanonicalRow(entry,options={}) {
  // rows still use the historical profile. Never write a lossy candidate row.
  const candidate=Boolean(options.candidate&&!id&&!offsetMs);
  const omitCycle=options.candidate?cycle===(candidate||!links?30:minutes):cycle===30||links&&cycle===minutes;
- const line='+'+clock+' '+canonicalDuration(minutes)+(omitCycle?'':' ('+canonicalDuration(cycle)+')')+links;
+ const line='+'+clock+' '+rowDuration(minutes)+(omitCycle?'':' ('+rowDuration(cycle)+')')+links;
  const parsed=canonicalRow(line,{candidate});
  if(options.candidate){
   if(parsed.cycle!==cycle)throw Error('Ciclo non rappresentabile senza perdita.');
   const expected=(entry.linkedNotes||[]).map(n=>({path:n.path,label:n.label||n.path}));
   if(JSON.stringify(parsed.linkedNotes||[])!==JSON.stringify(expected))throw Error('Riferimenti non rappresentabili senza perdita.');
  }
- if(offsetMs&&parsed.start+parsed.minutes===2880)throw Error('La fascia oltrepassa il giorno successivo.');
+ if(offsetMs&&parsed.start*60000+wholeSeconds(parsed.minutes)*1000+offsetMs>2880*60000)throw Error('La fascia oltrepassa il giorno successivo.');
  if(id&&!/^[\w-]+$/.test(id))throw Error('Identificatore di sessione non valido.');
  if(id?.startsWith('slot-')&&minutes>cycle)throw Error('Un identificatore di sessione richiede una sola sessione.');
  return line+(offsetMs?' <!-- tempvs-start:'+offsetMs+' -->':'')+(id?' <!-- tempvs-allocation:'+id+' -->':'');
