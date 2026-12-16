@@ -8,7 +8,7 @@ import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './s
 import {canonicalSessionLine} from './canonical-session.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
-import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
+import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister,diagnoseCanonicalRegister} from './area-register.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
 import {DailyPlannerModal} from './daily-planner-modal.js';
@@ -1054,9 +1054,19 @@ class DailyBlock extends MarkdownRenderChild {
    const openLink=(target,newLeaf)=>this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message));
    let sourceRoot=el;
    if(register){
-    if(error)el.createEl('p',{text:error,cls:'tempvs-daily-error',attr:{role:'alert'}});
-    if(!binding&&!error)el.createEl('small',{text:'Riepilogo in attesa di sincronizzazione.',attr:{role:'status'}});
-    if(binding&&!error){
+    const diagnostics=(!binding||error)&&isCanonicalDaily(this.source)?
+     diagnoseCanonicalRegister(this.source,this.controller.plugin.state.defaults.simple.areas):[];
+    if(error||diagnostics.length){
+     const alert=el.createDiv({cls:'tempvs-daily-error',attr:{role:'alert'}});
+     // Preserve binding/replay errors that do not originate in the row parser.
+     if(error&&!diagnostics.some(d=>error==='Riga '+d.line+': '+d.message))alert.createEl('p',{text:error});
+     for(const d of diagnostics){
+      const label='Riga '+d.line+', colonna '+d.column+' · '+d.code+(d.status==='incomplete'?' · Incompleta':'');
+      alert.createEl('p',{text:label+': '+d.message+(d.remedy!==d.message?' '+d.remedy:'')});
+     }
+    }
+    if(!binding&&!error&&!diagnostics.length)el.createEl('small',{text:'Riepilogo in attesa di sincronizzazione.',attr:{role:'status'}});
+    if(binding&&!error&&!diagnostics.length){
      renderRegisterSummary(el,binding,records,this.controller.plugin.state.sessions,opened,openLink);
      for(const warning of binding.warnings||[])el.createEl('p',{cls:'tempvs-daily-warning',text:warning,attr:{role:'status'}});
     }
