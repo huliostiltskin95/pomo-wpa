@@ -92,7 +92,7 @@ try {
     });
     await page.getByLabel('Giorno',{exact:true}).fill('2099-11-06');
     await page.getByLabel('Inizio',{exact:true}).fill('15:00');
-    await page.getByLabel('Sessioni',{exact:true}).fill('2');
+    await page.getByRole('spinbutton',{name:'Sessioni',exact:true}).fill('2');
     await page.getByRole('button',{name:'Programma nella daily',exact:true}).click();
     await page.waitForFunction(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').length===4);
     assert.deepEqual(await page.evaluate(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').map(r=>r.minutes)),[30,30,30,10]);
