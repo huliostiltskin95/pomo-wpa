@@ -29,3 +29,20 @@ test('diagnostic recovery respects incomplete headers, reader profiles and stric
  assert.equal(parseAreaRegister(row,areas,undefined,{candidate:true}).slots.length,2);
  assert.deepEqual(diagnoseCanonicalRegister('Studio @1h',areas),[]);
 });
+
+import {physicalDailyBlocks} from '../obsidian/daily-plan.js';
+import {editorDiagnosticSpans} from '../obsidian/syntax-editor.js';
+
+test('editor diagnostics map physical fence spans without touching outside Markdown',()=>{
+ const markdown=['# Nota 📚','~~~TEMPVS','@Studio = 1h','  +99:00 30m [[📚|Test]]','+','~~~','Testo esterno'].join('\r\n');
+ const [block]=physicalDailyBlocks(markdown,true);
+ const spans=editorDiagnosticSpans(block,areas);
+ assert.deepEqual(spans.map(d=>[markdown.slice(d.from,d.to),d.status]),[
+  ['+99:00 30m [[📚|Test]]','invalid'],['+','incomplete']
+ ]);
+ assert.ok(spans.every(d=>d.from>=block.start&&d.to<=block.end));
+ const [scoped]=physicalDailyBlocks('~~~TEMPVS @Studio = 1h\n+99:00 30m\n~~~',true);
+ assert.deepEqual(editorDiagnosticSpans(scoped,areas),[]);
+ const [unclosed]=physicalDailyBlocks('~~~TEMPVS\n@Studio = 1h\n+',true);
+ assert.equal(editorDiagnosticSpans(unclosed,areas)[0].status,'incomplete');
+});
