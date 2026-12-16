@@ -181,3 +181,46 @@ test('DST baseline: Rome gap and fold are not distinguishable in clock-only PWA 
  assert.equal(r.gap,'2026-03-29T01:30:00.000Z'); // nonexistent 02:30 becomes 03:30 local
  assert.equal(r.fold,1500); // identical clocks across the fold are read as next day
 });
+
+
+test('D009 baseline: omitting a running register slot removes both its timer and history record',()=>{
+ const date='2090-10-10', blockId='active-omit',state=normalizeArchive({sessions:[]});let n=0;
+ const source='@Studio = 1h\n+09:00 1h [[A]]';
+ const plan=(input,now)=>prepareDailyPlan({source:input,date,blockId,state,previousSource:source,now:new Date(date+'T'+now),id:()=> 'omit-'+(++n)});
+ applyDailyPlan(state,plan(source,'08:00:00'));
+ const active=state.sessions[0],id=active.id;
+ active.actualSeconds=420;active.paused=true;
+ const before=JSON.stringify(state);
+ const proposal=plan('@Studio = 1h','09:10:00');
+ assert.equal(JSON.stringify(state),before);
+ assert.ok(proposal.removeIds.includes(id));
+ applyDailyPlan(state,proposal);
+ assert.equal(state.sessions.some(s=>s.id===id),false);
+ assert.equal(state.history.some(h=>h.sessionId===id),false);
+ assert.ok(state.syncDeleted.sessions.includes(id));
+ assert.ok(state.syncDeleted.history.includes(id));
+ // Baseline loss: future parser must reject unintentional omission of active data.
+});
+test('D009 baseline: individual 1.2.0 writer and JSON archive reload preserve precision, credit and stable identity',async()=>{
+ const {canonicalSessionLine}=await import('../obsidian/canonical-session.js');
+ const date='2090-10-10',blockId='writer-reload';
+ const input='@Studio = 1h\n+09:00 1h (1h) done=3599s [[A|Alias]] <!-- tempvs-start:12345 --> <!-- tempvs-allocation:slot-history -->';
+ const seed=normalizeArchive({sessions:[]});
+ const apply=(state,source)=>applyDailyPlan(state,prepareDailyPlan({source,date,blockId,state,now:new Date(date+'T12:00:00'),id:()=> 'unexpected-id'}));
+ apply(seed,input);
+ const written='@Studio = 1h\n'+canonicalSessionLine(seed.history[0],seed.sessions[0],date);
+ assert.ok(written.includes('slot-history'));assert.ok(written.includes('done=3599s'));
+ assert.ok(written.includes('tempvs-start:12345'));
+ const snapshot=state=>({
+  history:state.history.map(h=>[h.sessionId,h.minutes,h.completedSeconds,h.linkedNotes]),
+  sessions:state.sessions.map(s=>[s.id,s.timerStartedAt,s.timerEndsAt,s.completedSeconds]),
+  credit:retrospectiveTotals(state,()=> 'daily.md',p=>p+'.md').get('A.md')?.get('Studio')
+ });
+ const expected=snapshot(seed);assert.equal(expected.credit,3599);
+ const reloaded=normalizeArchive(JSON.parse(JSON.stringify(seed)));
+ apply(reloaded,written);assert.deepEqual(snapshot(reloaded),expected);
+ const fresh=normalizeArchive({sessions:[]});apply(fresh,written);
+ assert.deepEqual(snapshot(fresh),expected);
+ apply(fresh,written);assert.deepEqual(snapshot(fresh),expected);
+ assert.ok(!fresh.syncDeleted.history?.includes('history'));
+});
