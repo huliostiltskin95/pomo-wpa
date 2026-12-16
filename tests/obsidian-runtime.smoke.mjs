@@ -946,3 +946,57 @@ test('candidate partial recorded credit does not silently consume a whole estima
  assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
  await p.onunload();
 });
+
+
+test('Q07 abbreviated noBreak survives scheduling and precise immediate start in the actual bundle',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-22',realDate=Date;let now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 3h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('NoBreakCandidate.md','- [ ] Lettura ⌚️40m! @Studio ^nb\n- [ ] Ripasso ⌚️40m! @Studio ^start');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task,immediate]=p.taskSync.index(note.path,note.text);
+ assert.deepEqual(Array.from(task.slotMinutes),[30,10]);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',2);
+ const rows=()=>p.state.history.filter(r=>r.registerDay===date);
+ const scheduled=rows().filter(r=>r.members?.some(m=>m.path==='NoBreakCandidate.md#^nb'));
+ assert.deepEqual(Array.from(scheduled,r=>[r.start,r.minutes]),[['15:00',30],['15:30',10]]);
+ assert.ok(scheduled.every(r=>r.members[0].noBreak&&p.state.sessions.find(s=>s.id===r.sessionId).breakEnabled===false));
+ assert.ok(scheduled.every(r=>r.planned&&!r.completed));
+ await p.taskSync.startManual(immediate,'Studio');
+ const live=rows().find(r=>r.members?.some(m=>m.path==='NoBreakCandidate.md#^start'));
+ assert.ok(live);assert.equal(live.minutes,30);
+ const timer=p.state.sessions.find(s=>s.id===live.sessionId);
+ assert.equal(timer.breakEnabled,false);assert.equal(+new Date(timer.timerStartedAt),now);
+ assert.equal(+new Date(timer.timerEndsAt),now+1800000);
+ assert.equal(p.taskSync.stats(immediate).seconds,0);
+ const ids=Array.from(rows(),r=>r.sessionId),written=day.text;
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);assert.deepEqual(Array.from(rows(),r=>r.sessionId),ids);
+ assert.ok(rows().every(r=>p.state.sessions.find(s=>s.id===r.sessionId).breakEnabled===false));
+ assert.match(note.text,/^- \[ \] Lettura/m);assert.match(note.text,/^- \[ \] Ripasso/m);
+ await p.onunload();
+});
+
+test('Q06 ordinary daily sync skips only the historical import heading and keeps credit and ordinary associations',async()=>{
+ const {PluginClass,notices}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-23',vault=p.app.vault;
+ const routine=await vault.create('OrdinaryQ06.md','# Mattina\n- [ ] A ⌚️1x20m ^a');
+ const historic='+09:00 1h [[HistoricalQ06#Mattina|Storico]] <!-- tempvs-allocation:group-q06 -->';
+ const credit='+12:00 30m done=750s [[CreditQ06]] <!-- tempvs-allocation:slot-q06-credit -->';
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n'+historic+'\n+11:00 30m [[OrdinaryQ06#Mattina]]\n'+credit+'\n~~~');
+ await p.daily.syncFile(day.path,{force:true});
+ const rows=()=>p.state.history.filter(r=>r.registerDay===date);
+ assert.equal(rows().length,3);assert.equal(rows().reduce((n,r)=>n+r.minutes*60,0),7200);
+ assert.ok(day.text.includes(historic));assert.ok(day.text.includes(credit));
+ assert.ok(rows().find(r=>r.start==='11:00').members.some(m=>m.path==='OrdinaryQ06.md#^a'));
+ assert.equal(rows().find(r=>r.sessionId==='q06-credit').completedSeconds,750);
+ assert.ok(notices.some(n=>/marker di assegnazione storico/.test(n)));
+ const written=day.text,ids=Array.from(rows(),r=>r.sessionId);
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);assert.deepEqual(Array.from(rows(),r=>r.sessionId),ids);
+ assert.match(routine.text,/^- \[ \] A/m);
+ await p.onunload();
+});
