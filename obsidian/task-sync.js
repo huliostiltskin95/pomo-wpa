@@ -2,7 +2,7 @@ import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-session
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
-import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText} from './task-syntax.js';
+import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText,remainingTaskSlots} from './task-syntax.js';
 import {findDailyBlocks,replaceDailyBlock,validDay} from './daily-plan.js';
 import {appendUnifiedAllocation} from './daily-allocations.js';
 import {legacyRecords,legacyRow} from './session-order.js';
@@ -167,20 +167,26 @@ export class TaskSync {
   }
   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
  }
- async scheduleManual(original,day,area,clock,count){
+ async scheduleManual(original,day,area,clock,count,additional=false){
   const current=(await this.refreshTask(original)).task;
   if(current.line!==original.line)throw Error('La task è cambiata. Riapri la nota.');
   if(current.done||current.unestimated)throw Error('Serve una task aperta con stima.');
   if(!validDay(day)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock))throw Error('Scegli una giornata e un orario validi.');
   if(!Number.isSafeInteger(count)||count<1||current.slotMinutes&&count>current.count)throw Error('Numero di sessioni non valido.');
   if(!this.areas(current).some(a=>a.name===area))throw Error('Scegli un’area valida per la task.');
+  const remaining=task=>task.slotMinutes?(additional?task.slotMinutes:remainingTaskSlots(task,task.id?this.stats(task).rows:[])):null;
+  const available=remaining(current);
+  if(available&&count>available.length)throw Error('Numero di sessioni superiore a quelle residue. Per altro lavoro scegli sessioni aggiuntive.');
   const task=await this.identify(current);
-  const selection={...task,count,times:[clock],...(task.slotMinutes?{slotMinutes:task.slotMinutes.slice(0,count)}:{})};
+  const selected=remaining(task);
+  if(JSON.stringify(selected)!==JSON.stringify(available))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
+  const selection={...task,count,times:[clock],...(selected?{slotMinutes:selected.slice(0,count)}:{})};
   const requests=startsFor(selection,day).map((s,i)=>({id:'slot-'+makeId(),date:day,area,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day,note:taskNote(task)}));
   const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
   await this.daily.writeAllocations([{date:day,area}],false,text=>{
    const block=findDailyBlocks(text)[0];
    if(binding&&(binding.source??'')!==(block?.source??''))throw Error('La daily è cambiata. Attendi la sincronizzazione.');
+   if(JSON.stringify(remaining(task))!==JSON.stringify(selected))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
    return this.appendTaskRequests(text,requests,task,block?.source);
   });
  }
