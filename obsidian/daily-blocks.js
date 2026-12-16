@@ -1016,7 +1016,7 @@ function renderRegisterSummary(el,binding,records,sessions,opened,openLink){
     session?.breakEnabled?'Focus/pausa secondo timer':'Pausa secondo configurazione';
    item.createEl('div',{text:clock+' · '+readableDuration(gross)+' · '+(row.planned?'Pianificata':'Registrata')});
    item.createEl('small',{cls:'tempvs-muted',text:pause+(row.conflict?' · Conflitto orario':'')});
-   for(const note of membersOf(row)){
+   for(const note of row.members??row.linkedNotes??[]){
     const link=item.createEl('a',{cls:'internal-link tempvs-summary-link',text:note.label||note.path,attr:{href:'#','data-href':note.path}});
     link.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openLink(note.path,event.metaKey||event.ctrlKey);});
    }
@@ -1078,7 +1078,7 @@ class DailyBlock extends MarkdownRenderChild {
    const lines=plain(this.source).split('\n');
    for(const [index,line] of lines.entries()){
     if(index)code.append('\n');
-    if(register && !context.kind && (plannedRows.has(index)||records.some(r=>!r.planned&&r.sourceRow===index)))
+    if(register && binding && !error && !context.kind && (plannedRows.has(index)||records.some(r=>!r.planned&&r.sourceRow===index)))
      code.createSpan({cls:'tempvs-muted',text:plannedRows.has(index)?'Pianificata · ':'Registrata · '});
     const calendar=matchCalendarEntry(line);
     if(calendar){
