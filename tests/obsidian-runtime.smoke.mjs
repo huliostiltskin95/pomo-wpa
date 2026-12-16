@@ -834,3 +834,50 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
  assert.equal(p.taskSync.stats(task).seconds,0);
  await p.onunload();
 });
+
+test('heading IDs survive a concurrent note edit and failed daily commit without duplication',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-19',vault=p.app.vault;
+ const a=await vault.create('HeadingA.md','# Mattina\n- [ ] A ⌚️1x25m');
+ const b=await vault.create('HeadingB.md','# Mattina\n- [ ] B ⌚️1x25m');
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h\n~~~');
+ await p.daily.syncFile(day.path);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
+ const ids=Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId);
+ const source=p.daily.bindings[key].source;
+ day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingA#Mattina]] [[HeadingB#Mattina]]');
+ const edited=day.text,process=vault.process;
+ let concurrent=true,armed=false;
+ vault.process=async(file,edit)=>{
+  if(concurrent&&file.path===b.path){concurrent=false;b.text+=' changed';}
+  await process(file,edit);
+  if(armed&&file.path===day.path&&file.text.includes('tempvs-tasks:')){
+   armed=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});
+  }
+ };
+ await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/nota sta cambiando/);
+ const taskA=p.taskSync.index(a.path,a.text)[0],textA=a.text;
+ assert.ok(taskA.id);
+ assert.equal(b.text,'# Mattina\n- [ ] B ⌚️1x25m changed');
+ assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ armed=true;
+ await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
+ assert.equal(armed,false);
+ const taskB=p.taskSync.index(b.path,b.text)[0],textB=b.text;
+ assert.ok(taskB.id);assert.equal(a.text,textA);assert.match(b.text,/changed/);
+ assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
+ const live=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ Object.assign(live,{actualSeconds:0,paused:false});
+ await p.daily.syncFile(day.path,{candidateGrammar:true});
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
+ assert.deepEqual(Array.from(rows,r=>Array.from(r.members,m=>[m.path,m.seconds])),[
+  [['HeadingA.md#^'+taskA.id,1500]],[['HeadingB.md#^'+taskB.id,1500]]]);
+ assert.equal(a.text,textA);assert.equal(b.text,textB);
+ assert.ok(rows.every(r=>r.planned&&!r.completed));
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
