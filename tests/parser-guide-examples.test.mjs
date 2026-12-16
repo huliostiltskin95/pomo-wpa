@@ -14,7 +14,7 @@ test('copyable daily guide examples match their declared real reader profiles',(
   assert.equal(result.budgets[0].assigned,example.seconds.reduce((a,b)=>a+b,0),example.title);
   if(example.candidate)assert.throws(()=>parseAreaRegister(example.source,areas),/sessione/,example.title);
  }
- const done=parseAreaRegister(dailyGuideExamples.find(e=>e.title==='Consuntivo individuale').source,areas).slots[0];
+ const done=parseAreaRegister(dailyGuideExamples.find(e=>e.title==='Sessione conclusa').source,areas).slots[0];
  assert.equal(done.completedSeconds,750);
  assert.equal(done.planned,false);
  const overnight=parseAreaRegister(dailyGuideExamples.find(e=>e.title==='Oltre mezzanotte').source,areas).slots;
