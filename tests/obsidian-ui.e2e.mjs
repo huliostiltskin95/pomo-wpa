@@ -161,7 +161,7 @@ try {
   await taskPanel.getByRole('button',{name:'Pianifica task',exact:true}).click();
   await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).click();
   try{
-    await page.waitForFunction(()=>plugin.state.history.some(r=>r.registerDay==='2099-11-05'&&r.start==='18:00'&&r.minutes===10),undefined,{timeout:6000});
+    await page.waitForFunction(()=>plugin.state.history.some(r=>r.registerDay==='2099-11-05'&&r.start==='18:00:12'&&r.minutes===10),undefined,{timeout:6000});
   }catch(error){
     console.log('Isolated task dialog failure context:',JSON.stringify(await page.evaluate(()=>({
       notices:window.notices.slice(-12),clock:new Date().toISOString(),task:candidateNote.text,daily:candidateDaily.text,
@@ -174,7 +174,7 @@ try {
   }
   await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).waitFor({state:'detached'});
   assert.deepEqual(await page.evaluate(()=>{
-    const r=plugin.state.history.find(r=>r.registerDay==='2099-11-05'&&r.start==='18:00');
+    const r=plugin.state.history.find(r=>r.registerDay==='2099-11-05'&&r.start==='18:00:12');
     const s=plugin.state.sessions.find(s=>s.id===r.sessionId);
     return {duration:r.minutes,link:r.linkedNotes[0].path,precise:+new Date(s.timerStartedAt)===window.fixtureClock,prior:plugin.state.sessions.find(s=>s.id===firstCandidateId).actualSeconds,open:candidateNote.text.startsWith('- [ ]'),written:candidateDaily.text.includes('tempvs-start:12345')};
   }),{duration:10,link:'ClickCandidate.md#^click-test',precise:true,prior:1500,open:true,written:true});
