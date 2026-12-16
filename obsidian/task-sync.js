@@ -3,7 +3,7 @@ import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-session
 import {Notice} from 'obsidian';
 import {localDateString,sessionBounds} from '../core/tempo-core.js';
 import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText} from './task-syntax.js';
-import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
+import {findDailyBlocks,replaceDailyBlock,validDay} from './daily-plan.js';
 import {appendUnifiedAllocation} from './daily-allocations.js';
 import {legacyRecords,legacyRow} from './session-order.js';
 import {isRegister} from './daily-register.js';
@@ -156,6 +156,34 @@ export class TaskSync {
   if(issue)this.notify(path,issue);else this.errors.delete(path);
   this.daily.refresh(path);
  }
+ // The task-specific transform is the only route that appends ordinary
+ // task links; writeAllocations keeps its generic area-only guard.
+ appendTaskRequests(text,requests,task,source){
+  if(source?.trim()&&!isRegister(source,this.plugin.config.areas)&&requests.length){
+   if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
+   const current=findDailyBlocks(text)[0];
+   const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
+   return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
+  }
+  return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
+ }
+ async scheduleManual(original,day,area,clock,count){
+  const current=(await this.refreshTask(original)).task;
+  if(current.line!==original.line)throw Error('La task è cambiata. Riapri la nota.');
+  if(current.done||current.unestimated)throw Error('Serve una task aperta con stima.');
+  if(!validDay(day)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock))throw Error('Scegli una giornata e un orario validi.');
+  if(!Number.isSafeInteger(count)||count<1||current.slotMinutes&&count>current.count)throw Error('Numero di sessioni non valido.');
+  if(!this.areas(current).some(a=>a.name===area))throw Error('Scegli un’area valida per la task.');
+  const task=await this.identify(current);
+  const selection={...task,count,times:[clock],...(task.slotMinutes?{slotMinutes:task.slotMinutes.slice(0,count)}:{})};
+  const requests=startsFor(selection,day).map((s,i)=>({id:'slot-'+makeId(),date:day,area,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day,note:taskNote(task)}));
+  const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
+  await this.daily.writeAllocations([{date:day,area}],false,text=>{
+   const block=findDailyBlocks(text)[0];
+   if(binding&&(binding.source??'')!==(block?.source??''))throw Error('La daily è cambiata. Attendi la sincronizzazione.');
+   return this.appendTaskRequests(text,requests,task,block?.source);
+  });
+ }
  async apply(original,chosenArea){
   let task=await this.identify(original);
   const {rows}=this.stats(task);
@@ -188,13 +216,7 @@ export class TaskSync {
     const lines=block.source.split(/\r?\n/);
     text=replaceDailyBlock(text,block,lines.filter((_,i)=>!remove.has(i)).join('\n'));
    }
-   if(binding?.source.trim()&&!isRegister(binding.source,this.plugin.config.areas)&&requests.length){
-    if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
-    const current=findDailyBlocks(text)[0];
-    const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
-    return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
-   }
-   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
+   return this.appendTaskRequests(text,requests,task,binding?.source);
   };
   if(requests.length||remove.size)await this.daily.writeAllocations([{date:day,area}],false,transform);
   task=await this.edit(task,line=>markTask(line,task.id,day,task.token));
