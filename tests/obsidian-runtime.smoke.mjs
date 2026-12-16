@@ -1028,7 +1028,7 @@ test('task modal is reachable from the ordinary Obsidian bundle entry point',asy
  assert.ok(inputs.includes('obsidian/task-ui.js'));
 });
 
-test('characterization: candidate immediate start in a non-register daily refuses before writing',async()=>{
+test('Q10 historical non-register rejects precise task start without identifying the task',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-24',realDate=Date,now=+new Date(date+'T14:00:12.345');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1038,11 +1038,12 @@ test('characterization: candidate immediate start in a non-register daily refuse
  await p.daily.syncFile(day.path);
  const {isRegister}=await import('../obsidian/daily-register.js');
  assert.equal(isRegister(source,p.config.areas),false);
- const note=await vault.create('NonRegisterCandidate.md','- [ ] Lettura ⌚️40m @Studio ^nr');
+ const note=await vault.create('NonRegisterCandidate.md','- [ ] Lettura ⌚️40m @Studio');
  p.taskSync.candidateTaskGrammar=true;
  const [task]=p.taskSync.index(note.path,note.text);
  const before=day.text,archive=JSON.stringify(p.state),taskText=note.text;
  await assert.rejects(p.taskSync.startManual(task,'Studio'),/avvio preciso di una task richiede un blocco giornaliero per aree/);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','15:00',1),/blocco giornaliero per aree/);
  assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
  await p.onunload();
 });
@@ -1117,5 +1118,51 @@ test('Q08 one-second residual starts in a previously empty daily without roundin
  assert.equal(Math.round(p.taskSync.stats(task).seconds),2399);
  assert.equal(day.text,history);assert.match(note.text,/^- \[ \]/);
  assert.match(tomorrow.text,/@1s/);
+ await p.onunload();
+});
+
+test('Q10 historical template rejects before creating daily or identifying task',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-29',realDate=Date,now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault;
+ const template=await vault.create('HistoricalTemplate.md','~~~TEMPVS\nStudio +16:00-17:00 -30m\n~~~');
+ p.app.internalPlugins={getPluginById:()=>({instance:{options:{template:template.path}}})};
+ const note=await vault.create('NoIdTemplate.md','- [ ] Lettura ⌚️40m @Studio');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text),before=note.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.startManual(task,'Studio'),/blocco giornaliero per aree/);
+ assert.equal(note.text,before);assert.equal(vault.getAbstractFileByPath(date+'.md'),undefined);
+ assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+test('Q09 exact canonical residual can move and replan without changing duration or ID',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-30',realDate=Date,now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+16:00 1650s (1650s) [[A|A]] <!-- tempvs-start:12345 --> <!-- tempvs-allocation:slot-exact-move -->\n~~~');
+ await p.daily.syncFile(day.path);
+ const initial=p.state.history.find(r=>r.sessionId==='exact-move'),id=initial.sessionId,block=initial.registerBlock;
+ const target=+new realDate(date+'T17:00:23.456');
+ await p.daily.moveTimes(new Map([[id,target]]));
+ const moved=p.state.sessions.find(s=>s.id===id);
+ assert.equal(+new realDate(moved.timerStartedAt),target);
+ assert.equal(+new realDate(moved.timerEndsAt)-target,1650000);
+ const {replanSession}=await import('../obsidian/session-edit.js');
+ const next=+new realDate(date+'T18:00:45.678');
+ await replanSession(p.daily,block,p.daily.bindings[block].source,id,{start:next});
+ const replanned=p.state.sessions.find(s=>s.id===id),row=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(+new realDate(replanned.timerStartedAt),next);
+ assert.equal(+new realDate(replanned.timerEndsAt)-next,1650000);
+ assert.equal(Math.round(row.minutes*60),1650);
+ assert.equal(row.linkedNotes[0].path,'A');
+ assert.equal(p.state.history.filter(r=>r.registerBlock===block).length,1);
+ assert.match(day.text,/1650s/);assert.match(day.text,/tempvs-start:45678/);
+ const saved=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(replanSession(p.daily,block,p.daily.bindings[block].source,id,{start:next,minutes:1.234}),/durata esatta/);
+ assert.equal(day.text,saved);assert.equal(JSON.stringify(p.state),archive);
  await p.onunload();
 });
