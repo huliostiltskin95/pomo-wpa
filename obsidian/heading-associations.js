@@ -33,8 +33,9 @@ function headingRef(note){const i=note.path.indexOf('#');return i>=0&&!note.path
 // Allocate an ordered heading sequence across the source row's individual
 // slots exactly once. Evaluate the pause policy of each prospective slot,
 // not of the entire heading. A portion is a fixed slice of the task estimate.
-export function headingMemberParts(rows,members,defaults){
+export function headingMemberParts(rows,members,defaults,canAssign=()=>true){
  if(rows.length===1){
+  if(members.some((member,index)=>!canAssign(rows[0],member,index)))throw Error('Task non idonea nel giorno della sessione.');
   validateSequence({...rows[0],continuous:true,members},Math.round(rows[0].minutes*60),defaults);
   return [members];
  }
@@ -44,6 +45,7 @@ export function headingMemberParts(rows,members,defaults){
   const part=[];let used=0;
   while(member<members.length){
    const current=members[member];
+   if(!canAssign(row,current,member))break;
    // A regular task can turn an all-noBreak slot into a mixed slot. Never
    // overfill it under that new policy or reorder the remaining sequence.
    const capacity=sequenceCapacity({...row,continuous:true,members:[...part,current]},gross,defaults);
@@ -94,19 +96,20 @@ export async function materializeHeadings(daily,plan,context){
    if(native!==null)tasks=semanticTasks(native,lineMap,tasks).tasks;
    for(const t of tasks){
     const key=t.path+'#'+(t.id||t.index);
-    if(seen.has(key)||!eligibleBreakTask(t,r.date,deps,{includeUndated:true})||t.area&&t.area.toLowerCase()!==r.area.toLowerCase())continue;
+    if(seen.has(key)||!group.some(row=>eligibleBreakTask(t,row.date,deps,{includeUndated:true}))||t.area&&t.area.toLowerCase()!==r.area.toLowerCase())continue;
     const seconds=taskWorkSeconds(t);if(!seconds)continue;
     seen.add(key);found.push({...t,workSeconds:seconds});
    }
   }
   if(!found.length)continue;
   const members=found.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.workSeconds}));
-  headingMemberParts(group,members,p.state.defaults);
-  pending.push({group,found});
+  const canAssign=(row,member,index)=>eligibleBreakTask(found[index],row.date,deps,{includeUndated:true});
+  headingMemberParts(group,members,p.state.defaults,canAssign);
+  pending.push({group,found,canAssign});
  }
  // Validate all groups before identifying any task (which may write its ID).
  const identifiedLines=new Map();
- for(const {group,found} of pending){
+ for(const {group,found,canAssign} of pending){
   const members=[];
   for(const t of found){
    // Refresh the text from disk; earlier ID writes must not invalidate later tasks.
@@ -119,7 +122,7 @@ export async function materializeHeadings(daily,plan,context){
    identifiedLines.set(key,{original:t.line,identified:identified.line});
    members.push({...taskNote(identified),seconds:t.workSeconds});
   }
-  const parts=headingMemberParts(group,members,p.state.defaults);
+  const parts=headingMemberParts(group,members,p.state.defaults,canAssign);
   replacements.set(group[0].sourceRow,group.map((row,i)=>canonicalSessionLine({...row,continuous:true,members:parts[i]},byId.get(row.sessionId),plan.date)));
  }
  for(const [index,replacement] of [...replacements].sort((a,b)=>b[0]-a[0]))lines.splice(index,1,...replacement);
