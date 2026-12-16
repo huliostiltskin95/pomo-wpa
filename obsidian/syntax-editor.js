@@ -1,5 +1,15 @@
 import {physicalDailyBlocks} from './daily-plan.js';
 import {syntaxTokens,wikiTokens} from './syntax.js';
+import {diagnoseCanonicalRegister} from './area-register.js';
+
+// Physical source coordinates only. Scoped fences can be combined by the
+// daily reader; their synthetic headings are not editor coordinates.
+export function editorDiagnosticSpans(block,areas){
+ if(block.heading)return [];
+ return diagnoseCanonicalRegister(block.source,areas).map(d=>({
+  ...d,from:block.start+d.span.start,to:block.start+d.span.end
+ }));
+}
 
 export function syntaxExtension(getAreas=()=>[]){
   const {Decoration,ViewPlugin}=require('@codemirror/view');
@@ -10,16 +20,30 @@ export function syntaxExtension(getAreas=()=>[]){
     }
     rebuild(view,documentChanged){
       const doc=view.state.doc;
-      if(documentChanged)this.blocks=physicalDailyBlocks(doc.toString(),true);
+      if(documentChanged){this.blocks=physicalDailyBlocks(doc.toString(),true);this.diagnosticCache=new Map();}
+      const areas=getAreas();
+      const areaKey=JSON.stringify(areas.map(a=>[a.id,a.name]));
+      if(this.areaKey!==areaKey){this.areaKey=areaKey;this.diagnosticCache=new Map();}
+      const combined=this.blocks.some(block=>block.heading);
       const marks=[];
       for(const block of this.blocks){
         for(const visible of view.visibleRanges){
           const from=Math.max(block.start,visible.from),to=Math.min(block.end,visible.to);
           if(from>=to)continue;
+          if(!combined){
+            if(!this.diagnosticCache.has(block))this.diagnosticCache.set(block,editorDiagnosticSpans(block,areas));
+            for(const d of this.diagnosticCache.get(block)){
+              const start=Math.max(from,d.from),end=Math.min(to,d.to);
+              if(start<end)marks.push(Decoration.mark({
+                class:'tempvs-diagnostic-'+d.status,
+                attributes:{title:d.message+(d.remedy!==d.message?' '+d.remedy:'')}
+              }).range(start,end));
+            }
+          }
           const first=doc.lineAt(from).number,last=doc.lineAt(to-1).number;
           for(let n=first;n<=last;n++){
             const line=doc.line(n);
-            for(const token of syntaxTokens(line.text,getAreas())){
+            for(const token of syntaxTokens(line.text,areas)){
               const start=Math.max(from,line.from+token.from),end=Math.min(to,line.from+token.to);
               if(start<end)marks.push(Decoration.mark({class:'tempvs-syntax-'+token.kind}).range(start,end));
             }
