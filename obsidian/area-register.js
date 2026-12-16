@@ -128,7 +128,7 @@ function suggestion(line){
 }
 // A canonical daily is intentionally strict. Metadata produced by the plugin
 // is still allowed, but never let a malformed canonical row fall back to legacy.
-function parseCanonicalAreaRegister(source,areas){
+function parseCanonicalAreaRegister(source,areas,candidate=false){
  const budgets=[],slots=[],warnings=[];
  let budget=null;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
@@ -162,7 +162,9 @@ function parseCanonicalAreaRegister(source,areas){
     budget.assigned+=compactArea.reduce((n,slot)=>n+slot.minutes*60,0);
     continue;
    }
-   const parsed=canonicalRow(planning);
+   // Metadata and completed rows retain their historical interpretation. No fallback on errors.
+   const historical=Boolean(completion||precision||/<!-- tempvs-(?:allocation|tasks):/.test(raw));
+   const parsed=canonicalRow(planning,{candidate:candidate&&!historical});
    if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
    const linkedNotes=parsed.linkedNotes||[];
    const cycles=canonicalSlots(parsed);
@@ -180,8 +182,8 @@ function parseCanonicalAreaRegister(source,areas){
  return {budgets,slots,warnings};
 }
 
-export function parseAreaRegister(source,areas,defaults=DEFAULTS){
- if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas);
+export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=false}={}){
+ if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas,candidate);
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
   const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
