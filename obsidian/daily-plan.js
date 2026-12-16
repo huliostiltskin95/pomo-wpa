@@ -181,11 +181,36 @@ function correctNoteWork(previous,seconds){
 // Compare source-owned fields, not source positions or object key ordering.
 const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','focusMinutes','customBreakMinutes','cycleMinutes'];
 const replayValue=value=>Array.isArray(value)?value.map(replayValue):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,replayValue(value[k])])):value;
-const replayKey=row=>JSON.stringify(replayFields.map(key=>replayValue(row[key])));
-// Guard automatic replay, not dedicated explicit split/correction operations.
+export const replayKey=row=>JSON.stringify(replayFields.map(key=>replayValue(row[key])));
+// Explicit writers authorize only their own record changes; automatic replay has no exception.
 export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  const registered=new Set(state.history.filter(h=>h.registerBlock===proposal.blockId).map(h=>h.sessionId));
  const preserved=new Set(),completions=new Map(proposal.registerCompletions||[]);
+ const edit=proposal.registerEdit;
+ if(edit){
+  const previous=state.history.filter(h=>h.registerBlock===proposal.blockId);
+  const old=previous.find(h=>h.sessionId===edit.id),live=state.sessions.find(s=>s.id===edit.id);
+  if(!old?.planned||!live||live.finished||live.completed||replayKey(old)!==edit.before)
+   throw Error('La sessione selezionata è cambiata.');
+  const parts=edit.parts.map(id=>proposal.sessions.find(s=>s.id===id));
+  const rows=edit.parts.map(id=>proposal.records?.find(r=>r.sessionId===id));
+  if(parts.some(s=>!s)||rows.some(r=>!r?.planned||r.areaId!==old.areaId)||edit.parts[0]!==edit.id||
+     new Set(edit.parts).size!==edit.parts.length||edit.parts.slice(1).some(id=>state.sessions.some(s=>s.id===id)||state.history.some(r=>r.sessionId===id)))
+   throw Error('La modifica non corrisponde alla sessione selezionata.');
+  const original=sessionBounds(live),bounds=parts.map(sessionBounds);
+  if(+bounds[0].start!==+original.start||+bounds.at(-1).end!==+original.end||
+     bounds.some((v,i)=>+v.end<=+v.start||i&&+v.start!==+bounds[i-1].end))
+   throw Error('La modifica altererebbe la fascia originale.');
+  if(edit.kind==='attribution'){
+   const next=parts[0];
+   if(parts.length!==1||next.breakEnabled!==live.breakEnabled||next.workMinutes!==live.workMinutes||next.customBreakMinutes!==live.customBreakMinutes||
+      Math.floor(live.actualSeconds||0)<edit.work||live.paused||+now>=edit.until)
+    throw Error('La pausa o il consuntivo è cambiato.');
+  }else if(edit.kind!=='split'||parts.length<2)throw Error('Operazione esplicita non valida.');
+  if(proposal.records.length!==previous.length+parts.length-1||previous.some(h=>h.sessionId!==edit.id&&
+    !proposal.records.some(n=>n.sessionId===h.sessionId&&replayKey(n)===replayKey(h))))
+   throw Error('La modifica altererebbe un’altra sessione TEMPVS.');
+ }
  // Writers that only plan future work must not rewrite a historical credit,
  // including records whose materialized timer is no longer in the archive.
  if(proposal.preserveRegisterHistory||completions.size){
@@ -213,7 +238,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  for(const old of state.sessions){
   const record=proposal.records?.find(r=>r.sessionId===old.id);
   if((old.noteBlockId!==proposal.blockId&&!registered.has(old.id)&&!record)||old.dailyRetired||old.manualSuperseded)continue;
-  if(completions.has(old.id))continue;
+  if(completions.has(old.id)||edit?.id===old.id)continue;
   const before=sessionBounds(old);
   const next=proposal.sessions.find(s=>s.id===old.id);
   const after=next&&sessionBounds(next);
@@ -245,7 +270,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  return preserved;
 }
 
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  if(!validDay(date))throw Error('Data non valida.');
  for(const [index,line] of source.split(/\r?\n/).entries()){
   if(!isReminder(line)&&/\[\[/.test(bareSessionRow(line))&&!completionOfLine(line)&&!(isCanonicalDaily(source)&&/^\s*\+/.test(line)))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
@@ -254,7 +279,7 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
-  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state)}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions};
+  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state)}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit};
   if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
   return proposal;
  }
@@ -312,7 +337,7 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const conflict=state.sessions.find(s=>!claimed.has(s.id)&&!reconciled.has(s.id)&&!s.dailyRetired&&!s.manualSuperseded&&intersects(s));
  if(conflict)throw Error('Un intervallo appartiene a un’altra nota giornaliera collegata. Correggi anche quella nota.');
  normalizeArchive({...state,sessions:[...other,...candidates]});
- const proposal={date,blockId,sessions:candidates,correctionIds,supersededIds:superseded.map(s=>s.id),retainedIds,retireIds,removeIds:removed.map(s=>s.id),unusedMinutes:requests.reduce((n,r)=>n+(r.unusedMinutes||0),0),planningKey:archivePlanningKey(state),recordedAt:now.toISOString(),source,previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions};
+ const proposal={date,blockId,sessions:candidates,correctionIds,supersededIds:superseded.map(s=>s.id),retainedIds,retireIds,removeIds:removed.map(s=>s.id),unusedMinutes:requests.reduce((n,r)=>n+(r.unusedMinutes||0),0),planningKey:archivePlanningKey(state),recordedAt:now.toISOString(),source,previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit};
  if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
  return proposal;
 }

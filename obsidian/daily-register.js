@@ -136,7 +136,7 @@ export function applyRegister(state,plan,preserved=new Set()){
    return {...s,...measured,actualSeconds:plan.records.find(r=>r.sessionId===s.id)?.actualWorkSeconds??old?.actualSeconds??0,finished:true,paused:false};
   }
   const confirmed=s.cycleAttributions?.reduce((n,c)=>n+c.work,0)||0;
-  return {...s,actualSeconds:Math.max(confirmed,old?.completed?0:old?.actualSeconds||0),
+  return {...s,...(old&&plan.registerEdit?.kind==='attribution'&&plan.registerEdit.id===s.id?{actualSource:old.actualSource}:{}),actualSeconds:Math.max(confirmed,old?.completed?0:old?.actualSeconds||0),
    ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.continuous===s.continuous&&old.breakEnabled===s.breakEnabled?old.phaseSchedule:undefined,sequenceState:old.continuous===s.continuous?old.sequenceState:undefined,observedCycles:old.observedCycles}: {})};
  }));
  const obsolete=state.history.filter(h=>(h.registerBlock===plan.blockId||replaced.has(h.sessionId))&&!plan.records.some(r=>r.sessionId===h.sessionId)).map(h=>h.sessionId);

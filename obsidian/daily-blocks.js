@@ -19,7 +19,7 @@ import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-esti
 import {MarkdownRenderChild,Notice,moment} from 'obsidian';
 import {normalizeArchive} from '../core/tempo-simple.js';
 import {sessionBounds} from '../core/tempo-core.js';
-import {validDay,isRegister,applyRegister,findDailyBlocks,blockIdentity,explicitDay,resolveDailyDate,replaceDailyBlock,prepareDailyPlan,applyDailyPlan,serializeDailyPlan,archivePlanningKey,daySessions,isLocked,assertRegisterReplaySafe} from './daily-plan.js';
+import {validDay,isRegister,applyRegister,findDailyBlocks,blockIdentity,explicitDay,resolveDailyDate,replaceDailyBlock,prepareDailyPlan,applyDailyPlan,serializeDailyPlan,archivePlanningKey,daySessions,isLocked,assertRegisterReplaySafe,replayKey} from './daily-plan.js';
 
 function newDailyPlanIds(plan, state) {
   const existing = new Set(state.sessions.map((session) => session.id));
@@ -684,7 +684,7 @@ export class DailyBlocks {
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
-  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,state:this.plugin.state,id:()=>newIds.shift()||uid()});
+  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,state:this.plugin.state,id:()=>newIds.shift()||uid()});
   const body=prepared.keepSource||prepared.preserveSource||fresh.records?plain(prepared.source):serializeDailyPlan(fresh.sessions,prepared.date,prepared.source);
   const canonical=explicitDay(prepared.originalSource)&&!explicitDay(body)?'date: '+prepared.date+'\n'+body:body;
   const previousBinding=this.bindings[prepared.blockId];
@@ -700,7 +700,7 @@ export class DailyBlocks {
     if(archivePlanningKey(this.plugin.state)!==fresh.planningKey)throw Error('Le sessioni sono cambiate durante il salvataggio. Prepara nuovamente le modifiche.');
     await this.plugin.change(()=>{
      const available=newDailyPlanIds(fresh, this.plugin.state);
-     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,state:this.plugin.state,id:()=>available.shift()||uid()});
+     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
      const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
@@ -756,7 +756,9 @@ export class DailyBlocks {
    lines.splice(row,1,...replacement);
    const source=lines.join('\n');
    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
-   await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
+   const partIds=plan.records.filter(r=>r.sourceRow===row+at||r.sourceRow===row+at+1).map(r=>r.sessionId);
+   const registerEdit={kind:'split',id:sessionId,parts:partIds,before:replayKey(siblings.find(h=>h.sessionId===sessionId))};
+   await this.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit,originalSource:binding.source,preserveSource:true,split:{id:sessionId,partIds}});
    return;
   }
   if(session.cycleAttributions!==undefined)throw Error('Una sessione con consuntivi di ciclo non può essere divisa manualmente.');
@@ -773,7 +775,9 @@ export class DailyBlocks {
   lines.splice(row,1,...replacement);
   const source=lines.join('\n');
   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
-  await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
+  const partIds=plan.records.filter(r=>r.sourceRow===row+at||r.sourceRow===row+at+1).map(r=>r.sessionId);
+  const registerEdit={kind:'split',id:sessionId,parts:partIds,before:replayKey(siblings.find(h=>h.sessionId===sessionId))};
+  await this.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit,originalSource:binding.source,preserveSource:true,split:{id:sessionId,partIds}});
  });}
  async syncMemberEstimate(task){
   const key=task.path+'#^'+task.id,byId=new Map(this.plugin.state.sessions.map(s=>[s.id,s]));

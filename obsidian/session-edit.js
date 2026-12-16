@@ -2,7 +2,7 @@ import {formatTime,localDateString,sessionBounds} from '../core/tempo-core.js';
 import {taskTarget} from './task-syntax.js';
 import {withMembers,membersOf,splitCredit,distributeParts,taskWorkSeconds,validateSequence} from './shared-sessions.js';
 import {unifiedAllocationRow} from './daily-allocations.js';
-import {isRegister,prepareDailyPlan} from './daily-plan.js';
+import {isRegister,prepareDailyPlan,replayKey} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
 import {canonicalSessionLine} from './canonical-session.js';
 
@@ -132,7 +132,7 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
   const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
   if(plan.records.length!==records.length+parts.length-1)throw Error('La divisione modificherebbe il numero di sessioni.');
   guard();
-  await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});
+  await daily.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit:{kind:'split',id:key,parts:ids,before:replayKey(row)},originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});
  });
 }
 
