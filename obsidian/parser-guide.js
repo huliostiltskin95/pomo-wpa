@@ -25,6 +25,9 @@ export class ParserGuide extends Modal {
   root.createEl('p',{text:'TEMPVS: Pianifica task sotto il cursore. L’avvio preciso e la programmazione del residuo richiedono un registro per area (anche legacy) o una daily vuota. Le vecchie fasce senza registro restano leggibili e non sono convertite automaticamente (Q10).'});
   root.createEl('p',{text:'Un errore nella daily impedisce il nuovo piano. Controlla riga, colonna e rimedio; un prefisso incompleto non è una sessione valida. Il riepilogo è di sola lettura.'});
   root.createEl('p',{text:'Un heading con marker di gruppo storico non viene materializzato automaticamente se ciò perderebbe la deduplicazione: il testo resta intatto e viene segnalata l’esclusione (Q06).'});
+  root.createEl('p',{text:'Nel blocco canonico, Prova sintassi TEMPVS apre una bozza separata: puoi modificare il testo, premere Verifica sintassi e consultare durate, budget e sessioni. Chiudi anteprima senza modificare la daily. Non è una verifica delle sovrapposizioni o del salvataggio.'});
+  root.createEl('p',{text:'Se compare una correzione formale, copiala esplicitamente e incollala solo nella riga indicata dopo averla controllata. Non vengono corretti automaticamente orari, durate o consuntivi.'});
+  root.createEl('p',{text:'Nel singolo blocco canonico, digita @ e parte del nome dell’area oppure un budget con quantità senza unità. Se l’editor di Obsidian mostra il completamento, scegli esplicitamente l’area o m/h. Nessuna quantità viene inserita automaticamente.'});
   root.createEl('h3',{text:'Grammatica candidata · non ancora attivata'});
   root.createEl('p',{text:'Gli esempi seguenti descrivono il contratto futuro, non abilitano alcuna funzionalità. Il residuo di una stima breve usa soltanto il lordo registrato e le prenotazioni non ambigue, mai il focus misurato (Q08).'});
   section('Daily e task candidate', [...dailyGuideExamples.filter(e=>e.candidate),...taskGuideExamples.filter(e=>e.candidate)]);
