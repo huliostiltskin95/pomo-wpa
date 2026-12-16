@@ -110,7 +110,7 @@ export function appendAreaRow(markdown,block,area,row,areas){
  return markdown+(markdown&&!markdown.endsWith(nl)?nl:'')+nl+'```tempus'+nl+lines.join(nl)+nl+'```'+nl;
 }
 
-export function appendUnifiedAllocation(markdown,allocation,areas=[]){
+export function appendUnifiedAllocation(markdown,allocation,areas=[],options={}){
  const blocks=findDailyBlocks(markdown,true);
  if(blocks.length!==findDailyBlocks(markdown).length||blocks.length>1)
   throw Error('Usa un solo blocco TEMPVS chiuso nella nota giornaliera.');
@@ -122,7 +122,10 @@ export function appendUnifiedAllocation(markdown,allocation,areas=[]){
  if(isCanonicalDaily(block?.source)){
   if(at<0)throw Error('L’area deve essere già presente nella daily con il suo budget.');
   const {note,id,...entry}=allocation;
-  let row=formatCanonicalRow({...entry,note:note?.seconds!=null||note?.noBreak?null:note,id:note?.seconds!=null||note?.noBreak?undefined:id});
+  const shared=note?.seconds!=null||note?.noBreak;
+  // Candidate allocations explicitly preserve the association; historical
+  // ordinary writers are unchanged until the broader integration is verified.
+  let row=formatCanonicalRow({...entry,note:shared?null:note,...(options.candidate?{linkedNotes:!shared&&note?[note]:[]}:{}),id:shared?undefined:id},{candidate:options.candidate});
   if(note?.seconds!=null||note?.noBreak){
    const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
    row=withMembers(row,key,[note.noBreak?{...note,seconds:note.seconds??Math.round(entry.minutes*60),portion:true}:note],false,Boolean(note.noBreak));

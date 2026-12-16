@@ -128,3 +128,17 @@ test('D005 consumers: scanner opt-in, estimates, pause selection and reflection 
  assert.deepEqual(replay.times,['15:00','18:00']);
  assert.match(reflected,/📅 2090-10-10 \^read$/u);
 });
+
+test('D004/D006 candidate formatter round trips new groups and keeps metadata rows compatible',()=>{
+ const links=[{path:'A#Heading',label:'Alias'}];
+ for(const [minutes,cycle,want] of [[60,30,[30,30]],[90,40,[40,40,10]],[60,60,[60]]]){
+  const row=formatCanonicalRow({minutes,cycleMinutes:cycle,start:'23:30',linkedNotes:links},{candidate:true});
+  assert.equal(row,'+23:30 '+(minutes===90?'1h30m':'1h')+(cycle===30?'':cycle===60?' (1h)':' (40m)')+' [[A#Heading|Alias]]');
+  assert.deepEqual(durations(daily(row).slots),want);
+  assert.ok(daily(row).slots.every(s=>JSON.stringify(s.linkedNotes)===JSON.stringify(links)));
+ }
+ const individual=formatCanonicalRow({minutes:60,cycleMinutes:60,start:'23:30',linkedNotes:links,id:'slot-test'},{candidate:true});
+ assert.deepEqual(daily(individual),daily(individual,false));
+ assert.throws(()=>formatCanonicalRow({minutes:60,cycleMinutes:30,linkedNotes:links,id:'group-test'},{candidate:true}));
+ assert.throws(()=>formatCanonicalRow({minutes:60,linkedNotes:[{path:'A|B',label:'Alias'}]},{candidate:true}));
+});

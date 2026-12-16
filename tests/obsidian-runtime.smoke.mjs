@@ -713,3 +713,35 @@ test('unrepresentable historical sequence split restores daily, binding and meas
  assert.deepEqual(JSON.parse(JSON.stringify(p.state)),before);
  await p.onunload();
 });
+
+test('candidate task sync writes variable individual slots with task links and reflects without expanding estimate',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15',vault=p.app.vault;
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('Candidate.md','- [ ] Lettura <!--tempvs:'+date+'|pending--> ⌚️40m +15:00 @Studio ^read');
+ assert.ok(p.taskSync.index(note.path,note.text)[0].error);
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ assert.deepEqual(Array.from(task.slotMinutes),[30,10]);
+ await p.taskSync.apply(task,'Studio');
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>r.minutes),[30,10]);
+ assert.deepEqual(Array.from(rows,r=>r.start),['15:00','15:30']);
+ assert.ok(rows.every(r=>r.linkedNotes[0]?.path==='Candidate.md#^read'&&r.planned&&!r.completed));
+ assert.match(day.text,/\[\[Candidate\.md#\^read\|⌚ Lettura\]\]/u);
+ assert.match(note.text,/⌚️40m \+15:00 @Studio/);
+ const ids=Array.from(rows,r=>r.sessionId);
+ await p.daily.syncFile(day.path);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ await p.daily.moveTimes(new Map([[ids[1],+new Date(date+'T18:00')]]));
+ await p.taskSync.reflect(p.taskSync.index(note.path,note.text)[0]);
+ assert.match(note.text,/⌚️40m \+15:00 \+18:00 @Studio/);
+ const reflected=p.taskSync.index(note.path,note.text)[0];
+ assert.equal(reflected.signature,reflected.token);
+ assert.deepEqual(Array.from(reflected.slotMinutes),[30,10]);
+ assert.equal(p.taskSync.stats(reflected).scheduled,2);
+ assert.equal(p.taskSync.stats(reflected).seconds,0);
+ assert.match(note.text,/^- \[ \]/);
+ await p.onunload();
+});

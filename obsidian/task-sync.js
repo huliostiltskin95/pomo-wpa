@@ -12,11 +12,11 @@ import {noteLinks} from './notes-integration.js';
 const makeId=()=>'tv-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 export class TaskSync {
  constructor(plugin){
-  this.plugin=plugin;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
+  this.plugin=plugin;this.candidateTaskGrammar=false;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
  }
  get daily(){return this.plugin.daily;}
  index(path,text){
-  const tasks=fileTasks(text,true).map(t=>({...t,path}));
+  const tasks=fileTasks(text,true,{candidate:this.candidateTaskGrammar}).map(t=>({...t,path}));
   if(tasks.length){
    const names=new Set(findDailyBlocks(text).flatMap(b=>b.source.split(/\r?\n/)).map(l=>/^\s*T:.*?\s+@(.+?)\s*$/i.exec(l)?.[1]).filter(Boolean));
    this.ledgerAreas.set(path,names);
@@ -194,7 +194,7 @@ export class TaskSync {
     const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
     return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
    }
-   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas),text);
+   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
   };
   if(requests.length||remove.size)await this.daily.writeAllocations([{date:day,area}],false,transform);
   task=await this.edit(task,line=>markTask(line,task.id,day,task.token));

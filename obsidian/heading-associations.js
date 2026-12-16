@@ -25,9 +25,9 @@ export function headingRange(markdown,heading){
  if(matches.length!==1)throw Error(matches.length?'Heading ambiguo: '+heading:'Heading non trovato: '+heading);
  const h=matches[0];return {from:h.from,to:headers.find(n=>n.line>h.line&&n.level<=h.level)?.line??lines.length};
 }
-export function headingTasks(markdown,heading){
+export function headingTasks(markdown,heading,options={}){
  const {from,to}=headingRange(markdown,heading);
- return fileTasks(markdown).filter(t=>t.index>=from&&t.index<to&&!t.error);
+ return fileTasks(markdown,false,options).filter(t=>t.index>=from&&t.index<to&&!t.error);
 }
 function headingRef(note){const i=note.path.indexOf('#');return i>=0&&!note.path.slice(i+1).startsWith('^')?{path:note.path.slice(0,i),heading:note.path.slice(i+1)}:null;}
 // Materialize once into the existing daily member metadata. An explicit member
@@ -49,7 +49,7 @@ export async function materializeHeadings(daily,plan,context){
    const ref=headingRef(note);if(!ref)continue;
    const file=p.app.metadataCache?.getFirstLinkpathDest?.(ref.path,context.file.path)||p.app.vault.getAbstractFileByPath(ref.path)||p.app.vault.getAbstractFileByPath(ref.path+'.md');
    if(!file||!docs.has(file.path))throw Error('Nota del riferimento non trovata: '+ref.path);
-   let tasks=headingTasks(docs.get(file.path),ref.heading).map(t=>({...t,path:file.path}));
+   let tasks=headingTasks(docs.get(file.path),ref.heading,{candidate:sync.candidateTaskGrammar===true}).map(t=>({...t,path:file.path}));
    if(native!==null)tasks=semanticTasks(native,lineMap,tasks).tasks;
    for(const t of tasks){
     const key=t.path+'#'+(t.id||t.index);

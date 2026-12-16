@@ -99,8 +99,8 @@ export function canonicalDuration(minutes) {
  const h=Math.floor(minutes/60),m=minutes%60;
  return (h?h+'h':'')+(m?m+'m':'');
 }
-/** @param {any} entry */
-export function formatCanonicalRow(entry) {
+/** @param {any} entry @param {{candidate?:boolean}} [options] */
+export function formatCanonicalRow(entry,options={}) {
  const {minutes,start,dayOffset,offsetMs,focusMinutes,customBreakMinutes,id}=entry;
  let cycle=entry.cycleMinutes;
  if(cycle==null&&focusMinutes!=null)cycle=focusMinutes*6/5;
@@ -116,8 +116,17 @@ export function formatCanonicalRow(entry) {
   clock=String(Number(start.slice(0,2))+(dayOffset?24:0)).padStart(2,'0')+start.slice(2);
  }
  const links=(entry.linkedNotes||[]).map(n=>' [['+n.path+(n.label&&n.label!==n.path?'|'+n.label:'')+']]').join('');
- const line='+'+clock+' '+canonicalDuration(minutes)+(cycle===30||links&&cycle===minutes?'':' ('+canonicalDuration(cycle)+')')+links;
- const parsed=canonicalRow(line);
+ // The candidate reader uses 30m for new groups, but identified and precise
+ // rows still use the historical profile. Never write a lossy candidate row.
+ const candidate=Boolean(options.candidate&&!id&&!offsetMs);
+ const omitCycle=options.candidate?cycle===(candidate||!links?30:minutes):cycle===30||links&&cycle===minutes;
+ const line='+'+clock+' '+canonicalDuration(minutes)+(omitCycle?'':' ('+canonicalDuration(cycle)+')')+links;
+ const parsed=canonicalRow(line,{candidate});
+ if(options.candidate){
+  if(parsed.cycle!==cycle)throw Error('Ciclo non rappresentabile senza perdita.');
+  const expected=(entry.linkedNotes||[]).map(n=>({path:n.path,label:n.label||n.path}));
+  if(JSON.stringify(parsed.linkedNotes||[])!==JSON.stringify(expected))throw Error('Riferimenti non rappresentabili senza perdita.');
+ }
  if(offsetMs&&parsed.start+parsed.minutes===2880)throw Error('La fascia oltrepassa il giorno successivo.');
  if(id&&!/^[\w-]+$/.test(id))throw Error('Identificatore di sessione non valido.');
  if(id?.startsWith('slot-')&&minutes>cycle)throw Error('Un identificatore di sessione richiede una sola sessione.');
