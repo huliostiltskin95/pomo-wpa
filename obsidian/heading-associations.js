@@ -65,7 +65,8 @@ export function headingMemberParts(rows,members,defaults,canAssign=()=>true){
 
 // Materialize once into the existing daily member metadata. An explicit member
 // list (including an empty list) is a user decision and must not be overwritten.
-export async function materializeHeadings(daily,plan,context){
+/** @param {any} daily @param {any} plan @param {any} context @param {(message:string)=>void} [warn] */
+export async function materializeHeadings(daily,plan,context,warn){
  const p=daily.plugin,sync=p.taskSync;
  if(!sync||!plan.records||plan.date<localDateString())return plan.source;
  const byId=new Map(plan.sessions.map(s=>[s.id,s]));
@@ -86,7 +87,10 @@ export async function materializeHeadings(daily,plan,context){
   // A non-slot allocation marker identifies an import even on one row.
   // Replacing it with a slot ID would make legacy import non-idempotent.
   const allocation=/<!-- tempvs-allocation:([\w-]+) -->/.exec(lines[r.sourceRow]);
-  if(allocation&&(group.length>1||!allocation[1].startsWith('slot-')))throw Error('Materializzazione non possibile senza conservare il marker di assegnazione.');
+  if(allocation&&(group.length>1||!allocation[1].startsWith('slot-'))){
+   warn?.('Riga '+(r.sourceRow+1)+': associazione automatica delle task dell’heading omessa per preservare il marker di assegnazione storico.');
+   continue;
+  }
   const found=[],seen=new Set();
   for(const note of r.linkedNotes){
    const ref=headingRef(note);if(!ref)continue;
@@ -126,5 +130,5 @@ export async function materializeHeadings(daily,plan,context){
   replacements.set(group[0].sourceRow,group.map((row,i)=>canonicalSessionLine({...row,continuous:true,members:parts[i]},byId.get(row.sessionId),plan.date)));
  }
  for(const [index,replacement] of [...replacements].sort((a,b)=>b[0]-a[0]))lines.splice(index,1,...replacement);
- return lines.join('\n');
+ return replacements.size?lines.join('\n'):plan.source;
 }
