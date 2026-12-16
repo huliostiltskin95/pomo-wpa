@@ -1,6 +1,7 @@
 import {physicalDailyBlocks} from './daily-plan.js';
 import {syntaxTokens,wikiTokens} from './syntax.js';
 import {diagnoseCanonicalRegister} from './area-register.js';
+import {canonicalBudget,isCanonicalDaily} from './canonical-daily.js';
 
 // Physical source coordinates only. Scoped fences can be combined by the
 // daily reader; their synthetic headings are not editor coordinates.
@@ -12,9 +13,58 @@ export function editorDiagnosticSpans(block,areas){
  }));
 }
 
+
+// Completion is opt-in through the editor's normal completion UI. It never
+// inserts values automatically, and is restricted to physical canonical
+// budget lines (or the first line of an otherwise empty unscoped block).
+export function budgetCompletion(markdown,pos,areas){
+ if(!Number.isInteger(pos)||pos<0||pos>markdown.length)return null;
+ const from=markdown.lastIndexOf('\n',pos-1)+1;
+ const newline=markdown.indexOf('\n',pos);
+ const end=newline<0?markdown.length:newline;
+ if(markdown.slice(pos,end).replace(/\r$/,'')!=='')return null;
+ const line=markdown.slice(from,pos);
+ const area=/^([ \t]*@)([^@=+\[\]<>\r\n]*)$/.exec(line);
+ const amount=/^[ \t]*@([^@=+\[\]<>\r\n]+?)\s*=\s*(\d+)$/.exec(line);
+ if(!area&&!amount)return null;
+ const blocks=physicalDailyBlocks(markdown,true);
+ if(blocks.length!==1||blocks[0].heading)return null;
+ const block=blocks[0];
+ if(from<block.start||pos>block.end||from>=block.end)return null;
+ const other=markdown.slice(block.start,from)+markdown.slice(end,block.end);
+ if(other.trim()&&!isCanonicalDaily(other))return null;
+ const used=new Set();
+ for(const raw of other.split(/\r?\n/)){
+  try{const b=canonicalBudget(raw);if(b)used.add(b.name.toLowerCase());}catch{}
+ }
+ if(area){
+  const prefix=area[2].toLowerCase();
+  const options=areas.filter(a=>typeof a.name==='string'&&a.name===a.name.trim()&&
+   a.name.toLowerCase().startsWith(prefix)&&!used.has(a.name.toLowerCase())&&
+   !/[\r\n<>]/.test(a.name)&&!/^\d/.test(a.name)).flatMap(a=>{
+    try{if(!canonicalBudget('@'+a.name+' = 0m'))return [];}catch{return [];}
+    return [{label:a.name,type:'variable',apply:a.name+' = ',detail:'Budget lordo'}];
+   });
+  return options.length?{from:from+area[1].length,to:pos,options,filter:false}:null;
+ }
+ const name=amount[1].trim().toLowerCase();
+ if(used.has(name)||!areas.some(a=>a.name.toLowerCase()===name))return null;
+ const options=['m','h'].flatMap(unit=>{
+  try{if(!canonicalBudget(line.trim()+unit))return [];}catch{return [];}
+  return [{label:amount[2]+unit,type:'unit',detail:unit==='m'?'Minuti':'Ore'}];
+ });
+ return options.length?{from:pos-amount[2].length,to:pos,options,filter:false}:null;
+}
+
 export function syntaxExtension(getAreas=()=>[]){
   const {Decoration,ViewPlugin}=require('@codemirror/view');
-  return ViewPlugin.fromClass(class {
+  const {EditorState}=require('@codemirror/state');
+  const completion=EditorState.languageData.of(()=>[{autocomplete:context=>{
+    const line=context.state.doc.lineAt(context.pos);
+    if(!/^\s*@/.test(line.text))return null;
+    return budgetCompletion(context.state.doc.toString(),context.pos,getAreas());
+  }}]);
+  const decoration=ViewPlugin.fromClass(class {
     constructor(view){this.rebuild(view,true);}
     update(update){
       if(update.docChanged||update.viewportChanged)this.rebuild(update.view,update.docChanged);
@@ -99,4 +149,5 @@ export function syntaxExtension(getAreas=()=>[]){
       return true;
     }}
   });
+  return [decoration,completion];
 }
