@@ -430,7 +430,7 @@ test('heading association materializes eligible tasks in one flexible session an
  await p.onunload();
 });
 
-import {replanSession} from '../obsidian/session-edit.js';
+import {replanSession,editProspectiveMembers} from '../obsidian/session-edit.js';
 test('replan a flexible canonical session without duplicates; overlap and stale edits rejected',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15',day=await p.app.vault.create(date+'.md','~~~TEMPVS\n@Personale = 2h\n+ 30m\n+10:00 30m\n~~~');
@@ -669,5 +669,47 @@ test('replan writer rolls back if selected timer starts during the note write',a
  assert.equal(live.start,'09:00');assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
  assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),otherBefore);
  assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
+
+
+// The clock is fixed in the bundle; no elapsed work is fabricated by the
+// fixture's record callback. The prospective caller itself uses real source
+// code, and commits through the actual bundled DailyBlocks implementation.
+async function sequenceSplitFixture(time){
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date,now=+new Date('2099-11-06T'+time);
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ const vault=dailyVault(p,'@Studio = 1h\n+09:00 1h (1h) <!-- tempvs-tasks: seq [[A.md#^a|A]]=600s [[B.md#^b|B]]=600s --> <!-- tempvs-allocation:slot-sequence-fixture -->');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ p.record=()=>{};
+ const live=p.state.sessions.find(s=>s.id==='sequence-fixture');
+ assert.ok(live);assert.equal(live.continuous,true);
+ Object.assign(live,{actualSeconds:700,actualSource:'timer',sequenceState:{paths:['A.md#^a','B.md#^b'],credited:[600,100],index:1,hold:true}});
+ return {p,vault,live};
+}
+test('prospective member edit preserves measured sequence through actual daily commit',async()=>{
+ const {p,vault,live}=await sequenceSplitFixture('09:20:00');
+ const id=live.noteBlockId,source=p.daily.bindings[id].source;
+ const snapshot=JSON.parse(JSON.stringify(live.sequenceState));
+ await editProspectiveMembers(p.daily,id,source,live.id,+new Date('2099-11-06T09:30:00'),+new Date('2099-11-06T10:00:00'),draft=>{
+  draft.members=[{path:'C.md#^c',label:'C',seconds:600}];
+ });
+ const first=p.state.sessions.find(s=>s.id===live.id),second=p.state.sessions.find(s=>s.start==='09:30');
+ assert.equal(first.end,'09:30');assert.equal(first.actualSeconds,700);
+ assert.deepEqual(JSON.parse(JSON.stringify(first.sequenceState)),snapshot);
+ assert.equal(second.actualSeconds,0);assert.equal(second.sequenceState,undefined);
+ assert.equal(second.members[0].path,'C.md#^c');
+ assert.match(vault.text(),/C.md#\^c/);
+ assert.equal(p.state.history.length,2);
+ assert.ok(!p.state.syncDeleted.sessions.includes(live.id));assert.ok(!p.state.syncDeleted.history.includes(live.id));
+ await p.onunload();
+});
+test('unrepresentable historical sequence split restores daily, binding and measured record',async()=>{
+ const {p,vault,live}=await sequenceSplitFixture('09:40:00');
+ const id=live.noteBlockId,source=p.daily.bindings[id].source,original=vault.text(),before=JSON.parse(JSON.stringify(p.state));
+ await assert.rejects(p.daily.splitSession(live.id,'09:30',source),/non può preservare esattamente/);
+ assert.equal(vault.text(),original);assert.equal(p.daily.bindings[id].source,source);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state)),before);
  await p.onunload();
 });
