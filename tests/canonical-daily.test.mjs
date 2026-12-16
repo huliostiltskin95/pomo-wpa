@@ -104,3 +104,20 @@ test('Q09 seconds syntax is confined to single session rows and counts integer s
   assert.throws(()=>formatCanonicalRow({minutes:0.025,cycleMinutes:0.025,start:'00:00'},opts),/secondi interi/);
  }
 });
+
+test('D006 new planner rows write prefix clocks and retain duration, cycle, aliases and midnight',()=>{
+ const rows=[
+  ['+ 1h (40m) +23:30','+23:30 1h (40m)'],
+  ['+ 30m +25:00 [[Nota#II|Titolo +11:00 📚]]','+25:00 30m [[Nota#II|Titolo +11:00 📚]]'],
+  ['+ 1650s (1650s) +09:00 [[Nota]]','+09:00 1650s (1650s) [[Nota]]'],
+  ['+09:00 30m [[Nota|+11:00]]','+09:00 30m [[Nota|+11:00]]'],
+  ['+ 30m [[Nota|+11:00]]','+ 30m [[Nota|+11:00]]']
+ ];
+ for(const [input,expected] of rows){
+  const written=canonicalPlannerRows(input,'Studio',areas);
+  assert.equal(written,expected);
+  assert.deepEqual(parseAreaRegister('@Studio = 5h\n'+written,areas),parseAreaRegister('@Studio = 5h\n'+input,areas));
+ }
+ const historical='@Studio = 5h\n+ 1h (40m) +23:30';
+ assert.deepEqual(parseAreaRegister(historical,areas).slots.map(s=>[s.start,s.dayOffset,s.minutes]),[['23:30',0,40],['00:10',1,20]]);
+});
