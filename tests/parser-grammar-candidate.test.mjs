@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {canonicalRow,canonicalSlots,formatCanonicalRow} from '../obsidian/canonical-daily.js';
+import {parseAreaRegister} from '../obsidian/area-register.js';
+import {parseTask,startsFor} from '../obsidian/task-syntax.js';
+const areas=[{id:'study',name:'Studio'}];
+const daily=(row,candidate=true)=>parseAreaRegister('@Studio = 5h\n'+row,areas,undefined,{candidate});
+const durations=slots=>slots.map(s=>s.minutes);
+test('D004 candidate: gross duration and residual independent of linked notes',()=>{
+ for(const [row,want] of [
+  ['+ 2h',[30,30,30,30]],['+ 2h [[Nota]]',[30,30,30,30]],
+  ['+ 2h (40m) [[Nota]]',[40,40,40]],['+ 1h (1h) [[Nota]]',[60]],
+  ['+23:30 1h30m (40m) [[Nota#I|Titolo]]',[40,40,10]]
+ ]){
+  const result=daily(row);
+  assert.deepEqual(durations(result.slots),want);
+  assert.equal(result.budgets[0].assigned,want.reduce((a,b)=>a+b,0)*60);
+  assert.ok(result.slots.every(s=>s.planned&&!s.completed));
+  if(row.includes('[['))assert.ok(result.slots.every(s=>s.linkedNotes.length===1));
+ }
+ const result=daily('+23:30 1h30m (40m) [[Nota#I|Titolo]]');
+ assert.deepEqual(result.slots.map(s=>[s.start,s.dayOffset]),[['23:30',0],['00:10',1],['00:50',1]]);
+ assert.deepEqual(result.slots[2].linkedNotes,[{path:'Nota#I',label:'Titolo'}]);
+ assert.deepEqual(durations(daily('+ 2h [[Nota]]',false).slots),[120]);
+});
+test('D006 candidate: alternate token order without changing literal links',()=>{
+ const a=canonicalRow('+09:00 2h (40m) [[Nota +18:00 (test)|Titolo 1h]]',{candidate:true});
+ const b=canonicalRow('+ 2H [[Nota +18:00 (test)|Titolo 1h]] +09:00 (40M)',{candidate:true});
+ assert.deepEqual(a,b);
+ for(const row of ['+09:00 2h +10:00','+ 2h 30m','+ 2h (30m) (40m)','+25:75 2h','+47:30 1h','+ 1h [[broken','+ 0m','+ 1h60m','+ 1h junk']){
+  assert.throws(()=>canonicalRow(row,{candidate:true}),undefined,row);
+ }
+});
+test('D009 candidate: historical completed and individually identified rows stay unchanged',()=>{
+ for(const row of [
+  '+09:00 1h (1h) done=3599s [[A|Alias]] <!-- tempvs-allocation:slot-history -->',
+  '+09:00 1h [[A]] <!-- tempvs-allocation:slot-history -->',
+  '+09:00 1h [[A]] <!-- tempvs-start:12345 -->'
+ ]){
+  assert.deepEqual(daily(row),daily(row,false));
+ }
+ assert.throws(()=>daily('+09:00 1h done=3599s [[A]]'),/sessione conclusa/);
+ const written=formatCanonicalRow({minutes:60,cycleMinutes:60,linkedNotes:[{path:'A'}],start:'09:00',id:'slot-history'});
+ assert.deepEqual(daily(written),daily(written,false));
+});
+test('D005 candidate: abbreviated estimates are explicit slot vectors, legacy task unchanged',()=>{
+ for(const [token,want] of [['2h',[30,30,30,30]],['1h30m',[30,30,30]],['30m',[30]],['40m',[30,10]],['3m!',[3]]]){
+  const t=parseTask('- [ ] Lettura ⌚️'+token+' @Studio',{candidate:true});
+  assert.equal(t.error,undefined);
+  assert.deepEqual(t.slotMinutes,want);
+  assert.equal(t.totalMinutes,want.reduce((a,b)=>a+b,0));
+  assert.equal(t.count,want.length);
+  assert.equal(t.area,'Studio');
+  assert.equal(Boolean(t.noBreak),token.endsWith('!'));
+ }
+ const line='- [ ] Routine ⌚️2x40m=15m! +15:00 +18:00 @Studio 🆔 a ⛔ b';
+ assert.deepEqual(parseTask(line,{candidate:true}),parseTask(line));
+ assert.ok(parseTask('- [ ] Lettura ⌚️40m').error);
+ for(const token of ['0m','1h60m','25h','40m!','40m=15m','40m +12:00 +13:00 +14:00']){
+  assert.ok(parseTask('- [ ] Lettura ⌚️'+token,{candidate:true}).error,token);
+ }
+});
+test('D005 candidate: starts from cumulative gross slots and supports explicit starts',()=>{
+ const t=parseTask('- [ ] Lettura ⌚️1h10m +23:30',{candidate:true});
+ assert.deepEqual(t.slotMinutes,[30,30,10]);
+ assert.deepEqual(startsFor(t,'2026-12-16').map(s=>[s.date,s.start]),[
+  ['2026-12-16','23:30'],['2026-12-17','00:00'],['2026-12-17','00:30']]);
+ const explicit=parseTask('- [ ] Lettura ⌚️40m +15:00 +18:00',{candidate:true});
+ assert.deepEqual(startsFor(explicit,'2026-12-16').map(s=>s.start),['15:00','18:00']);
+});
