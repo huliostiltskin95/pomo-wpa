@@ -654,3 +654,20 @@ test('legacy register split writer keeps the original slot ID and unrelated live
  assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
  await p.onunload();
 });
+
+
+test('replan writer rolls back if selected timer starts during the note write',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 30m [[A]]\n+10:00 30m [[B]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
+ const id=first.noteBlockId,source=p.daily.bindings[id].source,original=vault.text(),otherBefore=JSON.parse(JSON.stringify(other));
+ const process=p.app.vault.process;let writing=true;
+ p.app.vault.process=async(...args)=>{await process(...args);if(writing){writing=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});}};
+ await assert.rejects(replanSession(p.daily,id,source,first.id,{start:new Date('2099-11-06T09:15:00')}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
+ assert.equal(vault.text(),original);assert.equal(p.daily.bindings[id].source,source);
+ const live=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(live.start,'09:00');assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),otherBefore);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
