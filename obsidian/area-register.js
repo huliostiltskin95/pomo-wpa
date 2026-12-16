@@ -4,7 +4,7 @@ import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syn
 import {DEFAULTS,sourceDiagnostic} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
-import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily} from './canonical-daily.js';
+import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily, canonicalRowTokens} from './canonical-daily.js';
 import {isCompactAreaRow,compactAreaSlots} from './compact-area.js';
 
 const quantity='(\\d+(?:[.,]\\d+)?)([hms]?)';
@@ -191,7 +191,17 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
    const incomplete=headingRow?/^@[^@=+\[\]]+\s*=\s*$/.test(line):
     Boolean(budget)&&/^\+(?:[0-4]|(?:[0-3]\d|4[0-7])(?::(?:[0-5]\d?)?)?)?$/.test(line);
    const from=Math.max(0,raw.search(/\S/)),to=raw.trimEnd().length;
+   // Narrow the editor highlight only for an unambiguous canonical clock
+   // error. Keep the primary diagnostic range and strict API unchanged.
+   const badClocks=error.message==='Orario non valido: usa HH:MM (00:00–47:59).'
+    ?canonicalRowTokens(raw).tokens.filter(t=>{
+     if(t.kind!=='time'||!/^\+\d\d:\d\d$/.test(t.value))return false;
+     const [h,m]=t.value.slice(1).split(':').map(Number);
+     return h>47||m>59;
+    }):[];
+   const focus=badClocks.length===1?sourceDiagnostic(code,error.message,index+1,lineOffset,badClocks[0].from,badClocks[0].to):null;
    diagnostics.push({...sourceDiagnostic(code,error.message,index+1,lineOffset,from,to),
+    ...(focus?{focusSpan:focus.span,focusColumn:focus.column}:{}),
     status:incomplete?'incomplete':'invalid',
     remedy:headingRow?'Controlla l’area configurata e usa @Area = 5h.':!budget?'Inserisci prima @Area = DURATA.':error.message});
    if(headingRow){budget=null;invalidHeading=true;}
