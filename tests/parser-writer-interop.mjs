@@ -88,3 +88,49 @@ test('D009 actual candidate allocation writer is readable by 1.2.0 and candidate
   assert.equal(api.retrospectiveTotals(state,()=> 'daily.md',p=>p).size,0);
  }
 });
+
+
+test('D009 actual heading writer across midnight preserves portions and slot identities in both checkouts',async()=>{
+ const source='@Studio = 1h\n+23:30 1h [[Routine#Mattina|Alias]]';
+ const state=candidate.normalizeArchive({sessions:[]});let n=0;
+ const plan=candidate.prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,now:new Date(date+'T08:00:00'),id:()=> 'heading-interop-'+(++n)});
+ assert.deepEqual(plan.records.map(r=>r.minutes),[30,30]);
+ const {materializeHeadings}=await import('../obsidian/heading-associations.js');
+ const {fileTasks}=await import('../obsidian/task-syntax.js');
+ const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b\n# Sera\n- [ ] C ⌚️1x5m ^c'};
+ const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
+ let identified=0;
+ const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified++;return t;}};
+ const daily={plugin:{app:{vault},taskSync,state},readMarkdown:async f=>f.text};
+ const written=await materializeHeadings(daily,plan,{file:{path:date+'.md'}});
+ assert.equal(identified,2);
+ assert.equal(written.split('\n').length,3);
+ const ids=plan.records.map(r=>r.sessionId);
+ const snapshot=s=>s.history.map(r=>{
+  const session=s.sessions.find(x=>x.id===r.sessionId);
+  assert.ok(session);
+  assert.ok(!s.syncDeleted.history?.includes(r.sessionId));
+  assert.ok(!s.syncDeleted.sessions?.includes(r.sessionId));
+  return {id:r.sessionId,start:r.start,date:r.date,minutes:r.minutes,links:r.linkedNotes,
+   members:r.members.map(m=>[m.path,m.seconds,m.portion]),continuous:r.continuous,
+   planned:r.planned,completed:r.completed,timerStartedAt:session.timerStartedAt,timerEndsAt:session.timerEndsAt};
+ });
+ const expected=snapshot(replay(candidate,written));
+ assert.deepEqual(expected.map(r=>r.id),ids);
+ assert.deepEqual(expected.map(r=>r.minutes),[30,30]);
+ assert.deepEqual(expected.map(r=>r.start),['23:30','00:00']);
+ assert.deepEqual(expected.map(r=>r.date),[date,'2090-10-11']);
+ assert.deepEqual(expected.map(r=>r.members),[
+  [['Routine.md#^a',1500,true]],[['Routine.md#^a',300,true],['Routine.md#^b',900,true]]]);
+ assert.ok(expected.every(r=>r.planned&&!r.completed&&r.continuous&&r.links[0].label==='Alias'));
+ for(const api of [old,candidate]){
+  const rebuilt=replay(api,written);
+  assert.deepEqual(snapshot(rebuilt),expected);
+  assert.deepEqual(snapshot(replay(api,written,rebuilt)),expected);
+  assert.equal(api.retrospectiveTotals(rebuilt,()=> 'daily.md',p=>p).size,0);
+  const rewritten='@Studio = 1h\n'+rebuilt.history.map(r=>api.canonicalSessionLine(r,rebuilt.sessions.find(s=>s.id===r.sessionId),date)).join('\n');
+  const other=api===old?candidate:old;
+  assert.deepEqual(snapshot(replay(other,rewritten)),expected);
+  assert.deepEqual(snapshot(replay(other,rewritten,rebuilt)),expected);
+ }
+});
