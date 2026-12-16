@@ -132,7 +132,14 @@ function suggestion(line){
 // or clock, never touch recorded/identified rows, and never write Markdown.
 export function canonicalSpacingSuggestion(raw,{candidate=false}={}){
  if(/<!--|\bdone\b/i.test(raw))return null;
- const match=/^([ \t]*\+\d\d:\d\d)(\d+(?:h(?:\d+m)?|[ms]))(?=\s|$)/i.exec(raw);
+ // A single missing separator at a known canonical token boundary.
+ // Keep the original text, including indentation and wikilink spelling.
+ const patterns=[
+  /^([ \t]*\+\d\d:\d\d)(\d+(?:h(?:\d+m)?|[ms]))(?=\s|$)/i,
+  /^([ \t]*\+(?:\d\d:\d\d)?[ \t]+\d+(?:h(?:\d+m)?|[ms]))(?=\(|\[\[)/i,
+  /^([ \t]*\+(?:\d\d:\d\d)?[ \t]+\d+(?:h(?:\d+m)?|[ms])[ \t]+\(\d+(?:h(?:\d+m)?|[ms])\))(?=\[\[)/i
+ ];
+ const match=patterns.map(pattern=>pattern.exec(raw)).find(Boolean);
  if(!match)return null;
  const at=match[1].length;
  const replacement=raw.slice(0,at)+' '+raw.slice(at);
