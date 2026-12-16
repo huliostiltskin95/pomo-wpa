@@ -160,7 +160,18 @@ try {
   if(!await taskPanel.locator('details').evaluate(el=>el.open))await taskPanel.locator('summary').click();
   await taskPanel.getByRole('button',{name:'Pianifica task',exact:true}).click();
   await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).click();
-  await page.waitForFunction(()=>plugin.state.history.some(r=>r.registerDay==='2099-11-05'&&r.start==='18:00'&&r.minutes===10));
+  try{
+    await page.waitForFunction(()=>plugin.state.history.some(r=>r.registerDay==='2099-11-05'&&r.start==='18:00'&&r.minutes===10),undefined,{timeout:6000});
+  }catch(error){
+    console.log('Isolated task dialog failure context:',JSON.stringify(await page.evaluate(()=>({
+      notices:window.notices.slice(-12),clock:new Date().toISOString(),task:candidateNote.text,daily:candidateDaily.text,
+      rows:plugin.state.history.filter(r=>r.registerDay==='2099-11-05'),
+      sessions:plugin.state.sessions.filter(s=>s.date==='2099-11-05'),
+      taskStats:plugin.taskSync.stats(plugin.taskSync.index(candidateNote.path,candidateNote.text)[0]),
+      button:[...document.querySelectorAll('button')].find(b=>b.textContent==='Avvia timer adesso')?.outerHTML
+    }))));
+    throw error;
+  }
   await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).waitFor({state:'detached'});
   assert.deepEqual(await page.evaluate(()=>{
     const r=plugin.state.history.find(r=>r.registerDay==='2099-11-05'&&r.start==='18:00');
