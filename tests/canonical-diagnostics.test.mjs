@@ -147,3 +147,38 @@ test('canonical whitespace suggestions are local, explicit and validated under t
  assert.ok(canonicalSpacingSuggestion('+09:001h (30m) [[Nota]]',{candidate:true}));
  assert.equal(diagnoseCanonicalRegister('@Inesistente = 1h\n+09:0030m',areas)[0].suggestion,undefined);
 });
+
+import {budgetCompletion} from '../obsidian/syntax-editor.js';
+
+test('canonical budget completion is scoped, explicit and uses physical UTF-16 ranges',()=>{
+ const text='# 📚\r\n~~~TEMPVS\r\n@Stu\r\n~~~';
+ const pos=text.indexOf('@Stu')+4;
+ const completion=budgetCompletion(text,pos,areas);
+ assert.equal(text.slice(completion.from,completion.to),'Stu');
+ assert.deepEqual(completion.options.map(o=>[o.label,o.apply]),[['Studio','Studio = ']]);
+ const partial=text.slice(0,completion.from)+completion.options[0].apply+text.slice(completion.to);
+ assert.throws(()=>parseAreaRegister(physicalDailyBlocks(partial)[0].source,areas));
+ const amount=partial.replace(' = ',' = 30');
+ const at=amount.indexOf('30')+2;
+ const units=budgetCompletion(amount,at,areas);
+ assert.deepEqual(units.options.map(o=>o.label),['30m']);
+ const fixed=amount.slice(0,units.from)+units.options[0].label+amount.slice(units.to);
+ assert.equal(parseAreaRegister(physicalDailyBlocks(fixed)[0].source,areas).budgets[0].seconds,1800);
+ const configured=[...areas,{id:'x',name:'Studio avanzato'}];
+ const two='~~~TEMPVS\n@Studio = 1h\n@Stu\n~~~';
+ assert.deepEqual(budgetCompletion(two,two.lastIndexOf('@Stu')+4,configured).options.map(o=>o.label),['Studio avanzato']);
+});
+
+test('budget completion avoids legacy, scoped, nested, duplicate and trailing source edits',()=>{
+ for(const source of [
+  '@Stu',
+  '~~~TEMPVS @Studio = 1h\n@Stu\n~~~',
+  '~~~~text\n~~~TEMPVS\n@Stu\n~~~\n~~~~',
+  '~~~TEMPVS\nStudio @1h\n@Stu\n~~~',
+  '~~~TEMPVS\n@Studio = 1h\n@Stu\n~~~',
+  '~~~TEMPVS\n@Stu = 1h\n~~~',
+  '~~~TEMPVS\n@Stu\n~~~\n~~~TEMPVS\n@Personale = 1h\n~~~'
+ ]){
+  assert.equal(budgetCompletion(source,source.lastIndexOf('@Stu')+4,areas),null,source);
+ }
+});
