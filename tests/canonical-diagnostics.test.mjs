@@ -107,3 +107,21 @@ test('canonical lexical recognition is not validation and leaves legacy and inco
   ['punctuation','-'],['count','2-3'],['time','+18:00']
  ]);
 });
+
+test('invalid canonical clock focus maps to exact physical source without changing primary range',()=>{
+ const source='@Studio = 1h\r\n  + 30m +09:60 [[📚#I|Titolo]]';
+ const [d]=diagnoseCanonicalRegister(source,areas);
+ assert.equal(d.column,3);
+ assert.equal(d.focusColumn,9);
+ assert.equal(source.slice(d.span.start,d.span.end),'+ 30m +09:60 [[📚#I|Titolo]]');
+ assert.equal(source.slice(d.focusSpan.start,d.focusSpan.end),'+09:60');
+ assert.throws(()=>parseAreaRegister(source,areas),/Riga 2: Orario non valido/);
+ const markdown='# Nota 📚\r\n~~~TEMPVS\r\n'+source+'\r\n~~~';
+ const [block]=physicalDailyBlocks(markdown,true);
+ const [span]=editorDiagnosticSpans(block,areas);
+ assert.equal(markdown.slice(span.focusFrom,span.focusTo),'+09:60');
+ const [duplicate]=diagnoseCanonicalRegister('@Studio = 1h\n+99:00 30m +09:60',areas);
+ assert.equal(duplicate.focusSpan,undefined);
+ const [prefix]=diagnoseCanonicalRegister('@Studio = 1h\n+09:',areas);
+ assert.equal(prefix.focusSpan,undefined);
+});
