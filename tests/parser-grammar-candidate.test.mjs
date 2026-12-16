@@ -286,3 +286,21 @@ test('heading assignments respect Tasks dates on each effective day across midni
   const explicit='- [ ] Routine ⌚️2x30m=15m! +15:00 +18:00 @Studio';
   assert.deepEqual(parseTask(explicit,{candidate:true}),parseTask(explicit));
  });
+
+
+test('Q08 residual is exact registered gross minus existing reservations, never measured focus',()=>{
+ const task={slotMinutes:[30,10],count:2,minutes:30};
+ const partial={registerBlock:'daily',completed:true,completedSeconds:750,done:true,grossMinutes:30,minutes:12.5,linkedNotes:[{path:'A.md#^a'}],actualSeconds:600};
+ const reservation={registerBlock:'daily',planned:true,grossMinutes:10,minutes:10,linkedNotes:[{path:'A.md#^a'}]};
+ assert.deepEqual(remainingTaskSlots(task,[partial]),[27.5]);
+ assert.deepEqual(remainingTaskSlots(task,[partial,reservation]),[17.5]);
+ const exact={...reservation,grossMinutes:27.5,minutes:27.5};
+ assert.deepEqual(remainingTaskSlots(task,[partial,exact]),[]);
+ for(const row of [{...partial,completedSeconds:749},{...partial,legacy:true},{...partial,linkedNotes:[{},{}]},
+   {...partial,linkedNotes:[],members:[{},{}]},{...partial,linkedNotes:[],members:[{}],cycleAttributions:[]},
+   {...partial,completed:false,planned:true}, {...partial,registerBlock:undefined}]){
+  assert.throws(()=>remainingTaskSlots(task,[row]),/non corrispondono/);
+ }
+ assert.throws(()=>remainingTaskSlots(task,[partial,{...reservation,grossMinutes:30,minutes:30}]),/non corrispondono/);
+ assert.equal(taskSlotMinutes({...task,slotMinutes:[27.5]},0)*60,1650);
+});
