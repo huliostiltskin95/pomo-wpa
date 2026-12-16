@@ -186,7 +186,7 @@ test('budget completion avoids legacy, scoped, nested, duplicate and trailing so
 import {canonicalTextPreview} from '../obsidian/daily-summary.js';
 
 test('canonical text preview returns exact ordinary-reader totals and never partial invalid groups',()=>{
- const source='@Studio = 2h\r\n+23:30 1h30m (40m)\r\n+ 30m done=1799s [[📚#I|Titolo]]';
+ const source='@Studio = 2h\r\n+23:30 1h30m (40m)\r\n+09:00 30m done=1799s [[📚#I|Titolo]]';
  const result=canonicalTextPreview(source,areas);
  assert.deepEqual(result.diagnostics,[]);
  const [g]=result.groups;
