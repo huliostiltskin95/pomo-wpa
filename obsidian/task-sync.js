@@ -159,6 +159,12 @@ export class TaskSync {
  }
  // The task-specific transform is the only route that appends ordinary
  // task links; writeAllocations keeps its generic area-only guard.
+ assertRegisterTaskSource(text){
+  const blocks=findDailyBlocks(text,true);
+  if(blocks.length!==findDailyBlocks(text).length||blocks.length>1)throw Error('Controlla i blocchi TEMPVS della daily.');
+  const source=blocks[0]?.source;
+  if(source?.trim()&&!isRegister(source,this.plugin.config.areas))throw Error('L’avvio preciso di una task richiede un blocco giornaliero per aree. La daily storica non viene convertita.');
+ }
  appendTaskRequests(text,requests,task,source){
   if(source?.trim()&&!isRegister(source,this.plugin.config.areas)&&requests.length){
    if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
@@ -188,6 +194,9 @@ export class TaskSync {
   const remaining=task=>task.slotMinutes?(additional?task.slotMinutes:remainingTaskSlots(task,task.id?this.stats(task).rows:[])):null;
   const available=remaining(current);
   if(available&&count>available.length)throw Error('Numero di sessioni superiore a quelle residue. Per altro lavoro scegli sessioni aggiuntive.');
+  const requiresRegister=offsetMs!==undefined||Boolean(current.slotMinutes)||Boolean(current.noBreak);
+  // Q10: reject a historical source or template before assigning a task ID.
+  if(requiresRegister)this.assertRegisterTaskSource(await this.daily.allocationDraft(day));
   const task=await this.identify(current);
   const selected=remaining(task);
   if(JSON.stringify(selected)!==JSON.stringify(available))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
@@ -195,6 +204,7 @@ export class TaskSync {
   const requests=startsFor(selection,day).map((s,i)=>({id:'slot-'+makeId(),date:day,area,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day,note:taskNote(task),...(offsetMs!==undefined?{offsetMs}:{})}));
   const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
   await this.daily.writeAllocations([{date:day,area}],false,text=>{
+   if(requiresRegister)this.assertRegisterTaskSource(text);
    const block=findDailyBlocks(text)[0];
    if(binding&&(binding.source??'')!==(block?.source??''))throw Error('La daily è cambiata. Attendi la sincronizzazione.');
    if(JSON.stringify(remaining(task))!==JSON.stringify(selected))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
