@@ -248,7 +248,7 @@ export class DailyBlocks {
    else lines.splice(entry.index,1);
    const source=lines.join('\n');
    const plan=prepareDailyPlan({source,date:entry.date,blockId,state:this.plugin.state,previousSource:context.block.source,
-    protectedBlockIds:this.protectedBlocks(blockId)});
+    protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true});
    await this.commit({...context,...plan,originalSource:context.block.source,preserveSource:true});
    this.plugin.refresh?.(true);
   });
