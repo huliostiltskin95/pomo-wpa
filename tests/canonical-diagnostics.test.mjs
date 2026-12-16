@@ -125,3 +125,25 @@ test('invalid canonical clock focus maps to exact physical source without changi
  const [prefix]=diagnoseCanonicalRegister('@Studio = 1h\n+09:',areas);
  assert.equal(prefix.focusSpan,undefined);
 });
+
+import {canonicalSpacingSuggestion} from '../obsidian/area-register.js';
+
+test('canonical whitespace suggestions are local, explicit and validated under the same profile',()=>{
+ const raw='  +09:0030m [[📚#I|Titolo]]';
+ const source='@Studio = 1h\r\n'+raw;
+ const [d]=diagnoseCanonicalRegister(source,areas);
+ const patch=d.suggestion;
+ assert.equal(patch.kind,'insert-space');
+ assert.equal(patch.from,patch.to);
+ assert.equal(patch.replacement,'  +09:00 30m [[📚#I|Titolo]]');
+ const fixed=source.slice(0,patch.from)+patch.insert+source.slice(patch.to);
+ assert.equal(fixed,'@Studio = 1h\r\n'+patch.replacement);
+ assert.equal(parseAreaRegister(fixed,areas).slots[0].minutes,30);
+ assert.throws(()=>parseAreaRegister(source,areas),/Riga 2/);
+ for(const row of ['+99:0030m','+09:000m','+09:0030m done','+09:0030m <!-- tempvs-allocation:slot-x -->','+09:0030m (30m) +10:00','+09:0030m [[Nota']){
+  assert.equal(canonicalSpacingSuggestion(row),null,row);
+ }
+ assert.equal(canonicalSpacingSuggestion('+09:001h (30m) [[Nota]]'),null);
+ assert.ok(canonicalSpacingSuggestion('+09:001h (30m) [[Nota]]',{candidate:true}));
+ assert.equal(diagnoseCanonicalRegister('@Inesistente = 1h\n+09:0030m',areas)[0].suggestion,undefined);
+});
