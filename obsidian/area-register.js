@@ -165,7 +165,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false){
    // Metadata and completed rows retain their historical interpretation. No fallback on errors.
    const historical=Boolean(completion||precision||/<!-- tempvs-(?:allocation|tasks):/.test(raw));
    const parsed=canonicalRow(planning,{candidate:candidate&&!historical});
-   if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
+   if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||parsed.start*60000+Math.round(parsed.minutes*60)*1000+offsetMs>2880*60000))throw Error('Precisione temporale non valida.');
    const linkedNotes=parsed.linkedNotes||[];
    const cycles=canonicalSlots(parsed);
    if(completion&&cycles.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
@@ -173,10 +173,10 @@ function parseCanonicalAreaRegister(source,areas,candidate=false){
 
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
-    splitCredit(cycles[0].minutes*60,meta.members);
+    splitCredit(Math.round(cycles[0].minutes*60),meta.members);
    }
-   for(const cycle of cycles){const slot={...cycle,...meta,offset:offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
-   budget.assigned+=parsed.minutes*60;
+   for(const cycle of cycles){const slot={...cycle,...meta,offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
+   budget.assigned+=Math.round(parsed.minutes*60);
   }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
  }
  return {budgets,slots,warnings};
