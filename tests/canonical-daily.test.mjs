@@ -54,7 +54,11 @@ test('canonical write-back preserves gross duration and next-day offsets',()=>{
 test('allocation writer uses an existing canonical area section',()=>{
  const original='~~~tempus\n@Studio = 5h\n@Lavoro = 0h\n~~~\n';
  const next=appendUnifiedAllocation(original,{area:'Studio',minutes:60,start:'09:00',note:{path:'Ovidio'}},areas);
- assert.match(next,/\+09:00 1h\n@Lavoro/);
+ assert.match(next,/\+09:00 30m \[\[Ovidio\]\]\n\+09:30 30m \[\[Ovidio\]\]\n@Lavoro/);
+ const written=parseAreaRegister(next.split('~~~tempus\n')[1].split('\n~~~')[0],areas);
+ assert.deepEqual(written.slots.map(s=>[s.start,s.minutes,s.linkedNotes[0].path]),[['09:00',30,'Ovidio'],['09:30',30,'Ovidio']]);
+ assert.equal(written.budgets[0].assigned,3600);
+ assert.equal(written.budgets[1].assigned,0);
  assert.throws(()=>appendUnifiedAllocation(original,{area:'Personale',minutes:30},areas),/già presente/);
  const planned=canonicalPlannerRows('09:00 2x40m','Studio',areas);
  const {slots}=parseAreaRegister('@Studio = 5h\n'+planned,areas);
