@@ -68,3 +68,31 @@ test('D005 candidate: starts from cumulative gross slots and supports explicit s
  const explicit=parseTask('- [ ] Lettura ⌚️40m +15:00 +18:00',{candidate:true});
  assert.deepEqual(startsFor(explicit,'2026-12-16').map(s=>s.start),['15:00','18:00']);
 });
+
+import {normalizeArchive} from '../core/tempo-simple.js';
+import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
+test('D009 candidate planning: future blocks may resegment, live timers must not',()=>{
+ const source='@Studio = 1h\n+09:00 1h [[A]]',date='2090-10-10',blockId='candidate-gate';
+ let n=0;
+ const state=normalizeArchive({sessions:[]});
+ const plan=(candidateGrammar,now='08:00:00')=>prepareDailyPlan({source,date,blockId,state,previousSource:source,candidateGrammar,now:new Date(date+'T'+now),id:()=> 'grammar-'+(++n)});
+ applyDailyPlan(state,plan(false));
+ assert.equal(state.sessions.length,1);
+ const live=state.sessions[0];
+ Object.assign(live,{actualSeconds:420,paused:true});
+ const before=JSON.stringify(state);
+ assert.throws(()=>plan(true,'09:10:00'),/sessione TEMPVS è in corso/);
+ assert.equal(JSON.stringify(state),before);
+ // The same old row is allowed to change cardinality only without measured work.
+ Object.assign(live,{actualSeconds:0,paused:false});
+ const proposal=plan(true);
+ assert.equal(proposal.records.length,2);
+ assert.equal(proposal.records.reduce((s,r)=>s+r.minutes,0),60);
+ assert.ok(proposal.records.every(r=>r.linkedNotes[0].path==='A'&&r.planned));
+ applyDailyPlan(state,proposal);
+ assert.equal(state.sessions.length,2);
+ assert.equal(state.history.reduce((s,r)=>s+r.minutes,0),60);
+ assert.ok(state.history.every(r=>r.planned&&!r.completed));
+ const replay=plan(true);
+ assert.deepEqual(replay.records.map(r=>r.sessionId),state.history.map(r=>r.sessionId));
+});
