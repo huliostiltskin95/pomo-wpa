@@ -693,6 +693,7 @@ export default class TempvsPlugin extends Plugin {
   async onload() {
     // Fail before loading data, registering listeners or writing Markdown.
     if(PILOT_PROFILE&&this.app.vault?.getName?.()!=='TEMPVS-PILOT'){
+      this.pilotBlocked=true;
       const message='TEMPVS beta: consentito soltanto nel vault di prova TEMPVS-PILOT.';
       new Notice(message,10000);throw Error(message);
     }
@@ -1192,6 +1193,7 @@ export default class TempvsPlugin extends Plugin {
     await this.daily.editTimedRows(new Map([[id,null]]));
   }
   async onunload() {
+    if(this.pilotBlocked)return;
     this.clockStopped=true;
     this.breakOverlay?.destroy();
     window.clearTimeout(this.calendarDebounce);

@@ -1,5 +1,5 @@
-import {PILOT_PROFILE} from './pilot-profile.js';
 // @ts-check
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
 import {canonicalMinutes} from './canonical-daily.js';
 
