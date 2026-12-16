@@ -87,8 +87,25 @@ export function replaceDailyBlock(markdown,block,source){
   for(const {part,body} of edits.sort((a,b)=>b.part.start-a.part.start))markdown=replaceDailyBlock(markdown,part,body);
   return markdown;
  }
- const newline=markdown.includes('\r\n')?'\r\n':'\n';
- return markdown.slice(0,block.start)+source.replace(/\r?\n/g,newline)+newline+markdown.slice(block.end);
+ const raw=markdown.slice(block.start,block.end);
+ const logical=source.replace(/\r\n/g,'\n');
+ // A no-op must be byte-identical, including an empty fence and mixed EOLs.
+ if(logical===block.source.replace(/\r\n/g,'\n'))return markdown;
+ // New lines inherit the physical block's own ending, not a remote line in
+ // the note. Keep the unchanged prefix/suffix of a closed block verbatim.
+ const newline=(raw.match(/\r?\n$/)||markdown.slice(0,block.start).match(/\r?\n$/))?.[0]||'\n';
+ const previous=raw.match(/[^\n]*\n|[^\n]+$/g)||[];
+ const next=logical.split('\n');
+ const text=line=>line.replace(/\r?\n$/,'');
+ let first=0,last=0;
+ if(!block.unclosed){
+  while(first<previous.length&&first<next.length&&text(previous[first])===next[first])first++;
+  while(last<previous.length-first&&last<next.length-first&&text(previous[previous.length-1-last])===next[next.length-1-last])last++;
+ }
+ const replacement=previous.slice(0,first).join('')+
+  next.slice(first,next.length-last).map(line=>line+newline).join('')+
+  (last?previous.slice(-last).join(''):'');
+ return markdown.slice(0,block.start)+replacement+markdown.slice(block.end);
 }
 export function parseDailySource(source,areas){
  blockIdentity(source);explicitDay(source);
