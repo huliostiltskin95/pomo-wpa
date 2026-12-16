@@ -48,9 +48,9 @@ export function parseRegister(source,areas){
  });
 }
 
-export function registerPlan({source,date,blockId,state,id,planningKey}){
+export function registerPlan({source,date,blockId,state,id,planningKey,candidateGrammar=false}){
  const areas=state.defaults.simple.areas;
- const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults):{slots:parseRegister(source,areas),budgets:[]};
+ const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults,{candidate:candidateGrammar}):{slots:parseRegister(source,areas),budgets:[]};
  let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
  const lines=source.split(/\r?\n/);
  const marked=new Map(),reserved=new Set();
