@@ -132,3 +132,52 @@ test('D009 baseline: completed shared row retains actual task credits, explicit 
  assert.equal(before.breakEnabled,false);
  applyDailyPlan(state,plan());assert.deepEqual(snapshot(),before);
 });
+
+ 
+// Active PWA simple planner, distinct from the dormant Agenda task parser.
+test('active PWA baseline: decimal durations, modifier order, explicit range residual and context limits',async()=>{
+ const {parseQuick}=await import('../core/tempo-simple.js');
+ const areas=[{id:'study',name:'Studio avanzato'}];
+ const a=parseQuick('Studio avanzato @1,5h +09:00 ~40m !5m',areas);
+ const b=parseQuick('studio avanzato @90m !5m ~40m +09:00',areas);
+ assert.deepEqual(a,b);
+ assert.deepEqual(a,[{area:'Studio avanzato',areaId:'study',minutes:90,start:'09:00',focusMinutes:40,customBreakMinutes:5}]);
+ assert.equal(parseQuick('Studio avanzato @20m',areas)[0].minutes,20);
+ assert.equal(parseQuick('Studio avanzato @1.5m',areas)[0].minutes,2);
+ const slots=parseQuick('Studio avanzato +23:45-01:10 -30m',areas);
+ assert.deepEqual(slots.map(r=>[r.start,r.dayOffset||0,r.minutes,r.unusedMinutes||0]),[['23:45',0,30,0],['00:15',1,30,25]]);
+ assert.throws(()=>parseQuick('Studio avanzato @1h30m',areas),/Riga 1/);
+ assert.throws(()=>parseQuick('Studio avanzato @1h +09:00\nStudio avanzato @1h +09:00 +10:00',areas),/Riga 2/);
+});
+test('D009 baseline: changing segmentation of a running canonical row can shorten the timer and drop paused state',()=>{
+ const date='2090-10-10', blockId='active-baseline',state=normalizeArchive({sessions:[]});let n=0;
+ const plan=(source,now)=>prepareDailyPlan({source,date,blockId,state,now:new Date(date+'T'+now),id:()=> 'active-'+(++n)});
+ const initial='@Studio = 1h\n+09:00 1h [[A]]';
+ applyDailyPlan(state,plan(initial,'08:00:00'));
+ const active=state.sessions[0],id=active.id;
+ active.actualSeconds=420;active.paused=true;
+ const unchanged=plan(initial,'09:10:00');
+ applyDailyPlan(state,unchanged);
+ assert.equal(state.sessions[0].id,id);
+ assert.equal(state.sessions[0].actualSeconds,420);
+ assert.equal(state.sessions[0].paused,true);
+ const split='@Studio = 1h\n+09:00 30m [[A]]\n+09:30 30m [[A]]';
+ const proposed=plan(split,'09:10:00');
+ assert.equal(state.sessions.length,1); // preparation is not a commit
+ applyDailyPlan(state,proposed);
+ assert.equal(state.sessions.length,2);
+ const first=state.sessions.find(s=>s.id===id);
+ assert.ok(first);assert.equal(first.actualSeconds,420);
+ assert.equal(first.end,'09:30');assert.equal(first.paused,undefined);
+ // Characterizes a baseline risk, not the desired new behavior.
+});
+test('DST baseline: Rome gap and fold are not distinguishable in clock-only PWA records',async()=>{
+ const {execFileSync}=await import('node:child_process');
+ const moduleUrl=new URL('../core/tempo-core.js',import.meta.url).href;
+ const script='import {dateTime,sessionBounds} from '+JSON.stringify(moduleUrl)+';'+
+ 'const gap=dateTime("2026-03-29","02:30");const fold=sessionBounds({date:"2026-10-25",start:"02:30",end:"02:30"});'+
+ 'console.log(JSON.stringify({gap:gap.toISOString(),fold:(fold.end-fold.start)/60000}));';
+ const r=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script],{env:{...process.env,TZ:'Europe/Rome'},encoding:'utf8'}));
+ assert.equal(r.gap,'2026-03-29T01:30:00.000Z'); // nonexistent 02:30 becomes 03:30 local
+ assert.equal(r.fold,1500); // identical clocks across the fold are read as next day
+});
