@@ -96,14 +96,18 @@ export async function materializeHeadings(daily,plan,context){
   pending.push({group,found});
  }
  // Validate all groups before identifying any task (which may write its ID).
+ const identifiedLines=new Map();
  for(const {group,found} of pending){
   const members=[];
   for(const t of found){
    // Refresh the text from disk; earlier ID writes must not invalidate later tasks.
    const file=p.app.vault.getAbstractFileByPath(t.path),current=await daily.readMarkdown(file);
-   const live=sync.index(t.path,current).find(n=>n.index===t.index&&(n.line===t.line||t.id===undefined&&n.id&&n.line.replace(/ \\^[\\w-]+$/,'')===t.line));
+   const key=t.path+'\0'+t.index;
+   const previous=identifiedLines.get(key);
+   const live=sync.index(t.path,current).find(n=>n.index===t.index&&(n.line===t.line||previous?.original===t.line&&previous.identified===n.line));
    if(!live)throw Error('Una task dell’heading è cambiata. Riapri la daily.');
    const identified=await sync.identify({...live,actionable:t.actionable});
+   identifiedLines.set(key,{original:t.line,identified:identified.line});
    members.push({...taskNote(identified),seconds:t.workSeconds});
   }
   const parts=headingMemberParts(group,members,p.state.defaults);
