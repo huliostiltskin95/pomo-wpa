@@ -14,6 +14,20 @@ export function timeToMinutes(value) {
   const [h, m] = value.split(":").map(Number);
   return h * 60 + m;
 }
+// Convert an already identified decimal duration token without imposing a
+// caller's rounding, range or cycle policy. Compound durations are a separate
+// grammar. Keep decimal comma and the existing h/min/m units.
+export function decimalDurationMinutes(value, unit) {
+  if(typeof value !== "string" || !/^\d+(?:[.,]\d+)?$/.test(value) ||
+     typeof unit !== "string" || !/^(?:h|min|m)$/i.test(unit)) return NaN;
+  return Number(value.replace(",", ".")) * (unit.toLowerCase() === "h" ? 60 : 1);
+}
+// A civil clock label, not a local Date: the caller keeps the day offset.
+export function clockFromMinutes(minutes) {
+  if(!Number.isSafeInteger(minutes) || minutes < 0) throw Error("Minuti orari non validi.");
+  const dayMinute = minutes % 1440;
+  return String(Math.floor(dayMinute / 60)).padStart(2, "0") + ":" + String(dayMinute % 60).padStart(2, "0");
+}
 export function dateTime(date, time) {
   const [y, mo, d] = date.split("-").map(Number), [h, mi] = time.split(":").map(Number);
   return new Date(y, mo - 1, d, h, mi, 0, 0);
