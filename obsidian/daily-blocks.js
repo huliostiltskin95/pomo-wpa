@@ -11,7 +11,7 @@ import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from '
 import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister,diagnoseCanonicalRegister} from './area-register.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
-import {DailyPlannerModal} from './daily-planner-modal.js';
+import {DailyPlannerModal,CanonicalPreviewModal} from './daily-planner-modal.js';
 import {intervalRow,splitRows,preserveSplitTimer,preserveSplitTimerParts} from './split-session.js';
 import {renderManualEstimates} from './manual-estimates.js';
 import {isLedger,isAutomaticLedger,updateAutomaticLedger} from './note-ledger.js';
@@ -1082,6 +1082,13 @@ class DailyBlock extends MarkdownRenderChild {
     if(binding&&!error&&!diagnostics.length){
      renderRegisterSummary(el,binding,records,this.controller.plugin.state.sessions,opened,openLink);
      for(const warning of binding.warnings||[])el.createEl('p',{cls:'tempvs-daily-warning',text:warning,attr:{role:'status'}});
+    }
+    if(isCanonicalDaily(this.source)){
+     const preview=el.createEl('button',{text:'Prova sintassi TEMPVS',attr:{type:'button'}});
+     preview.addEventListener('click',event=>{
+      event.preventDefault();event.stopPropagation();
+      new CanonicalPreviewModal(this.controller.plugin.app,this.source,()=>this.controller.plugin.state.defaults.simple.areas).open();
+     });
     }
     sourceRoot=el.createEl('details',{cls:'tempvs-register-source'});
     sourceRoot.open=Boolean(sourceOpen);
