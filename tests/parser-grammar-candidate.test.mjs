@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canonicalRow,canonicalSlots,formatCanonicalRow} from '../obsidian/canonical-daily.js';
 import {parseAreaRegister} from '../obsidian/area-register.js';
-import {parseTask,startsFor,fileTasks,taskGrossMinutes,taskSlotMinutes,taskTimingText,markTask} from '../obsidian/task-syntax.js';
+import {parseTask,startsFor,fileTasks,taskGrossMinutes,taskSlotMinutes,taskTimingText,markTask,remainingTaskSlots} from '../obsidian/task-syntax.js';
 import {taskWorkSeconds,taskUnitSeconds} from '../obsidian/shared-sessions.js';
 import {breakTaskCandidates} from '../obsidian/break-task-policy.js';
 const areas=[{id:'study',name:'Studio'}];
@@ -225,4 +225,16 @@ test('heading mixed pause capacity is evaluated for each ordered slot',()=>{
   [['A.md#^a',900,true,true],['B.md#^b',600,false,true]],[['B.md#^b',900,false,true]]]);
  assert.throws(()=>headingMemberParts(rows,[a,{...b,seconds:1501}],{}),/Capacità insufficiente/);
  assert.throws(()=>headingMemberParts(rows.map(r=>({...r,pauseMode:'on'})),[a,b],{}),/Capacità insufficiente/);
+});
+
+ test('candidate residual slots distinguish whole scheduled or completed slots from shared credit',()=>{
+ const task={slotMinutes:[30,10],count:2,minutes:30};
+ assert.deepEqual(remainingTaskSlots(task,[]),[30,10]);
+ for(const done of [false,true])assert.deepEqual(remainingTaskSlots(task,[{minutes:30,grossMinutes:30,done}]),[10]);
+ assert.deepEqual(remainingTaskSlots(task,[{minutes:10,grossMinutes:10}]),[30]);
+ assert.deepEqual(remainingTaskSlots(task,[{minutes:30},{minutes:10}]),[]);
+ assert.throws(()=>remainingTaskSlots(task,[{minutes:10,grossMinutes:30}]),/non corrispondono/);
+ assert.throws(()=>remainingTaskSlots(task,[{minutes:30,members:[{},{}]}]),/non corrispondono/);
+ assert.throws(()=>remainingTaskSlots(task,[{minutes:30},{minutes:30}]),/non corrispondono/);
+ assert.equal(remainingTaskSlots({count:2,minutes:30},[]),null);
 });
