@@ -3,7 +3,7 @@ import {chooseSession} from './shared-ui.js';
 import {EditorSuggest,Modal,Notice} from 'obsidian';
 import {localDateString,formatTime} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
-import {suggestRange,suggestionTokens,taskNote,taskTarget,startsFor,taskSlotMinutes} from './task-syntax.js';
+import {suggestRange,suggestionTokens,taskNote,taskTarget,taskSlotMinutes} from './task-syntax.js';
 import {taskWorkSeconds} from './shared-sessions.js';
 import {validDay} from './daily-plan.js';
 
@@ -108,10 +108,7 @@ export async function taskModal(plugin,original){
    action(form,'Applica gli orari scritti nella task',()=>sync.enqueue(async()=>{await sync.apply(task,area.value);modal.close();}));
   action(form,'Programma nella daily',()=>sync.enqueue(async()=>{
    await check();if(!count.reportValidity()||!time.reportValidity())return;
-   const requested=count.valueAsNumber;
-   const selection={...task,count:requested,times:[time.value],...(task.slotMinutes?{slotMinutes:task.slotMinutes.slice(0,requested)}:{})};
-   const slots=startsFor(selection,day.value);
-   await plugin.daily.writeAllocations(slots.map((s,i)=>({date:day.value,area:area.value,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day.value,note})));
+   await sync.scheduleManual(task,day.value,area.value,time.value,count.valueAsNumber);
    modal.close();
   }));
   action(form,'Associa a una sessione esistente',async()=>{await check();modal.close();chooseSession(plugin,task,day.value);});
