@@ -3,7 +3,8 @@ import {chooseSession} from './shared-ui.js';
 import {EditorSuggest,Modal,Notice} from 'obsidian';
 import {localDateString,formatTime} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
-import {suggestRange,suggestionTokens,taskNote,taskTarget,startsFor} from './task-syntax.js';
+import {suggestRange,suggestionTokens,taskNote,taskTarget,startsFor,taskSlotMinutes} from './task-syntax.js';
+import {taskWorkSeconds} from './shared-sessions.js';
 import {validDay} from './daily-plan.js';
 
 const action=(el,label,fn)=>{
@@ -62,7 +63,7 @@ export function renderTaskList(el,plugin,path){
  list.createEl('small',{text:'Tempo svolto nella nota · '+readableDuration(plugin.taskSync.totals(path))});
  for(const task of tasks){
   if(task.error){list.createEl('small',{text:task.error,attr:{role:'alert'}});continue;}
-  const stats=plugin.taskSync.stats(task),estimated=task.count*(task.seconds??task.minutes*60),left=estimated-stats.seconds;
+  const stats=plugin.taskSync.stats(task),estimated=taskWorkSeconds(task)??0,left=estimated-stats.seconds;
   const details=list.createEl('details');
   // Preserve open history across daily refreshes, including e-ink devices.
   const key=path+'#'+(task.id||task.index),open=plugin.taskPanels??=new Set();
@@ -98,7 +99,7 @@ export async function taskModal(plugin,original){
   for(const a of areas)area.createEl('option',{text:a.name,attr:{value:a.name}});
   const day=field(form,'Giorno','date',localDateString());
   const time=field(form,'Inizio','time',task.times[0]||formatTime(new Date()));
-  const count=field(form,'Sessioni','number','1',{min:'1',step:'1'});
+  const count=field(form,'Sessioni','number','1',{min:'1',step:'1',...(task.slotMinutes?{max:String(task.count)}:{})});
   const check=async()=>{
    if((await sync.refreshTask(task)).task.done)throw Error('La task è completata.');
    if(!validDay(day.value))throw Error('Scegli una giornata.');
@@ -107,8 +108,10 @@ export async function taskModal(plugin,original){
    action(form,'Applica gli orari scritti nella task',()=>sync.enqueue(async()=>{await sync.apply(task,area.value);modal.close();}));
   action(form,'Programma nella daily',()=>sync.enqueue(async()=>{
    await check();if(!count.reportValidity()||!time.reportValidity())return;
-   const slots=startsFor({...task,count:count.valueAsNumber,times:[time.value]},day.value);
-   await plugin.daily.writeAllocations(slots.map(s=>({date:day.value,area:area.value,start:s.start,minutes:task.minutes,cycleMinutes:task.minutes,dayOffset:s.date!==day.value,note})));
+   const requested=count.valueAsNumber;
+   const selection={...task,count:requested,times:[time.value],...(task.slotMinutes?{slotMinutes:task.slotMinutes.slice(0,requested)}:{})};
+   const slots=startsFor(selection,day.value);
+   await plugin.daily.writeAllocations(slots.map((s,i)=>({date:day.value,area:area.value,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day.value,note})));
    modal.close();
   }));
   action(form,'Associa a una sessione esistente',async()=>{await check();modal.close();chooseSession(plugin,task,day.value);});
@@ -117,7 +120,7 @@ export async function taskModal(plugin,original){
    await plugin.estimates.planNote({id:note.path,path:note.path,title:note.label},areas.filter(a=>a.name===area.value),day.value);
   });
   action(form,'Avvia timer adesso',async()=>{
-   await check();await plugin.start(area.value,task.minutes,25,undefined,note,task.minutes);modal.close();
+   await check();await plugin.start(area.value,taskSlotMinutes(task,0),25,undefined,note,taskSlotMinutes(task,0));modal.close();
   });
  };modal.open();
 }
