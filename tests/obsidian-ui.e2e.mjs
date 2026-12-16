@@ -143,6 +143,15 @@ try {
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
   assert.match(await page.locator('.tempvs-parser-guide details[open]').textContent(),/done/);
+  const guide=page.locator('.tempvs-parser-guide');
+  for(const heading of ['Daily · sintassi ordinaria','Task Markdown · sintassi ordinaria','Grammatica candidata · non ancora attivata','Precisione · aggiornamento coordinato necessario'])assert.equal(await guide.getByRole('heading',{name:heading,exact:true}).count(),1);
+  await guide.getByText('Riferimenti · lettura ordinaria',{exact:true}).click();
+  assert.match(await guide.locator('details[open]').filter({hasText:'Riferimenti · lettura ordinaria'}).textContent(),/una sola sessione/);
+  await guide.getByText('Riferimenti · candidato D004/D006',{exact:true}).click();
+  assert.match(await guide.locator('details[open]').filter({hasText:'Riferimenti · candidato D004/D006'}).textContent(),/Solo profilo candidato/);
+  await guide.getByText('Sessione precisa · Q09',{exact:true}).click();
+  assert.match(await guide.locator('details[open]').filter({hasText:'Sessione precisa · Q09'}).textContent(),/1\.2\.0 non supporta/);
+  console.log('Parser guide: ordinary, candidate and coordinated examples remain distinct.');
 
   // Exercise the command registered by the real plugin bundle, without a second bundle.
   assert.ok(readFileSync('obsidian/dist/main.js','utf8').includes('Programma nella daily'));
