@@ -84,3 +84,23 @@ test('linked canonical rows are one session, optional suffix clock and alias rou
  assert.throws(()=>canonicalRow('+09:00 1h (30m) [[Nota]]'));
  assert.equal(formatCanonicalRow({minutes:60,cycleMinutes:60,linkedNotes:slots[0].linkedNotes}),'+ 1h [[Nota#Heading|Routine]]');
 });
+
+
+test('Q09 seconds syntax is confined to single session rows and counts integer seconds',()=>{
+ for(const candidate of [false,true]){
+  const opts={candidate};
+  for(const seconds of [1,31,59,61,1650,3601,86399,86400]){
+   const line='+00:00 '+seconds+'s ('+seconds+'s) [[A|Alias]]';
+   const {slots,budgets}=parseAreaRegister('@Studio = 24h\n'+line,areas,undefined,opts);
+   assert.equal(slots.length,1);assert.equal(Math.round(slots[0].minutes*60),seconds);
+   assert.equal(budgets[0].assigned,seconds);
+   const written=formatCanonicalRow({minutes:seconds/60,cycleMinutes:seconds/60,start:'00:00',linkedNotes:slots[0].linkedNotes,id:'slot-q09'},opts);
+   assert.equal(Math.round(parseAreaRegister('@Studio = 24h\n'+written,areas,undefined,opts).slots[0].minutes*60),seconds);
+  }
+  assert.equal(parseAreaRegister('@Studio = 2h\n+18:00 1650s [[A]]',areas,undefined,opts).slots[0].minutes,27.5);
+  for(const row of ['+ 0s','+ 86401s','+ 1.5s','+ 3601s (30m)','+ 1h (1650s)','+47:59 61s (61s)','+47:59 59s (59s) <!-- tempvs-start:2000 -->'])
+   assert.throws(()=>parseAreaRegister('@Studio = 24h\n'+row,areas,undefined,opts),/Riga 2/);
+  assert.throws(()=>parseAreaRegister('@Studio = 1650s',areas,undefined,opts),/Riga 1/);
+  assert.throws(()=>formatCanonicalRow({minutes:0.025,cycleMinutes:0.025,start:'00:00'},opts),/secondi interi/);
+ }
+});
