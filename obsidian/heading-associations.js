@@ -81,7 +81,10 @@ export async function materializeHeadings(daily,plan,context){
  const replacements=new Map(),pending=[];
  for(const group of rows){
   const r=group[0];
-  if(group.length>1&&/<!-- tempvs-allocation:/.test(lines[r.sourceRow]))throw Error('Materializza prima il gruppo con identificatore di assegnazione senza perdere il marker.');
+  // A non-slot allocation marker identifies an import even on one row.
+  // Replacing it with a slot ID would make legacy import non-idempotent.
+  const allocation=/<!-- tempvs-allocation:([\w-]+) -->/.exec(lines[r.sourceRow]);
+  if(allocation&&(group.length>1||!allocation[1].startsWith('slot-')))throw Error('Materializzazione non possibile senza conservare il marker di assegnazione.');
   const found=[],seen=new Set();
   for(const note of r.linkedNotes){
    const ref=headingRef(note);if(!ref)continue;
