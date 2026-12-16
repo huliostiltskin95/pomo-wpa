@@ -7,11 +7,11 @@ const baseline=process.env.TEMPVS_BASELINE_ROOT;
 assert.ok(baseline,'Set TEMPVS_BASELINE_ROOT to the checked-out 1.2.0 source tree');
 async function load(root){
  const get=path=>import(pathToFileURL(resolve(root,path)).href);
- const [core,daily,writer,retro,shared]=await Promise.all([
+ const [core,daily,writer,retro,shared,allocations]=await Promise.all([
   get('core/tempo-simple.js'),get('obsidian/daily-plan.js'),get('obsidian/canonical-session.js'),
-  get('obsidian/retrospective.js'),get('obsidian/shared-sessions.js')
+  get('obsidian/retrospective.js'),get('obsidian/shared-sessions.js'),get('obsidian/daily-allocations.js')
  ]);
- return {...core,...daily,...writer,...retro,...shared};
+ return {...core,...daily,...writer,...retro,...shared,...allocations};
 }
 const old=await load(baseline),candidate=await load(process.cwd());
 const date='2090-10-10',blockId='interop';
@@ -71,5 +71,20 @@ test('D004 candidate grouping writes individual rows readable by 1.2.0 without c
   assert.deepEqual(rebuilt.history.map(row),expected);
   assert.deepEqual(replay(api,written,rebuilt).history.map(row),expected);
   assert.equal(api.retrospectiveTotals(rebuilt,()=> 'daily.md',p=>p).size,0);
+ }
+});
+
+test('D009 actual candidate allocation writer is readable by 1.2.0 and candidate',()=>{
+ const link={path:'A#Heading',label:'Alias'};
+ const allocations=[{minutes:40,start:'23:30',dayOffset:0},{minutes:40,start:'00:10',dayOffset:1},{minutes:10,start:'00:50',dayOffset:1}];
+ const markdown=allocations.reduce((body,a,i)=>candidate.appendUnifiedAllocation(body,{...a,cycleMinutes:a.minutes,area:'Studio',note:link,id:'slot-writer-'+i},candidate.normalizeArchive({sessions:[]}).defaults.simple.areas,{candidate:true}),'```TEMPVS\n@Studio = 1h30m\n```\n');
+ const source=markdown.split('```TEMPVS\n')[1].split('\n```')[0];
+ for(const api of [old,candidate]){
+  const state=replay(api,source);
+  const rows=s=>s.history.map(r=>({id:r.sessionId,start:r.start,minutes:r.minutes,links:r.linkedNotes,planned:r.planned,completed:r.completed}));
+  assert.deepEqual(rows(state).map(r=>[r.id,r.start,r.minutes]),allocations.map((a,i)=>['writer-'+i,a.start,a.minutes]));
+  assert.ok(rows(state).every(r=>r.planned&&!r.completed&&JSON.stringify(r.links)===JSON.stringify([link])));
+  assert.deepEqual(rows(replay(api,source,state)),rows(state));
+  assert.equal(api.retrospectiveTotals(state,()=> 'daily.md',p=>p).size,0);
  }
 });
