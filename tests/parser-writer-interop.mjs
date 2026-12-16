@@ -224,3 +224,32 @@ test('Q08 second-exact legacy allocation cannot be inserted into a 1.2.0 canonic
   assert.throws(()=>api.appendUnifiedAllocation('~~~TEMPVS\n@Studio = 2h\n~~~',allocation,areas,{candidate:api===candidate}),/minuti interi/);
  }
 });
+
+
+test('Q08 legacy register has an exact existing representation using an explicit member and completion writer',()=>{
+ const allocation={area:'Studio',minutes:27.5,cycleMinutes:27.5,start:'18:00',offsetMs:12345,id:'slot-q08-legacy',note:{path:'A.md#^a',label:'⌚ A',seconds:1650}};
+ const markdown='~~~TEMPVS\nStudio = 2h\n~~~';
+ const areas=candidate.normalizeArchive({sessions:[]}).defaults.simple.areas;
+ const written=candidate.appendUnifiedAllocation(markdown,allocation,areas);
+ const source=written.split('~~~TEMPVS\n')[1].split('\n~~~')[0];
+ for(const api of [old,candidate]){
+  const state=replay(api,source);
+  const row=state.history[0],session=state.sessions[0];
+  assert.equal(row.sessionId,'q08-legacy');
+  assert.equal(row.minutes*60,1650);assert.equal(session.id,row.sessionId);
+  assert.equal(+new Date(session.timerEndsAt)- +new Date(session.timerStartedAt),1650000);
+  assert.equal(new Date(session.timerStartedAt).getMilliseconds(),345);
+  assert.equal(row.members[0].path,allocation.note.path);
+  assert.equal(row.members[0].seconds,1650);
+  assert.equal(api.retrospectiveTotals(state,()=> 'daily.md',p=>p).size,0);
+  const completed=api.expandCompletedRows({source,date},state.history,state.sessions,new Map([[row.sessionId,1650]]));
+  for(const reader of [old,candidate]){
+   const done=replay(reader,completed);
+   const record=done.history[0];
+   assert.equal(record.sessionId,row.sessionId);assert.equal(record.minutes*60,1650);
+   assert.equal(record.completedSeconds,1650);assert.equal(record.members[0].path,allocation.note.path);
+   assert.equal(reader.retrospectiveTotals(done,()=> 'daily.md',p=>p).get('A.md').get('Studio'),1650);
+   assert.deepEqual(snapshot(reader,replay(reader,completed,done)),snapshot(reader,done));
+  }
+ }
+});
