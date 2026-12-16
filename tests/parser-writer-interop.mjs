@@ -53,3 +53,23 @@ for(const [label,source] of [['precise completed row',input],['shared completed 
   }
  });
 }
+
+
+test('D004 candidate grouping writes individual rows readable by 1.2.0 without changing planned credit',()=>{
+ const source='@Studio = 1h\n+09:00 1h [[A|Alias]]';
+ const state=candidate.normalizeArchive({sessions:[]});let n=0;
+ const plan=candidate.prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,now:new Date(date+'T08:00:00'),id:()=> 'new-grammar-'+(++n)});
+ candidate.applyDailyPlan(state,plan);
+ assert.equal(state.history.length,2);
+ const row=r=>({id:r.sessionId,start:r.start,minutes:r.minutes,links:r.linkedNotes,planned:r.planned,completed:r.completed});
+ const expected=state.history.map(row);
+ assert.deepEqual(expected.map(r=>r.minutes),[30,30]);
+ assert.ok(expected.every(r=>r.planned&&!r.completed));
+ const written='@Studio = 1h\n'+state.history.map(r=>candidate.canonicalSessionLine(r,state.sessions.find(s=>s.id===r.sessionId),date)).join('\n');
+ for(const api of [old,candidate]){
+  const rebuilt=replay(api,written);
+  assert.deepEqual(rebuilt.history.map(row),expected);
+  assert.deepEqual(replay(api,written,rebuilt).history.map(row),expected);
+  assert.equal(api.retrospectiveTotals(rebuilt,()=> 'daily.md',p=>p).size,0);
+ }
+});
