@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const baseline=process.env.TEMPVS_BASELINE_ROOT;
+assert.ok(baseline,'Set TEMPVS_BASELINE_ROOT to the checked-out 1.2.0 source tree');
+async function load(root){
+ const get=path=>import(pathToFileURL(resolve(root,path)).href);
+ const [core,daily,writer,retro,shared]=await Promise.all([
+  get('core/tempo-simple.js'),get('obsidian/daily-plan.js'),get('obsidian/canonical-session.js'),
+  get('obsidian/retrospective.js'),get('obsidian/shared-sessions.js')
+ ]);
+ return {...core,...daily,...writer,...retro,...shared};
+}
+const old=await load(baseline),candidate=await load(process.cwd());
+const date='2090-10-10',blockId='interop';
+const input='@Studio = 1h\n+09:00 1h (1h) done=3599s [[A|Alias]] <!-- tempvs-start:12345 --> <!-- tempvs-allocation:slot-history -->';
+const members=[{path:'A.md#^a',label:'A',seconds:1200,actualSeconds:1000,noBreak:true},{path:'B.md#^b',label:'B',seconds:1800,actualSeconds:1500,noBreak:true}];
+const shared='@Studio = 1h\n'+old.withMembers('+09:00 1h (1h) done=3000s','shared-history',members,true,true,'off',2500);
+function replay(api,source,archive){
+ const state=api.normalizeArchive(archive?JSON.parse(JSON.stringify(archive)):{sessions:[]});
+ const proposal=api.prepareDailyPlan({source,date,blockId,state,protectRegisterReplay:true,now:new Date(date+'T12:00:00'),id:()=>{throw Error('Unexpected new ID')}});
+ api.applyDailyPlan(state,proposal);
+ return state;
+}
+function snapshot(api,state){
+ const r=state.history[0],s=state.sessions[0],totals=api.retrospectiveTotals(state,()=> 'daily.md',p=>p.endsWith('.md')?p:p+'.md');
+ assert.equal(state.history.length,1);assert.equal(state.sessions.length,1);
+ assert.ok(!state.syncDeleted.history?.includes(r.sessionId));assert.ok(!state.syncDeleted.sessions?.includes(s.id));
+ return {id:r.sessionId,sessionId:s.id,gross:r.minutes,done:r.completedSeconds,actual:s.actualSeconds,work:r.actualWorkSeconds,links:r.linkedNotes,members:r.members,pause:r.pauseMode,breakEnabled:s.breakEnabled,locked:r.locked,continuous:r.continuous,start:s.timerStartedAt,end:s.timerEndsAt,credits:[...totals].map(([path,areas])=>[path,[...areas]]).sort((a,b)=>a[0].localeCompare(b[0]))};
+}
+for(const [label,source] of [['precise completed row',input],['shared completed row',shared]]){
+ test('1.2.0 and candidate writer interoperability: '+label,()=>{
+  const seed=replay(old,source);
+  const expected=snapshot(old,seed);
+  assert.equal(expected.gross,60);
+  if(label.startsWith('precise')){
+   assert.equal(expected.done,3599);assert.equal(expected.id,'history');assert.equal(expected.credits[0][1][0][1],3599);
+   assert.equal(new Date(expected.start).getMilliseconds(),345);
+  }else{
+   assert.equal(expected.work,2500);assert.equal(expected.actual,2500);assert.equal(expected.breakEnabled,false);
+   assert.deepEqual(expected.credits.map(x=>x[1][0][1]),[1000,1500]);
+  }
+  for(const [writer,reader] of [[old,candidate],[candidate,old]]){
+   const origin=replay(writer,source);
+   const written='@Studio = 1h\n'+writer.canonicalSessionLine(origin.history[0],origin.sessions[0],date);
+   for(const archive of [undefined,origin]){
+    const next=replay(reader,written,archive);
+    assert.deepEqual(snapshot(reader,next),expected);
+    assert.deepEqual(snapshot(reader,replay(reader,written,next)),expected);
+   }
+  }
+ });
+}

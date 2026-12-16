@@ -48,3 +48,20 @@ test('register replay rechecks current state before applying a previously safe p
  assert.throws(()=>applyDailyPlan(state,proposal),/sessione TEMPVS è in corso/);
  assert.equal(JSON.stringify(state),before);
 });
+
+test('protected active register replay refuses same-bounds attribution edits and retains the current timer object',()=>{
+ const {state,plan}=fixture();
+ const live=state.sessions[0];
+ Object.assign(live,{actualSeconds:420,paused:true,actualSource:'timer',noteWork:{estimate:420},phaseSchedule:{date:live.date,start:live.start,end:live.end,workMinutes:live.workMinutes,breakEnabled:live.breakEnabled},sequenceState:{index:0},observedCycles:[{work:420}]});
+ const snapshot=JSON.parse(JSON.stringify(live));
+ const before=JSON.stringify(state);
+ assert.throws(()=>plan(initial.replace('[[A]]','[[B]]'),'09:10:00'),/sessione TEMPVS è in corso/);
+ assert.equal(JSON.stringify(state),before);
+ // A source-position change is not a change of timer semantics.
+ const proposal=plan(initial.replace('\n+','\n\n+'),'09:10:00');
+ applyDailyPlan(state,proposal);
+ assert.deepEqual(JSON.parse(JSON.stringify(state.sessions[0])),snapshot);
+ assert.equal(state.history[0].sourceRow,2);
+ assert.ok(!state.syncDeleted.sessions.includes(live.id));
+ assert.ok(!state.syncDeleted.history.includes(live.id));
+});

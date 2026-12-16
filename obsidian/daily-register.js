@@ -123,11 +123,12 @@ export function registerPlan({source,date,blockId,state,id,planningKey}){
  return {source,date,blockId,planningKey,sessions,records,budgets,warnings,removeIds,retainedIds:[],unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
 }
 
-export function applyRegister(state,plan){
+export function applyRegister(state,plan,preserved=new Set()){
  const replaced=new Set([...plan.removeIds,...plan.records.map(r=>r.sessionId)]);
  const existing=new Map(state.sessions.map(s=>[s.id,s]));
  state.sessions=state.sessions.filter(s=>!replaced.has(s.id)).concat(plan.sessions.map(s=>{
   const old=existing.get(s.id);
+  if(old&&preserved.has(s.id))return old;
   const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
   if(s.completed)return {...s,actualSeconds:plan.records.find(r=>r.sessionId===s.id)?.actualWorkSeconds??old?.actualSeconds??0,finished:true,paused:false};
   const confirmed=s.cycleAttributions?.reduce((n,c)=>n+c.work,0)||0;

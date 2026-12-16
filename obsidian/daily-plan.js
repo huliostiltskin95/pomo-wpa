@@ -178,19 +178,34 @@ function correctNoteWork(previous,seconds){
  if(total>0){const baseline=Math.max(previous.actualSeconds||0,total);return Object.fromEntries(Object.entries(work).map(([id,s])=>[id,s*seconds/baseline]));}
  return previous?.noteEstimateId?{[previous.noteEstimateId]:seconds}:{};
 }
+// Compare source-owned fields, not source positions or object key ordering.
+const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','focusMinutes','customBreakMinutes','cycleMinutes'];
+const replayValue=value=>Array.isArray(value)?value.map(replayValue):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,replayValue(value[k])])):value;
+const replayKey=row=>JSON.stringify(replayFields.map(key=>replayValue(row[key])));
 // Guard automatic replay, not dedicated explicit split/correction operations.
 export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  const registered=new Set(state.history.filter(h=>h.registerBlock===proposal.blockId).map(h=>h.sessionId));
- if(!proposal.records&&!registered.size)return;
+ const preserved=new Set();
+ if(!proposal.records&&!registered.size)return preserved;
  for(const old of state.sessions){
   if((old.noteBlockId!==proposal.blockId&&!registered.has(old.id))||old.finished||old.completed||old.dailyRetired||old.manualSuperseded)continue;
   const before=sessionBounds(old);
   if(!(old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
   const next=proposal.sessions.find(s=>s.id===old.id);
   const after=next&&sessionBounds(next);
-  if(!next||!proposal.records?.some(r=>r.sessionId===old.id)||+before.start!==+after.start||+before.end!==+after.end)
+  const record=proposal.records?.find(r=>r.sessionId===old.id);
+  if(!next||!record||+before.start!==+after.start||+before.end!==+after.end)
    throw Error('Una sessione TEMPVS è in corso: non rimuovere o modificare la sua fascia durante la sincronizzazione.');
+  const previous=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
+  if(previous){
+   if(replayKey(previous)!==replayKey(record))
+    throw Error('Una sessione TEMPVS è in corso: non modificare le associazioni, le pause o i consuntivi tramite la sincronizzazione.');
+   // Identical source semantics: keep the current live timer object, including
+   // fields not represented by the writer or known by the replay planner.
+   preserved.add(old.id);
+  }
  }
+ return preserved;
 }
 
 export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
@@ -265,8 +280,8 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  return proposal;
 }
 export function applyDailyPlan(state,proposal){
- if(proposal.protectRegisterReplay)assertRegisterReplaySafe(state,proposal);
- if(proposal.records){applyRegister(state,proposal);return;}
+ const preserved=proposal.protectRegisterReplay?assertRegisterReplaySafe(state,proposal):undefined;
+ if(proposal.records){applyRegister(state,proposal,preserved);return;}
  const oldRecords=state.history.filter(h=>h.registerBlock===proposal.blockId);
  if(oldRecords.length){
   state.history=state.history.filter(h=>h.registerBlock!==proposal.blockId);
