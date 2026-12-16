@@ -920,7 +920,7 @@ test('candidate immediate start consumes the remaining slot after real completio
  await p.onunload();
 });
 
-test('candidate partial recorded credit does not silently consume a whole estimated slot or change the daily',async()=>{
+test('Q08 candidate partial recorded credit produces an exact residual without changing historical credit',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-21',realDate=Date;let now=+new Date(date+'T14:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1045,5 +1045,42 @@ test('characterization: candidate immediate start in a non-register daily refuse
  const before=day.text,archive=JSON.stringify(p.state),taskText=note.text;
  await assert.rejects(p.taskSync.startManual(task,'Studio'),/avvio preciso di una task richiede un blocco giornaliero per aree/);
  assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+
+test('Q08 exact manual residual can be scheduled in a legacy register without converting it',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-25',next='2099-12-26',realDate=Date;let now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ const tomorrow=await vault.create(next+'.md','~~~TEMPVS\nStudio = 2h\n~~~');
+ await p.daily.syncFile(day.path);await p.daily.syncFile(tomorrow.path);
+ const note=await vault.create('LegacyResidual.md','- [ ] Lettura ⌚️40m @Studio ^partial');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='15:00'),id=first.id;
+ now=+new Date(date+'T15:12:34.567');
+ Object.assign(first,{finished:true,actualSeconds:600,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[id,750]]));
+ const history=day.text;
+ await p.taskSync.scheduleManual(task,next,'Studio','18:00',1);
+ const r=p.state.history.find(r=>r.registerDay===next);
+ assert.equal(r.minutes*60,1650);assert.equal(r.members[0].seconds,1650);
+ assert.equal(r.members[0].path,'LegacyResidual.md#^partial');
+ assert.match(tomorrow.text,/Studio = 2h/);assert.match(tomorrow.text,/@1650s/);
+ assert.equal(day.text,history);assert.equal(p.taskSync.stats(task).seconds,750);
+ assert.equal(p.taskSync.stats(task).scheduled,1);
+ const timer=p.state.sessions.find(s=>s.id===r.sessionId);
+ now=+new Date(next+'T18:27:30');
+ Object.assign(timer,{finished:true,actualSeconds:1300,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[r.sessionId,1650]]));
+ assert.equal(p.taskSync.stats(task).seconds,2400);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.equal(p.state.sessions.find(s=>s.id===r.sessionId).actualSeconds,1300);
+ assert.match(note.text,/^- \[ \]/);
+ assert.match(tomorrow.text,/done/);assert.equal(day.text,history);
  await p.onunload();
 });
