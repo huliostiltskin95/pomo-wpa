@@ -119,6 +119,56 @@ try {
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
   assert.match(await page.locator('.tempvs-parser-guide details[open]').textContent(),/done/);
+
+  // The legacy task dialog is tested in an isolated source bundle: this is
+  // NOT proof that the ordinary plugin entry point exposes a task panel.
+  const actualBundle=readFileSync('obsidian/dist/main.js','utf8');
+  console.log('Ordinary plugin bundle contains task dialog label:',actualBundle.includes('Programma nella daily'));
+  const {build}=await import('esbuild');
+  const taskUI=await build({stdin:{contents:"export {renderTaskList} from './obsidian/task-ui.js';",resolveDir:process.cwd()},bundle:true,format:'iife',globalName:'CandidateTaskUI',platform:'browser',external:['obsidian','electron','@codemirror/*','@lezer/*'],write:false});
+  await page.addScriptTag({content:taskUI.outputFiles[0].text});
+  await page.evaluate(async()=>{
+    const RealDate=Date;window.fixtureClock=+new RealDate('2099-11-05T14:00:00');
+    window.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[window.fixtureClock]));}static now(){return window.fixtureClock;}};
+    const vault=plugin.app.vault;
+    window.candidateDaily=await vault.create('2099-11-05.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+    await plugin.daily.syncFile(candidateDaily.path);
+    window.candidateNote=await vault.create('ClickCandidate.md','- [ ] Lettura ⌚️40m @Studio ^click-test');
+    plugin.taskSync.candidateTaskGrammar=true;
+    plugin.taskSync.index(candidateNote.path,candidateNote.text);
+    window.candidatePanel=document.body.createDiv({cls:'candidate-task-panel'});
+    CandidateTaskUI.renderTaskList(candidatePanel,plugin,candidateNote.path);
+  });
+  const taskPanel=page.locator('.candidate-task-panel');
+  await taskPanel.locator('summary').click();
+  await taskPanel.getByRole('button',{name:'Pianifica task',exact:true}).click();
+  await page.getByRole('button',{name:'Programma nella daily',exact:true}).waitFor();
+  await page.getByLabel('Giorno',{exact:true}).fill('2099-11-05');
+  await page.getByLabel('Inizio',{exact:true}).fill('15:00');
+  await page.getByRole('button',{name:'Programma nella daily',exact:true}).click();
+  await page.waitForFunction(()=>plugin.state.history.some(r=>r.registerDay==='2099-11-05'&&r.start==='15:00'&&r.minutes===30));
+  await page.getByRole('button',{name:'Programma nella daily',exact:true}).waitFor({state:'detached'});
+  await page.evaluate(async()=>{
+    const first=plugin.state.sessions.find(s=>s.date==='2099-11-05'&&s.start==='15:00');
+    window.firstCandidateId=first.id;window.fixtureClock=+new Date('2099-11-05T18:00:12.345');
+    plugin.record=()=>{};
+    Object.assign(first,{finished:true,actualSeconds:1500,actualSource:'timer'});
+    await plugin.daily.completeSessions(new Map([[first.id,1800]]));
+    candidatePanel.empty();
+    CandidateTaskUI.renderTaskList(candidatePanel,plugin,candidateNote.path);
+  });
+  if(!await taskPanel.locator('details').evaluate(el=>el.open))await taskPanel.locator('summary').click();
+  await taskPanel.getByRole('button',{name:'Pianifica task',exact:true}).click();
+  await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).click();
+  await page.waitForFunction(()=>plugin.state.history.some(r=>r.registerDay==='2099-11-05'&&r.start==='18:00'&&r.minutes===10));
+  await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).waitFor({state:'detached'});
+  assert.deepEqual(await page.evaluate(()=>{
+    const r=plugin.state.history.find(r=>r.registerDay==='2099-11-05'&&r.start==='18:00');
+    const s=plugin.state.sessions.find(s=>s.id===r.sessionId);
+    return {duration:r.minutes,link:r.linkedNotes[0].path,precise:+new Date(s.timerStartedAt)===window.fixtureClock,prior:plugin.state.sessions.find(s=>s.id===firstCandidateId).actualSeconds,open:candidateNote.text.startsWith('- [ ]'),written:candidateDaily.text.includes('tempvs-start:12345')};
+  }),{duration:10,link:'ClickCandidate.md#^click-test',precise:true,prior:1500,open:true,written:true});
+  console.log('Isolated task dialog source: real browser clicks schedule and start the remaining slot.');
+
   assert.deepEqual(errors,[]);
   console.log('Obsidian 1.1 actual bundle UI: timer, controls, daily, retrospective links, independent ledger, guide and responsive layout passed.');
 } finally { await browser.close(); }
