@@ -745,3 +745,26 @@ test('candidate task sync writes variable individual slots with task links and r
  assert.match(note.text,/^- \[ \]/);
  await p.onunload();
 });
+
+test('manual task scheduling uses task-specific guarded daily writer and keeps residual slot',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-16',vault=p.app.vault;
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('Manual.md','- [ ] Lettura ⌚️40m @Studio ^manual');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await assert.rejects(p.daily.writeAllocations([{date,area:'Studio',minutes:30,start:'15:00',note:{path:'Manual.md#^manual',label:'⌚ Lettura'}}]),/appartengono soltanto alle aree/);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','15:00',3),/Numero di sessioni/);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',2);
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>[r.start,r.minutes]),[['15:00',30],['15:30',10]]);
+ assert.ok(rows.every(r=>r.linkedNotes[0]?.path==='Manual.md#^manual'&&r.planned&&!r.completed));
+ assert.match(day.text,/Manual\.md#\^manual/);
+ assert.equal(p.taskSync.stats(task).seconds,0);
+ assert.match(note.text,/^- \[ \]/);
+ const before=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','15:00',2));
+ assert.equal(day.text,before);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
