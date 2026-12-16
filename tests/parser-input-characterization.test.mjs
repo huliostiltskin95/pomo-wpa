@@ -7,8 +7,10 @@ import {TASK_AREAS,normalizeTask,parseTaskTags} from '../core/tempo-tasks.js';
 import {syntaxTokens,wikiTokens} from '../obsidian/syntax.js';
 import {parseAreaRegister} from '../obsidian/area-register.js';
 import {parseTask,suggestRange} from '../obsidian/task-syntax.js';
+import {withMembers,recordedShares} from '../obsidian/shared-sessions.js';
+import {retrospectiveTotals} from '../obsidian/retrospective.js';
 import {normalizeArchive} from '../core/tempo-simple.js';
-import {prepareDailyPlan,findDailyBlocks,replaceDailyBlock} from '../obsidian/daily-plan.js';
+import {prepareDailyPlan,applyDailyPlan,findDailyBlocks,replaceDailyBlock} from '../obsidian/daily-plan.js';
 
 // Temporary characterization seam: execute the actual nested functions from
 // agenda.js, not a copied implementation. Remove when phase 2 exposes a pure parser.
@@ -90,11 +92,43 @@ test('P08 baseline: first error reported with row, preview does not mutate archi
  assert.equal(JSON.stringify(state),before);
 });
 test('P09 baseline: local block patch preserves surrounding Markdown and second block',()=>{
- const text='Introduzione\r\n~~~TEMPVS\r\n@Studio = 2h\r\n+ 1h\r\n~~~\r\nTesto [[Nota|Alias]]\r\n';
+ const tail='~~~\r\nTesto [[Nota|Alias]]\r\n~~~TEMPVS\r\nT: 2h @Studio\r\n~~~\r\n';
+ const text='Introduzione\r\n~~~TEMPVS\r\n@Studio = 2h\r\n+ 1h\r\n'+tail;
  const [block]=findDailyBlocks(text);
  assert.ok(block);
  const next=replaceDailyBlock(text,block,'@Studio = 2h\n+ 30m');
  assert.ok(next.startsWith('Introduzione\r\n~~~TEMPVS\r\n'));
- assert.ok(next.endsWith('~~~\r\nTesto [[Nota|Alias]]\r\n'));
+ assert.ok(next.endsWith(tail));
+ assert.equal(findDailyBlocks(next)[1].source,'T: 2h @Studio');
  assert.equal(findDailyBlocks(next)[0].source.replace(/\r\n/g,'\n'),'@Studio = 2h\n+ 30m');
+});
+
+test('D009 baseline: equal total is not sufficient to guarantee identical note credit after regrouping',()=>{
+ const date='2090-10-10';
+ const credit=source=>{
+  const state=normalizeArchive({sessions:[]});let n=0;
+  applyDailyPlan(state,prepareDailyPlan({source,date,blockId:'daily',state,id:()=> 'id-'+(++n)}));
+  const totals=retrospectiveTotals(state,()=> 'daily.md',p=>p+'.md');
+  return [state.history.reduce((sum,r)=>sum+r.completedSeconds,0),totals.get('A.md').get('Studio'),totals.get('B.md').get('Studio')];
+ };
+ const one=credit('@Studio = 1h\n+09:00 1h (1h) done=3598s [[A]] [[B]]');
+ const two=credit('@Studio = 1h\n+09:00 30m done=1799s [[A]] [[B]]\n+09:30 30m done=1799s [[A]] [[B]]');
+ assert.deepEqual(one,[3598,1799,1799]);
+ assert.deepEqual(two,[3598,1800,1798]);
+ // Existing credits must not be silently recomputed by regrouping.
+});
+test('D009 baseline: completed shared row retains actual task credits, explicit no-break policy and identity on replay',()=>{
+ const date='2090-10-10', state=normalizeArchive({sessions:[]});
+ const members=[{path:'A.md#^a',label:'⌚ A',seconds:1200,actualSeconds:1000,noBreak:true},{path:'B.md#^b',label:'⌚ B',seconds:1800,actualSeconds:1500,noBreak:true}];
+ const row=withMembers('+09:00 1h (1h) done=3000s','shared-history',members,true,true,'off',2500);
+ const source='@Studio = 1h\n'+row;
+ let n=0;
+ const plan=()=>prepareDailyPlan({source,date,blockId:'daily',state,id:()=> 'id-'+(++n)});
+ applyDailyPlan(state,plan());
+ const snapshot=()=>{const r=state.history[0];return {id:r.sessionId,minutes:r.minutes,completed:r.completedSeconds,work:r.actualWorkSeconds,pause:r.pauseMode,members:r.members,shares:recordedShares(r,r.completedSeconds).shares.map(m=>m.share),breakEnabled:state.sessions[0].breakEnabled};};
+ const before=snapshot();assert.equal(before.id,'shared-history');assert.equal(before.minutes,60);
+ assert.equal(before.completed,3000);assert.equal(before.work,2500);assert.equal(before.pause,'off');
+ assert.deepEqual(before.shares,[1000,1500]);assert.deepEqual(before.members,members);
+ assert.equal(before.breakEnabled,false);
+ applyDailyPlan(state,plan());assert.deepEqual(snapshot(),before);
 });
