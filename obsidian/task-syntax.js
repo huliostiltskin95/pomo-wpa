@@ -32,8 +32,7 @@ export function parseTask(line,options={}){
  let totalMinutes,slotMinutes;
  if(short){
   try{totalMinutes=canonicalMinutes(short[1]);}catch(error){return fail(error.message);}
-  // Long no-break abbreviations require the pending policy check. Explicit NxDm! stays unchanged.
-  if(short[2]&&totalMinutes>30)return fail('Per più cicli senza pausa indica esplicitamente NxDm!.');
+  // Q07: no-break applies to every slot of the abbreviated gross estimate.
   slotMinutes=Array.from({length:Math.ceil(totalMinutes/30)},(_,i)=>Math.min(30,totalMinutes-i*30));
  }
  const count=short?slotMinutes.length:Number(match[1]),minutes=short?slotMinutes[0]:Number(match[2]),times=(short?short[3]:match[6]).trim().split(/\s+/).filter(Boolean);
