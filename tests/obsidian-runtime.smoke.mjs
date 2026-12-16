@@ -1225,16 +1225,27 @@ test('explicit task starts associated with grammar flag disabled',async()=>{
 });
 
 
-test('isolated pilot refuses the shared vault before any write', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
- const {PluginClass,getSaved}=mockPlugin(false),p=new PluginClass();
- p.app.vault.getName=()=> 'Production';
- await assert.rejects(p.onload(),/TEMPVS-PILOT/);
- await p.onunload();
- assert.equal(getSaved(),null);assert.equal(p.commands.length,0);assert.equal(p.app.vault.getMarkdownFiles().length,0);
+test('pilot opens an existing ordinary vault on desktop and mobile', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ for(const mobile of [false,true]){
+  const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
+  const vault=dailyVault(p,'@Studio = 2h\n+09:00 30m done=1500s\n+10:00 30m');
+  p.app.vault.getName=()=> 'Production';
+  p.loadData=async()=>({format:2,calendarSince:'2026-01-01',ui:{compact:true}});
+  await p.onload();
+  await p.daily.syncFile(vault.file.path);
+  assert.equal(p.taskSync.candidateTaskGrammar,true);
+  assert.equal(p.calendar.since,'2026-01-01');
+  assert.equal(p.compact,true);
+  assert.equal(p.state.history.length,2);
+  assert.equal(p.state.history[0].completedSeconds,1500);
+  assert.ok(vault.text().includes('done=1500s'));
+  assert.ok(p.commands.some(c=>c.id==='open-tempvs'));
+  await p.onunload();
+ }
 });
-test('isolated pilot activates both readers through ordinary entry points', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+test('pilot activates both readers through ordinary entry points', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[Nota]]');
- p.app.vault.getName=()=> 'TEMPVS-PILOT';await p.onload();
+ p.app.vault.getName=()=> 'Production';await p.onload();
  assert.equal(p.taskSync.candidateTaskGrammar,true);
  const plan=await p.daily.preview(vault.child());
  assert.equal(plan.candidateGrammar,true);assert.equal(plan.records.map(r=>r.minutes).join(','),'30,30');
