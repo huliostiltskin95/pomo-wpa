@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from '../obsidian/pilot-profile.js';
 import * as canonicalDaily from '../obsidian/canonical-daily.js';
 import * as canonicalSession from '../obsidian/canonical-session.js';
 import * as dailyEstimates from '../obsidian/daily-estimates.js';
@@ -64,7 +65,7 @@ function fixture(){
  Object.defineProperty(plugin,'config',{get:()=>plugin.state.defaults.simple});
  let markdown='```TEMPVS\n'+source+'\n```';let file={path:'zettel/Platone.md',basename:'Platone',extension:'md'};
  Object.assign(plugin.app.vault,{getAbstractFileByPath:p=>p===file.path?file:null,read:async()=>markdown});
- const context={...canonicalDaily,...canonicalSession,...dailyEstimates,...sessionEdit,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...estimates,...core,...simple,...dailyPlan,Notice:class{},MarkdownRenderChild:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+ const context={PILOT_PROFILE,...canonicalDaily,...canonicalSession,...dailyEstimates,...sessionEdit,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...estimates,...core,...simple,...dailyPlan,Notice:class{},MarkdownRenderChild:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
  vm.createContext(context);
  for(const [path,name] of [['note-estimates.js','NoteEstimates'],['daily-blocks.js','DailyBlocks']]){
   const code=fs.readFileSync(new URL('../obsidian/'+path,import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');

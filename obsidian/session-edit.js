@@ -2,7 +2,7 @@ import {formatTime,localDateString,sessionBounds} from '../core/tempo-core.js';
 import {taskTarget} from './task-syntax.js';
 import {withMembers,membersOf,splitCredit,distributeParts,taskWorkSeconds,validateSequence} from './shared-sessions.js';
 import {unifiedAllocationRow} from './daily-allocations.js';
-import {isRegister,prepareDailyPlan} from './daily-plan.js';
+import {isRegister,prepareDailyPlan,replayKey} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
 import {canonicalSessionLine} from './canonical-session.js';
 
@@ -87,7 +87,7 @@ export function memberEdit(daily,id,expected,mutate,guard=()=>{}){
   mutate(update);
   const source=replaceSessionRows(b,records,sessions,edits);
   if(source===b.source)return;
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
   if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante l’associazione.');
   guard();await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
  });
@@ -129,10 +129,10 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
    return sessionLine(draft,timing,b.date);
   });
   const source=replaceSessionRows(b,records,sessions,new Map([[key,replacements]]));
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),deferRegisterProtection:true});
   if(plan.records.length!==records.length+parts.length-1)throw Error('La divisione modificherebbe il numero di sessioni.');
   guard();
-  await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});
+  await daily.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit:{kind:'split',id:key,parts:ids,before:replayKey(row)},originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});
  });
 }
 
@@ -152,12 +152,13 @@ export function replanSession(daily,id,expected,key,{start,minutes,immediate=fal
   const at=immediate?new Date():start===null?null:new Date(start);
   if(at&&(!Number.isFinite(+at)||!immediate&&+at<=Date.now()))throw Error('Indica un orario futuro valido.');
   const duration=minutes??row.minutes;
-  if(!Number.isSafeInteger(duration)||duration<1||duration>1440)throw Error('Indica una durata in minuti interi positivi.');
+  const seconds=Math.round(duration*60);
+  if(!Number.isSafeInteger(seconds)||seconds<1||seconds>86400||duration!==seconds/60||(!Number.isSafeInteger(duration)&&duration!==row.minutes))throw Error('Mantieni la durata esatta esistente oppure indica minuti interi positivi.');
   const draft={...row,minutes:duration,cycleMinutes:duration};
-  validateSequence(draft,duration*60,p.state.defaults);
+  validateSequence(draft,seconds,p.state.defaults);
   const line=canonicalSessionLine(draft,null,b.date,at);
   const source=replaceSessionRows(b,records,sessions,new Map([[key,[line]]]));
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
   if(plan.records.length!==records.length)throw Error('La modifica cambierebbe il numero delle sessioni.');
   const budget=plan.budgets?.find(x=>x.areaId===row.areaId),old=b.budgets?.find(x=>x.areaId===row.areaId);
   if(budget&&budget.assigned>budget.seconds&&budget.assigned>(old?.assigned??0))throw Error('Budget dell’area insufficiente.');

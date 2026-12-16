@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {bareSessionRow} from './shared-sessions.js';
 import {completionOfLine} from './retrospective.js';
@@ -87,8 +88,25 @@ export function replaceDailyBlock(markdown,block,source){
   for(const {part,body} of edits.sort((a,b)=>b.part.start-a.part.start))markdown=replaceDailyBlock(markdown,part,body);
   return markdown;
  }
- const newline=markdown.includes('\r\n')?'\r\n':'\n';
- return markdown.slice(0,block.start)+source.replace(/\r?\n/g,newline)+newline+markdown.slice(block.end);
+ const raw=markdown.slice(block.start,block.end);
+ const logical=source.replace(/\r\n/g,'\n');
+ // A no-op must be byte-identical, including an empty fence and mixed EOLs.
+ if(logical===block.source.replace(/\r\n/g,'\n'))return markdown;
+ // New lines inherit the physical block's own ending, not a remote line in
+ // the note. Keep the unchanged prefix/suffix of a closed block verbatim.
+ const newline=(raw.match(/\r?\n$/)||markdown.slice(0,block.start).match(/\r?\n$/))?.[0]||'\n';
+ const previous=raw.match(/[^\n]*\n|[^\n]+$/g)||[];
+ const next=logical.split('\n');
+ const text=line=>line.replace(/\r?\n$/,'');
+ let first=0,last=0;
+ if(!block.unclosed){
+  while(first<previous.length&&first<next.length&&text(previous[first])===next[first])first++;
+  while(last<previous.length-first&&last<next.length-first&&text(previous[previous.length-1-last])===next[next.length-1-last])last++;
+ }
+ const replacement=previous.slice(0,first).join('')+
+  next.slice(first,next.length-last).map(line=>line+newline).join('')+
+  (last?previous.slice(-last).join(''):'');
+ return markdown.slice(0,block.start)+replacement+markdown.slice(block.end);
 }
 export function parseDailySource(source,areas){
  blockIdentity(source);explicitDay(source);
@@ -178,7 +196,114 @@ function correctNoteWork(previous,seconds){
  if(total>0){const baseline=Math.max(previous.actualSeconds||0,total);return Object.fromEntries(Object.entries(work).map(([id,s])=>[id,s*seconds/baseline]));}
  return previous?.noteEstimateId?{[previous.noteEstimateId]:seconds}:{};
 }
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+// Compare source-owned fields, not source positions or object key ordering.
+const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','focusMinutes','customBreakMinutes','cycleMinutes'];
+const replayValue=value=>Array.isArray(value)?value.map(replayValue):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,replayValue(value[k])])):value;
+export const replayKey=row=>JSON.stringify(replayFields.map(key=>replayValue(row[key])));
+// Explicit writers authorize only their own record changes; automatic replay has no exception.
+export function assertRegisterReplaySafe(state,proposal,now=new Date()){
+ const registered=new Set(state.history.filter(h=>h.registerBlock===proposal.blockId).map(h=>h.sessionId));
+ const preserved=new Set(),completions=new Map(proposal.registerCompletions||[]);
+ const edit=proposal.registerEdit;
+ const corrections=new Set(proposal.registerCorrectionIds||[]);
+ if(corrections.size&&registered.size){
+  if(!proposal.records||[...corrections].some(id=>!registered.has(id)))throw Error('La rettifica non corrisponde alle sessioni selezionate.');
+  const previous=state.history.filter(r=>r.registerBlock===proposal.blockId);
+  if(previous.some(old=>!corrections.has(old.sessionId)&&!proposal.records.some(next=>next.sessionId===old.sessionId&&replayKey(old)===replayKey(next)))||
+     proposal.records.some(next=>!registered.has(next.sessionId)))throw Error('La rettifica altererebbe un’altra sessione TEMPVS.');
+ }
+ if(edit){
+  const previous=state.history.filter(h=>h.registerBlock===proposal.blockId);
+  const old=previous.find(h=>h.sessionId===edit.id),live=state.sessions.find(s=>s.id===edit.id);
+  if(!old?.planned||!live||live.finished||live.completed||replayKey(old)!==edit.before)
+   throw Error('La sessione selezionata è cambiata.');
+  if(!Array.isArray(edit.parts)||!edit.parts.length||!proposal.records)throw Error('Operazione esplicita non valida.');
+  const parts=edit.parts.map(id=>proposal.sessions.find(s=>s.id===id));
+  const rows=edit.parts.map(id=>proposal.records?.find(r=>r.sessionId===id));
+  if(parts.some(s=>!s)||rows.some(r=>!r?.planned||r.areaId!==old.areaId)||edit.parts[0]!==edit.id||
+     new Set(edit.parts).size!==edit.parts.length||edit.parts.slice(1).some(id=>state.sessions.some(s=>s.id===id)||state.history.some(r=>r.sessionId===id)))
+   throw Error('La modifica non corrisponde alla sessione selezionata.');
+  const original=sessionBounds(live),bounds=parts.map(sessionBounds);
+  if(+bounds[0].start!==+original.start||+bounds.at(-1).end!==+original.end||
+     bounds.some((v,i)=>+v.end<=+v.start||i&&+v.start!==+bounds[i-1].end))
+   throw Error('La modifica altererebbe la fascia originale.');
+  if(edit.kind==='attribution'){
+   const next=parts[0],phase=getPhase(live,now);
+   if(!Number.isSafeInteger(edit.work)||edit.work<=0||phase.kind!=='break'||+phase.end!==edit.until||parts.length!==1||next.breakEnabled!==live.breakEnabled||next.workMinutes!==live.workMinutes||next.customBreakMinutes!==live.customBreakMinutes||
+      Math.floor(live.actualSeconds||0)<edit.work||live.paused||+now>=edit.until)
+    throw Error('La pausa o il consuntivo è cambiato.');
+  }else if(edit.kind!=='split'||parts.length<2)throw Error('Operazione esplicita non valida.');
+  else if(old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||(old.members||[]).some(m=>m.actualSeconds!==undefined))
+   throw Error('La sessione contiene attribuzioni effettive: la divisione non può conservarle senza ambiguità.');
+  if(proposal.records.length!==previous.length+parts.length-1||previous.some(h=>h.sessionId!==edit.id&&
+    !proposal.records.some(n=>n.sessionId===h.sessionId&&replayKey(n)===replayKey(h))))
+   throw Error('La modifica altererebbe un’altra sessione TEMPVS.');
+ }
+ // Writers that only plan future work must not rewrite a historical credit,
+ // including records whose materialized timer is no longer in the archive.
+ if(proposal.preserveRegisterHistory||completions.size){
+  for(const old of state.history.filter(h=>h.registerBlock===proposal.blockId&&h.completed&&!corrections.has(h.sessionId))){
+   const next=proposal.records?.find(r=>r.sessionId===old.sessionId);
+   if(!next?.completed||replayKey(old)!==replayKey(next))throw Error('La pianificazione modificherebbe un consuntivo TEMPVS non selezionato.');
+  }
+ }
+ // Explicit completion authorizes only the selected planned records.
+ if(completions.size){
+  const previous=state.history.filter(r=>r.registerBlock===proposal.blockId);
+  if(!proposal.records||proposal.records.length!==previous.length||
+     previous.some(r=>!proposal.records.some(n=>n.sessionId===r.sessionId)))
+   throw Error('La registrazione cambierebbe gli identificativi delle sessioni.');
+  for(const [id,seconds] of completions){
+   const before=previous.find(r=>r.sessionId===id),after=proposal.records.find(r=>r.sessionId===id);
+   const live=state.sessions.find(s=>s.id===id),next=proposal.sessions.find(s=>s.id===id);
+   if(!before?.planned||!after?.completed||after.planned||after.completedSeconds!==seconds||
+      !live||!next||before.areaId!==after.areaId||
+      +sessionBounds(live).start!==+sessionBounds(next).start||+sessionBounds(live).end!==+sessionBounds(next).end)
+    throw Error('La sessione selezionata per la registrazione è cambiata.');
+  }
+ }
+ if(!proposal.records&&!registered.size)return preserved;
+ for(const old of state.sessions){
+  const record=proposal.records?.find(r=>r.sessionId===old.id);
+  if((old.noteBlockId!==proposal.blockId&&!registered.has(old.id)&&!record)||old.dailyRetired||old.manualSuperseded)continue;
+  if(completions.has(old.id)||edit?.id===old.id)continue;
+  const before=sessionBounds(old);
+  const next=proposal.sessions.find(s=>s.id===old.id);
+  const after=next&&sessionBounds(next);
+  const previous=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
+  // A finished timer can still be waiting for its planned row to be
+  // written as done. Keep its measured state until the completion writer
+  // succeeds; automatic replay must not silently replace that pending row.
+  if(old.finished&&!old.completed&&(previous?.planned||old.registerPlanned)){
+   if(!previous?.planned||!record?.planned||!after||+before.start!==+after.start||+before.end!==+after.end||replayKey(previous)!==replayKey(record))
+    throw Error('Una sessione TEMPVS è terminata ed è in attesa di registrazione: ripristina la riga originale prima di sincronizzare.');
+   preserved.add(old.id);
+   continue;
+  }
+  // An unchanged completed row is not a retrospective correction.
+  if(old.finished||old.completed){
+   if(previous?.completed&&record?.completed&&after&&+before.start===+after.start&&+before.end===+after.end&&replayKey(previous)===replayKey(record))preserved.add(old.id);
+   else if(completions.size&&previous?.completed)throw Error('La registrazione modificherebbe un altro consuntivo TEMPVS.');
+   continue;
+  }
+  if(!(old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
+  if(!next||!record||+before.start!==+after.start||+before.end!==+after.end)
+   throw Error('Una sessione TEMPVS è in corso: non rimuovere o modificare la sua fascia durante la sincronizzazione.');
+  if(!previous)throw Error('Una sessione TEMPVS è in corso: impossibile riconciliare il timer senza il suo precedente record.');
+  if(replayKey(previous)!==replayKey(record))
+   throw Error('Una sessione TEMPVS è in corso: non modificare le associazioni, le pause o i consuntivi tramite la sincronizzazione.');
+  // Identical source semantics: keep fields not represented by the writer.
+  preserved.add(old.id);
+ }
+ return preserved;
+}
+
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+ // Only a dedicated, side-effect-free edit preflight may defer the gate.
+ // Its caller supplies the explicit edit descriptor to commit, which
+ // reparses and verifies again before any mutation.
+ candidateGrammar ??= PILOT_PROFILE;
+ if(candidateGrammar&&!deferRegisterProtection){protectRegisterReplay=true;preserveRegisterHistory=true;}
  if(!validDay(date))throw Error('Data non valida.');
  for(const [index,line] of source.split(/\r?\n/).entries()){
   if(!isReminder(line)&&/\[\[/.test(bareSessionRow(line))&&!completionOfLine(line)&&!(isCanonicalDaily(source)&&/^\s*\+/.test(line)))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
@@ -187,7 +312,9 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
-  return {...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state)}),previousSource,protectedBlockIds};
+  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar};
+  if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
+  return proposal;
  }
  const requests=parseDailySource(source,areas),owned=state.sessions.filter(s=>s.noteBlockId===blockId);
  const protectedBlocks=protectedBlockIds===undefined?null:new Set(protectedBlockIds);
@@ -243,10 +370,13 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const conflict=state.sessions.find(s=>!claimed.has(s.id)&&!reconciled.has(s.id)&&!s.dailyRetired&&!s.manualSuperseded&&intersects(s));
  if(conflict)throw Error('Un intervallo appartiene a un’altra nota giornaliera collegata. Correggi anche quella nota.');
  normalizeArchive({...state,sessions:[...other,...candidates]});
- return {date,blockId,sessions:candidates,correctionIds,supersededIds:superseded.map(s=>s.id),retainedIds,retireIds,removeIds:removed.map(s=>s.id),unusedMinutes:requests.reduce((n,r)=>n+(r.unusedMinutes||0),0),planningKey:archivePlanningKey(state),recordedAt:now.toISOString(),source,previousSource,protectedBlockIds};
+ const proposal={date,blockId,sessions:candidates,correctionIds,supersededIds:superseded.map(s=>s.id),retainedIds,retireIds,removeIds:removed.map(s=>s.id),unusedMinutes:requests.reduce((n,r)=>n+(r.unusedMinutes||0),0),planningKey:archivePlanningKey(state),recordedAt:now.toISOString(),source,previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds};
+ if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
+ return proposal;
 }
 export function applyDailyPlan(state,proposal){
- if(proposal.records){applyRegister(state,proposal);return;}
+ const preserved=proposal.protectRegisterReplay?assertRegisterReplaySafe(state,proposal):undefined;
+ if(proposal.records){applyRegister(state,proposal,preserved);return;}
  const oldRecords=state.history.filter(h=>h.registerBlock===proposal.blockId);
  if(oldRecords.length){
   state.history=state.history.filter(h=>h.registerBlock!==proposal.blockId);

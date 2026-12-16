@@ -1,6 +1,7 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {withMembers} from './shared-sessions.js';
 import {matchBudgetHeading,parseAreaRegister} from './area-register.js';
-import {isCanonicalDaily,formatCanonicalRow,canonicalRow} from './canonical-daily.js';
+import {isCanonicalDaily,formatCanonicalRow,canonicalRow,canonicalSlots} from './canonical-daily.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {noteLinks} from './notes-integration.js';
 import {parseQuick} from '../core/tempo-simple.js';
@@ -62,11 +63,34 @@ export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,cus
  return row;
 }
 
+// Ordinary readers cannot represent a linked group in one row. Materialize
+// the same cycles the unlinked formatter would produce, without dropping links.
+// Do not replicate an existing identity or precision across several records.
+function linkedLegacyRows(entry,linkedNotes){
+ if(!linkedNotes?.length)return formatCanonicalRow(entry);
+ const {id,offsetMs,...timing}=entry;
+ const base=formatCanonicalRow({...timing,linkedNotes:[]});
+ const slots=canonicalSlots(canonicalRow(base));
+ if(slots.length>1&&(id||offsetMs))throw Error('Usa righe individuali per un gruppo con riferimenti e metadati.');
+ return slots.map(slot=>formatCanonicalRow({...slot,cycleMinutes:slot.minutes,linkedNotes,id,offsetMs},{candidate:true})).join('\n');
+}
+
 // UI inputs may still use the previous quick-entry grammar. Translate only
 // freshly generated rows; never normalize an existing historical source.
 export function canonicalPlannerRows(row,area,areas){
  if(row.trim().startsWith('+')){
-  try{canonicalRow(row);return row;}catch{/* legacy input may start with + */}
+  let parsed;
+  try{parsed=canonicalRow(row,{candidate:PILOT_PROFILE});}catch{/* legacy input may start with + */}
+  if(parsed){
+   // D006: the suffix clock is a valid read alias, but newly generated
+   // planner rows use the prefix clock. Never rewrite historical input.
+   const suffix=/^\+\s+(\S+(?:\s+\([^()\s]+\))?)\s+\+(\d\d:\d\d)(?=\s|$)(.*)$/.exec(row.trim());
+   if(!suffix)return row;
+   const ordered='+'+suffix[2]+' '+suffix[1]+suffix[3];
+   if(JSON.stringify(canonicalRow(ordered,{candidate:PILOT_PROFILE}))!==JSON.stringify(parsed))
+    throw Error('Orario non rappresentabile senza perdita.');
+   return ordered;
+  }
  }
  const parsed=parseAreaRegister(area+' 24h -30m\n'+row,areas);
  if(!parsed.slots.length||parsed.warnings?.length)throw Error('Attività non rappresentabile senza ambiguità.');
@@ -79,8 +103,8 @@ export function canonicalPlannerRows(row,area,areas){
    start=String(Math.floor(at/60)%24).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
    dayOffset=at>=1440;
   }
-  return formatCanonicalRow({minutes:slot.minutes,start,dayOffset,notes:slot.linkedNotes,
-   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes});
+  return linkedLegacyRows({minutes:slot.minutes,start,dayOffset,
+   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes},slot.linkedNotes);
  }).join('\n');
 }
 
@@ -110,7 +134,7 @@ export function appendAreaRow(markdown,block,area,row,areas){
  return markdown+(markdown&&!markdown.endsWith(nl)?nl:'')+nl+'```tempus'+nl+lines.join(nl)+nl+'```'+nl;
 }
 
-export function appendUnifiedAllocation(markdown,allocation,areas=[]){
+export function appendUnifiedAllocation(markdown,allocation,areas=[],options={}){
  const blocks=findDailyBlocks(markdown,true);
  if(blocks.length!==findDailyBlocks(markdown).length||blocks.length>1)
   throw Error('Usa un solo blocco TEMPVS chiuso nella nota giornaliera.');
@@ -122,7 +146,11 @@ export function appendUnifiedAllocation(markdown,allocation,areas=[]){
  if(isCanonicalDaily(block?.source)){
   if(at<0)throw Error('L’area deve essere già presente nella daily con il suo budget.');
   const {note,id,...entry}=allocation;
-  let row=formatCanonicalRow({...entry,note:note?.seconds!=null||note?.noBreak?null:note,id:note?.seconds!=null||note?.noBreak?undefined:id});
+  const shared=note?.seconds!=null||note?.noBreak;
+  const linkedNotes=!shared&&note?[note]:[];
+  let row=(options.candidate??PILOT_PROFILE)?
+   formatCanonicalRow({...entry,linkedNotes,id:shared?undefined:id},{candidate:true}):
+   linkedLegacyRows({...entry,id:shared?undefined:id},linkedNotes);
   if(note?.seconds!=null||note?.noBreak){
    const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
    row=withMembers(row,key,[note.noBreak?{...note,seconds:note.seconds??Math.round(entry.minutes*60),portion:true}:note],false,Boolean(note.noBreak));

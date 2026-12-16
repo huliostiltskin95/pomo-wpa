@@ -1,29 +1,40 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {Modal} from 'obsidian';
-const sections=[
- ['Budget per area','@Studio = 5h','Budget lordo della giornata.'],
- ['Sessioni consecutive','+09:00 2h','Quattro sessioni da 30 minuti (25+5).'],
- ['Senza orario','+ 1h','Due sessioni da programmare in seguito.'],
- ['Sessione con riferimento','+ 1h [[Nota#Heading]]\n+ 30m +09:30 [[Nota]]','Una sessione unica con riferimento facoltativo. Le task TEMPVS idonee dell’heading sono associate alla sessione.'],
- ['Ripetizioni esplicite','- 30m = 3 +09:00 @Studio','Tre sessioni da 30 minuti. Puoi indicare più inizi distinti oppure ometterli.'],
- ['Ciclo personalizzato','+11:00 1h30m (40m)','Due cicli di 40 minuti e uno di 10, sempre in rapporto 5:1.'],
- ['Dopo mezzanotte','+23:30 2h\n+25:30 30m','25:30 indica l’01:30 del giorno seguente.'],
- ['Task senza pausa','- [ ] Routine ⌚️1x3m!\n- [ ] Lettura ⌚️1x30m','Il suffisso ! esenta la task dalle pause automatiche. Una sessione mista conserva la pausa; dal pannello si può cambiare la regola per la singola sessione.'],
- ['Sessione conclusa','+09:00 30m done [[Nota A]] [[Nota B]]','Le note sono facoltative e il tempo lordo viene suddiviso in parti uguali.'],
- ['Consuntivo automatico','C: 15m @Studio','Calcolato dalle sole sessioni concluse; non modificare a mano.'],
+import {dailyGuideExamples,taskGuideExamples} from './parser-guide-examples.js';
+
+const secondary=[
+ ['Ripetizioni esplicite (legacy)','- 30m = 3 +09:00 @Studio','Tre sessioni da 30 minuti. Usa più inizi distinti oppure omettili.'],
  ['Stima in una nota','T: 7h @Studio','Non riserva né contabilizza sessioni.'],
- ['Consuntivo facoltativo','T: 8/7h @Studio','8 ore effettive registrate manualmente su 7 stimate.']
+ ['Consuntivo automatico','C: 15m @Studio','Derivato dalle sessioni concluse; non modificare a mano.'],
+ ['Consuntivo facoltativo','T: 8/7h @Studio','8 ore registrate manualmente su 7 stimate; non crea credito giornaliero.']
 ];
 export class ParserGuide extends Modal {
  onOpen(){
   const root=this.contentEl;root.addClass('tempvs-parser-guide');
   root.createEl('h2',{text:'Guida TEMPVS · tempo per area'});
-  root.createEl('p',{text:'La daily è l’unica fonte del tempo giornaliero. I riferimenti alle note o agli heading sono facoltativi; puoi aggiungerli prima o dopo la sessione.'});
-  root.createEl('pre').createEl('code',{text:'@Studio = 5h\n+10:00 1h\n+ 1h\n+15:00 1h30m\n\n@Personale = 2h\n+18:00 30m'});
-  for(const [title,syntax,effect] of sections){
-   const details=root.createEl('details');details.createEl('summary',{text:title});
-   details.createEl('pre').createEl('code',{text:syntax});details.createEl('p',{text:effect});
-  }
-  root.createEl('p',{text:'Riordina o alterna le sessioni per area. Le stime nelle note e i consuntivi manuali non alterano la daily.'});
+  root.createEl('p',{text:'La daily è l’unica fonte del tempo giornaliero. Budget, stima, tempo lordo e concentrazione effettiva restano distinti. Una task si completa soltanto manualmente.'});
+  const section=(title,examples)=>{
+   root.createEl('h3',{text:title});
+   for(const {title,source,effect} of examples){
+    const details=root.createEl('details');details.createEl('summary',{text:title});
+    details.createEl('pre').createEl('code',{text:source});details.createEl('p',{text:effect});
+   }
+  };
+  section(PILOT_PROFILE?'Daily · sintassi pilota':'Daily · sintassi ordinaria',dailyGuideExamples.filter(e=>!e.candidate&&!e.coordinated&&(!PILOT_PROFILE||!e.title.startsWith('Riferimenti ·'))));
+  section('Task Markdown · sintassi ordinaria',taskGuideExamples.filter(e=>!e.candidate));
+  root.createEl('h3',{text:'Programmazione e diagnostica'});
+  root.createEl('p',{text:'TEMPVS: Pianifica task sotto il cursore. L’avvio preciso e la programmazione del residuo richiedono un registro per area (anche legacy) o una daily vuota. Le vecchie fasce senza registro restano leggibili e non sono convertite automaticamente (Q10).'});
+  root.createEl('p',{text:'Un errore nella daily impedisce il nuovo piano. Controlla riga, colonna e rimedio; un prefisso incompleto non è una sessione valida. Il riepilogo è di sola lettura.'});
+  root.createEl('p',{text:'Un heading con marker di gruppo storico non viene materializzato automaticamente se ciò perderebbe la deduplicazione: il testo resta intatto e viene segnalata l’esclusione (Q06).'});
+  root.createEl('p',{text:'Nel blocco canonico, Prova sintassi TEMPVS apre una bozza separata: puoi modificare il testo, premere Verifica sintassi e consultare durate, budget e sessioni. Chiudi anteprima senza modificare la daily. Non è una verifica delle sovrapposizioni o del salvataggio.'});
+  root.createEl('p',{text:'Se compare una correzione formale, copiala esplicitamente e incollala solo nella riga indicata dopo averla controllata. Non vengono corretti automaticamente orari, durate o consuntivi.'});
+  root.createEl('p',{text:'Nel singolo blocco canonico, digita @ e parte del nome dell’area oppure un budget con quantità senza unità. Se l’editor di Obsidian mostra il completamento, scegli esplicitamente l’area o m/h. Nessuna quantità viene inserita automaticamente.'});
+  root.createEl('h3',{text:PILOT_PROFILE?'Grammatica candidata · attiva nella beta':'Grammatica candidata · non ancora attivata'});
+  root.createEl('p',{text:(PILOT_PROFILE?'Profilo beta: aggiorna tutti i dispositivi prima di usare la nuova sintassi nel vault sincronizzato e conserva una copia di sicurezza. ':'Gli esempi seguenti descrivono il contratto futuro, non abilitano alcuna funzionalità. ')+'Il residuo di una stima breve usa soltanto il lordo registrato e le prenotazioni non ambigue, mai il focus misurato (Q08).'});
+  section('Daily e task candidate', [...dailyGuideExamples.filter(e=>e.candidate),...taskGuideExamples.filter(e=>e.candidate)].map(e=>PILOT_PROFILE?{...e,effect:e.effect.replace('Solo profilo candidato; non usare prima dell’attivazione.','Profilo beta attivo: aggiorna prima tutti i lettori del vault.')}:e));
+  section('Precisione · aggiornamento coordinato necessario',dailyGuideExamples.filter(e=>e.coordinated));
+  section('Forme secondarie e stime nelle note',secondary.map(([title,source,effect])=>({title,source,effect})));
+  root.createEl('p',{text:'Non riscrivere automaticamente le vecchie daily. Riordina o alterna le sessioni per area soltanto con i comandi espliciti.'});
  }
  onClose(){this.contentEl.empty();}
 }

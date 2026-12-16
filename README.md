@@ -1,11 +1,36 @@
+## TEMPVS · Guida del parser (ramo candidato, non pubblicato)
+
+La grammatica ordinaria rimane attiva. In una daily, il budget `@Studio = 5h` non crea sessioni; `+09:00 2h` crea quattro cicli lordi da 30 minuti. Con `+09:00 1h [[Nota#Heading|Titolo]]`, il lettore ordinario crea invece una sola sessione da 60 minuti. Per un ciclo personalizzato senza riferimenti: `+11:00 1h30m (40m)` → 40 + 40 + 10 minuti. `+ 1h` lascia l'orario libero; `+25:30` indica le 01:30 del giorno successivo.
+
+Nelle task Markdown usa ancora `⌚️3x30m`, oppure `⌚️1x30m=5m @Studio` per una quota esplicita, e `!` per una task senza pausa. La stima non crea sessioni da sola; il completamento della task resta manuale.
+
+### Strumenti di verifica del testo
+
+- **Prova sintassi TEMPVS**: apri una bozza separata dal blocco canonico, modifica il testo e premi **Verifica sintassi**. Consulta il riepilogo o gli errori (riga, colonna e rimedio), quindi **Chiudi anteprima**. Nessuna scrittura nella daily o nell'archivio. La prova non verifica sovrapposizioni o sicurezza del commit.
+- Le correzioni formali suggerite sono copiabili su richiesta, mai applicate automaticamente. Controlla la riga prima di incollarle.
+- Nel singolo blocco canonico non associato a un'intestazione, il completamento dell'editor può proporre aree configurate dopo `@` e unità m/h per una quantità già digitata. L'inserimento richiede una scelta esplicita nella UI dell'host; nessuna quantità o orario viene inventato. Il popup va verificato nell'Obsidian reale.
+
+### Candidato, non ancora attivato
+
+- D004/D006: `+09:00 1h (30m) [[Nota#Heading|Titolo]]` crea due cicli da 30 minuti solo nel profilo candidato; i collegamenti non cambiano la suddivisione.
+- D005/Q07: `⌚️40m!` produce 30 + 10 minuti, entrambi senza pausa; le quote richiedono la forma esplicita NxDm. `⌚️40m +15:00 +18:00` assegna due orari distinti.
+- Q06: preservare i marker di gruppo storici e segnalare l'esclusione dalla materializzazione incompatibile, senza riscrivere il gruppo.
+- Q08: il residuo esatto sottrae il lordo registrato e le prenotazioni non ambigue, non il focus misurato.
+- Q09: `+09:00 1650s (1650s) [[Nota]]` è una riga individuale precisa nel nuovo lettore. **1.2.0 non la legge:** prima di attivare il writer aggiornare tutti i lettori del vault. Nessuna migrazione automatica.
+- Q10: avvio preciso e residuo associato soltanto in registri per area o daily vuote predisponibili; il non-register storico rimane invariato.
+
+Il riepilogo è di sola lettura; un errore non produce un piano parziale. Le forme e le durate degli esempi della guida interna sono raccolte in [parser-guide-examples.js](obsidian/parser-guide-examples.js) e sottoposte ai test dei lettori in [parser-guide-examples.test.mjs](tests/parser-guide-examples.test.mjs). La PWA attiva conserva il proprio pianificatore e la propria sintassi.
+
+## Documentazione storica delle release
+
 ## TEMPVS 0.11.1 · Grammatica canonica della daily
 
-Una sezione per area, orario prima della durata, ciclo facoltativo tra parentesi e nota facoltativa. Il ciclo standard è 30 minuti lordi; il pannello ordina cronologicamente le sessioni e la daily mantiene il raggruppamento per area.
+Una sezione per area, orario prima della durata, ciclo facoltativo tra parentesi e nota facoltativa. Il ciclo standard senza riferimenti è 30 minuti lordi; una riga con riferimenti rappresenta invece una sola sessione nel lettore ordinario. Il pannello ordina cronologicamente le sessioni e la daily mantiene il raggruppamento per area.
 
 ```TEMPVS
 @Studio = 5h
 +09:00 2h [[Ovidio]]
-+11:00 1h30m (40m) [[Seneca]]
++11:00 1h30m (40m)
 + 1h [[Virgilio]]
 
 @Lavoro = 3h

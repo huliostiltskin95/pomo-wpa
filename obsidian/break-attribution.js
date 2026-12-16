@@ -1,7 +1,7 @@
 import {observedCycle,validateCycles} from './cycle-attribution.js';
 import {withMembers,membersOf} from './shared-sessions.js';
 import {sessionBounds,getPhase,mmss} from '../core/tempo-core.js';
-import {prepareDailyPlan} from './daily-plan.js';
+import {prepareDailyPlan,replayKey} from './daily-plan.js';
 import {canonicalSessionLine} from './canonical-session.js';
 import {replaceSessionRows} from './session-edit.js';
 import {taskNote} from './task-syntax.js';
@@ -105,10 +105,10 @@ export async function saveBreakAttribution(p,active,phase,initial,selection,aliv
    line=alone?withMembers(raw,draft.sessionId,draft.members,draft.locked,draft.continuous,draft.pauseMode,draft.actualWorkSeconds,cycles):canonicalSessionLine(draft,current.session,binding.date);
   }else{recordedShares(draft,Math.round(draft.minutes*60));line=canonicalSessionLine(draft,current.session,binding.date);}
   const source=replaceSessionRows(binding,rows,sessions,new Map([[draft.sessionId,[line]]]));
-  const plan=prepareDailyPlan({source,date:binding.date,blockId:current.id,state:p.state,previousSource:binding.source,protectedBlockIds:p.daily.protectedBlocks(current.id)});
+  const plan=prepareDailyPlan({source,date:binding.date,blockId:current.id,state:p.state,previousSource:binding.source,protectedBlockIds:p.daily.protectedBlocks(current.id),deferRegisterProtection:true});
   const replacement=plan.sessions.find(s=>s.id===current.session.id);
   if(plan.records.length!==rows.length||!replacement||+sessionBounds(replacement).start!==+sessionBounds(current.session).start||+sessionBounds(replacement).end!==+sessionBounds(current.session).end||replacement.breakEnabled!==current.session.breakEnabled||replacement.workMinutes!==current.session.workMinutes||replacement.customBreakMinutes!==current.session.customBreakMinutes)throw Error('La modifica altererebbe la sessione o il timer.');
-  guard();await p.daily.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true});
+  guard();await p.daily.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit:{kind:'attribution',id:current.session.id,parts:[current.session.id],before:replayKey(current.row),work,until:+phase.end},originalSource:binding.source,preserveSource:true});
  });
 }
 const el=(parent,tag,text)=>{const n=parent.ownerDocument.createElement(tag);if(text!==undefined)n.textContent=text;parent.appendChild(n);return n;};

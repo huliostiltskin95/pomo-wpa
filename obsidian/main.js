@@ -2,6 +2,7 @@ import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
 import {TaskSync} from './task-sync.js';
+import {openTaskAtCursor} from './task-ui.js';
 import {sessionTasks} from './shared-ui.js';
 import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
@@ -764,6 +765,7 @@ export default class TempvsPlugin extends Plugin {
     this.addCommand({id:"refresh-google-calendars",name:"Aggiorna Google Calendar",callback:syncCalendars});
     this.registerView(VIEW_TYPE, leaf => new TempvsView(leaf, this));
     this.addSettingTab(new TempvsSettings(this.app,this));
+    this.addCommand({id:"plan-task-at-cursor",name:"Pianifica task sotto il cursore",editorCallback:(editor,view)=>openTaskAtCursor(this,editor,view.file).catch(e=>new Notice(e.message))});
     this.addCommand({id:"parser-guide",name:"Guida alla sintassi TEMPVS",callback:()=>new ParserGuide(this.app).open()});
     this.addCommand({ id: "open-tempvs", name: "Apri timer TEMPVS", callback: () => this.openView() });
     this.addCommand({ id: "pause-tempvs", name: "Pausa o riprendi TEMPVS", callback: () => this.togglePause().catch(e => new Notice(e.message)) });

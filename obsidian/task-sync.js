@@ -1,10 +1,12 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
-import {localDateString,sessionBounds} from '../core/tempo-core.js';
-import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats} from './task-syntax.js';
-import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
+import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
+import {fileTasks,markTask,taskNote,taskTarget,startsFor,taskStats,taskSlotMinutes,taskTimingText,remainingTaskSlots} from './task-syntax.js';
+import {findDailyBlocks,replaceDailyBlock,validDay} from './daily-plan.js';
 import {appendUnifiedAllocation} from './daily-allocations.js';
+import {isCanonicalDaily} from './canonical-daily.js';
 import {legacyRecords,legacyRow} from './session-order.js';
 import {isRegister} from './daily-register.js';
 import {noteLinks} from './notes-integration.js';
@@ -12,11 +14,11 @@ import {noteLinks} from './notes-integration.js';
 const makeId=()=>'tv-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 export class TaskSync {
  constructor(plugin){
-  this.plugin=plugin;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
+  this.plugin=plugin;this.candidateTaskGrammar=PILOT_PROFILE;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
  }
  get daily(){return this.plugin.daily;}
  index(path,text){
-  const tasks=fileTasks(text,true).map(t=>({...t,path}));
+  const tasks=fileTasks(text,true,{candidate:this.candidateTaskGrammar}).map(t=>({...t,path}));
   if(tasks.length){
    const names=new Set(findDailyBlocks(text).flatMap(b=>b.source.split(/\r?\n/)).map(l=>/^\s*T:.*?\s+@(.+?)\s*$/i.exec(l)?.[1]).filter(Boolean));
    this.ledgerAreas.set(path,names);
@@ -156,6 +158,60 @@ export class TaskSync {
   if(issue)this.notify(path,issue);else this.errors.delete(path);
   this.daily.refresh(path);
  }
+ // The task-specific transform is the only route that appends ordinary
+ // task links; writeAllocations keeps its generic area-only guard.
+ assertRegisterTaskSource(text){
+  const blocks=findDailyBlocks(text,true);
+  if(blocks.length!==findDailyBlocks(text).length||blocks.length>1)throw Error('Controlla i blocchi TEMPVS della daily.');
+  const source=blocks[0]?.source;
+  if(source?.trim()&&!isRegister(source,this.plugin.config.areas))throw Error('L’avvio preciso di una task richiede un blocco giornaliero per aree. La daily storica non viene convertita.');
+ }
+ appendTaskRequests(text,requests,task,source){
+  if(source?.trim()&&!isRegister(source,this.plugin.config.areas)&&requests.length){
+   if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
+   if(requests.some(r=>r.offsetMs!==undefined))throw Error('L’avvio preciso di una task richiede un blocco giornaliero per aree.');
+   const current=findDailyBlocks(text)[0];
+   const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
+   return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
+  }
+  // A second-exact legacy row must be writable by the completion writer:
+  // its existing explicit-member form preserves the sole task's gross share.
+  const legacy=!isCanonicalDaily(source);
+  return requests.reduce((body,row)=>appendUnifiedAllocation(body,legacy&&!Number.isInteger(row.minutes)&&row.note.seconds===undefined?
+   {...row,note:{...row.note,seconds:Math.round(row.minutes*60)}}:row,this.plugin.config.areas,{candidate:this.candidateTaskGrammar}),text);
+ }
+ async startManual(original,area,additional=false){
+  const now=new Date();
+  return this.scheduleManual(original,localDateString(now),area,formatTime(now),1,additional,now.getSeconds()*1000+now.getMilliseconds());
+ }
+ async scheduleManual(original,day,area,clock,count,additional=false,offsetMs){
+  const current=(await this.refreshTask(original)).task;
+  if(current.line!==original.line)throw Error('La task è cambiata. Riapri la nota.');
+  if(current.done||current.unestimated)throw Error('Serve una task aperta con stima.');
+  if(!validDay(day)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(clock))throw Error('Scegli una giornata e un orario validi.');
+  if(offsetMs!==undefined&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||count!==1))throw Error('Avvio preciso non valido.');
+  if(!Number.isSafeInteger(count)||count<1||current.slotMinutes&&count>current.count)throw Error('Numero di sessioni non valido.');
+  if(!this.areas(current).some(a=>a.name===area))throw Error('Scegli un’area valida per la task.');
+  const remaining=task=>task.slotMinutes?(additional?task.slotMinutes:remainingTaskSlots(task,task.id?this.stats(task).rows:[])):null;
+  const available=remaining(current);
+  if(available&&count>available.length)throw Error('Numero di sessioni superiore a quelle residue. Per altro lavoro scegli sessioni aggiuntive.');
+  const requiresRegister=offsetMs!==undefined||Boolean(current.slotMinutes)||Boolean(current.noBreak);
+  // Q10: reject a historical source or template before assigning a task ID.
+  if(requiresRegister)this.assertRegisterTaskSource(await this.daily.allocationDraft(day));
+  const task=await this.identify(current);
+  const selected=remaining(task);
+  if(JSON.stringify(selected)!==JSON.stringify(available))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
+  const selection={...task,count,times:[clock],...(selected?{slotMinutes:selected.slice(0,count)}:{})};
+  const requests=startsFor(selection,day).map((s,i)=>({id:'slot-'+makeId(),date:day,area,start:s.start,minutes:taskSlotMinutes(selection,i),cycleMinutes:taskSlotMinutes(selection,i),dayOffset:s.date!==day,note:taskNote(task),...(offsetMs!==undefined?{offsetMs}:{})}));
+  const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
+  await this.daily.writeAllocations([{date:day,area}],false,text=>{
+   if(requiresRegister)this.assertRegisterTaskSource(text);
+   const block=findDailyBlocks(text)[0];
+   if(binding&&(binding.source??'')!==(block?.source??''))throw Error('La daily è cambiata. Attendi la sincronizzazione.');
+   if(JSON.stringify(remaining(task))!==JSON.stringify(selected))throw Error('Le sessioni della task sono cambiate. Riapri la pianificazione.');
+   return this.appendTaskRequests(text,requests,task,block?.source);
+  });
+ }
  async apply(original,chosenArea){
   let task=await this.identify(original);
   const {rows}=this.stats(task);
@@ -178,7 +234,7 @@ export class TaskSync {
   const remove=new Set(mutable.map(r=>r.sourceRow));
   if([...remove].some(row=>!Number.isInteger(row)||keep.has(row)))throw Error('La riga contiene anche sessioni svolte. Modifica le sessioni future dalla daily.');
   if(!firstSchedule&&slots.slice(protectedRows.length).some(s=>s.instant<=Date.now()))throw Error('Modifica soltanto gli orari futuri. Le sessioni svolte sono nello storico.');
-  const requests=slots.slice(protectedRows.length).map((s,i)=>({id:'slot-'+(mutable[i]?.sessionId||makeId()),date:day,area,minutes:task.minutes,cycleMinutes:task.minutes,
+  const requests=slots.slice(protectedRows.length).map((s,i)=>({id:'slot-'+(mutable[i]?.sessionId||makeId()),date:day,area,minutes:taskSlotMinutes(task,i+protectedRows.length),cycleMinutes:taskSlotMinutes(task,i+protectedRows.length),
    start:s.start,dayOffset:s.date!==day,note:taskNote(task)}));
   const binding=Object.values(this.daily.bindings).find(b=>b.date===day);
   const transform=text=>{
@@ -188,13 +244,7 @@ export class TaskSync {
     const lines=block.source.split(/\r?\n/);
     text=replaceDailyBlock(text,block,lines.filter((_,i)=>!remove.has(i)).join('\n'));
    }
-   if(binding?.source.trim()&&!isRegister(binding.source,this.plugin.config.areas)&&requests.length){
-    if(task.noBreak)throw Error('Usa un blocco giornaliero per aree per programmare task senza pausa.');
-    const current=findDailyBlocks(text)[0];
-    const extra=requests.map(r=>legacyRow(r.area,r.minutes,r.start,r.dayOffset,[r.note],r.minutes,undefined,undefined));
-    return replaceDailyBlock(text,current,[current.source,...extra].filter(Boolean).join('\n'));
-   }
-   return requests.reduce((body,row)=>appendUnifiedAllocation(body,row,this.plugin.config.areas),text);
+   return this.appendTaskRequests(text,requests,task,binding?.source);
   };
   if(requests.length||remove.size)await this.daily.writeAllocations([{date:day,area}],false,transform);
   task=await this.edit(task,line=>markTask(line,task.id,day,task.token));
@@ -203,7 +253,7 @@ export class TaskSync {
  async reflect(task){
   const {rows}=this.stats(task);
   const list=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
-  const full=list.length===task.count&&list.every(r=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===task.minutes&&r.registerDay===list[0].registerDay);
+  const full=list.length===task.count&&list.every((r,i)=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===taskSlotMinutes(task,i)&&r.registerDay===list[0].registerDay);
   let clocks=[];
   if(full){
    const times=list.map(r=>r.start);
@@ -215,8 +265,7 @@ export class TaskSync {
    else if(compact)clocks=[times[0]];
   }
   if(clocks.join()===task.times.join())return;
-  const text='⌚️'+task.count+'x'+task.minutes+'m'+(task.quota||'')+(task.noBreak?'!':'')+clocks.map(c=>' +'+c).join('');
-  const token=[task.count+'x'+task.minutes+'m',...clocks.map(c=>'+'+c)].join(',');
+  const {text,token}=taskTimingText(task,clocks);
   await this.edit(task,line=>markTask(line.slice(0,task.start)+text+line.slice(task.end),task.id,list[0]?.registerDay||task.day,token));
  }
  changed(before='',after=''){

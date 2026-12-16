@@ -54,7 +54,11 @@ test('canonical write-back preserves gross duration and next-day offsets',()=>{
 test('allocation writer uses an existing canonical area section',()=>{
  const original='~~~tempus\n@Studio = 5h\n@Lavoro = 0h\n~~~\n';
  const next=appendUnifiedAllocation(original,{area:'Studio',minutes:60,start:'09:00',note:{path:'Ovidio'}},areas);
- assert.match(next,/\+09:00 1h\n@Lavoro/);
+ assert.match(next,/\+09:00 30m \[\[Ovidio\]\]\n\+09:30 30m \[\[Ovidio\]\]\n@Lavoro/);
+ const written=parseAreaRegister(next.split('~~~tempus\n')[1].split('\n~~~')[0],areas);
+ assert.deepEqual(written.slots.map(s=>[s.start,s.minutes,s.linkedNotes[0].path]),[['09:00',30,'Ovidio'],['09:30',30,'Ovidio']]);
+ assert.equal(written.budgets[0].assigned,3600);
+ assert.equal(written.budgets[1].assigned,0);
  assert.throws(()=>appendUnifiedAllocation(original,{area:'Personale',minutes:30},areas),/già presente/);
  const planned=canonicalPlannerRows('09:00 2x40m','Studio',areas);
  const {slots}=parseAreaRegister('@Studio = 5h\n'+planned,areas);
@@ -79,4 +83,41 @@ test('linked canonical rows are one session, optional suffix clock and alias rou
  assert.equal(slots.length,2);assert.equal(slots[0].minutes,60);assert.equal(slots[0].start,null);assert.deepEqual(slots[0].linkedNotes,[{path:'Nota#Heading',label:'Routine'}]);assert.equal(slots[1].start,'11:00');
  assert.throws(()=>canonicalRow('+09:00 1h (30m) [[Nota]]'));
  assert.equal(formatCanonicalRow({minutes:60,cycleMinutes:60,linkedNotes:slots[0].linkedNotes}),'+ 1h [[Nota#Heading|Routine]]');
+});
+
+
+test('Q09 seconds syntax is confined to single session rows and counts integer seconds',()=>{
+ for(const candidate of [false,true]){
+  const opts={candidate};
+  for(const seconds of [1,31,59,61,1650,3601,86399,86400]){
+   const line='+00:00 '+seconds+'s ('+seconds+'s) [[A|Alias]]';
+   const {slots,budgets}=parseAreaRegister('@Studio = 24h\n'+line,areas,undefined,opts);
+   assert.equal(slots.length,1);assert.equal(Math.round(slots[0].minutes*60),seconds);
+   assert.equal(budgets[0].assigned,seconds);
+   const written=formatCanonicalRow({minutes:seconds/60,cycleMinutes:seconds/60,start:'00:00',linkedNotes:slots[0].linkedNotes,id:'slot-q09'},opts);
+   assert.equal(Math.round(parseAreaRegister('@Studio = 24h\n'+written,areas,undefined,opts).slots[0].minutes*60),seconds);
+  }
+  assert.equal(parseAreaRegister('@Studio = 2h\n+18:00 1650s [[A]]',areas,undefined,opts).slots[0].minutes,27.5);
+  for(const row of ['+ 0s','+ 86401s','+ 1.5s','+ 3601s (30m)','+ 1h (1650s)','+47:59 61s (61s)','+47:59 59s (59s) <!-- tempvs-start:2000 -->'])
+   assert.throws(()=>parseAreaRegister('@Studio = 24h\n'+row,areas,undefined,opts),/Riga 2/);
+  assert.throws(()=>parseAreaRegister('@Studio = 1650s',areas,undefined,opts),/Riga 1/);
+  assert.throws(()=>formatCanonicalRow({minutes:0.025,cycleMinutes:0.025,start:'00:00'},opts),/secondi interi/);
+ }
+});
+
+test('D006 new planner rows write prefix clocks and retain duration, cycle, aliases and midnight',()=>{
+ const rows=[
+  ['+ 1h (40m) +23:30','+23:30 1h (40m)'],
+  ['+ 30m +25:00 [[Nota#II|Titolo +11:00 📚]]','+25:00 30m [[Nota#II|Titolo +11:00 📚]]'],
+  ['+ 1650s (1650s) +09:00 [[Nota]]','+09:00 1650s (1650s) [[Nota]]'],
+  ['+09:00 30m [[Nota|+11:00]]','+09:00 30m [[Nota|+11:00]]'],
+  ['+ 30m [[Nota|+11:00]]','+ 30m [[Nota|+11:00]]']
+ ];
+ for(const [input,expected] of rows){
+  const written=canonicalPlannerRows(input,'Studio',areas);
+  assert.equal(written,expected);
+  assert.deepEqual(parseAreaRegister('@Studio = 5h\n'+written,areas),parseAreaRegister('@Studio = 5h\n'+input,areas));
+ }
+ const historical='@Studio = 5h\n+ 1h (40m) +23:30';
+ assert.deepEqual(parseAreaRegister(historical,areas).slots.map(s=>[s.start,s.dayOffset,s.minutes]),[['23:30',0,40],['00:10',1,20]]);
 });

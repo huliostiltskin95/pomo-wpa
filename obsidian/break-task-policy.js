@@ -1,4 +1,5 @@
 import {localDateString,sessionBounds,getPhase} from '../core/tempo-core.js';
+import {taskWorkSeconds} from './shared-sessions.js';
 
 // An internal pause targets only the next cycle, not the entire remaining interval.
 export function nextBreakTarget(sessions,phase,active){
@@ -33,7 +34,7 @@ export function eligibleBreakTask(task,day,dependencies,{includeUndated=false}={
 export function breakTaskCandidates(tasks,session,dependencies,options={}){
  const day=localDateString(sessionBounds(session).start),capacity=options.capacity??Math.round((+sessionBounds(session).end-+sessionBounds(session).start)/1000);
  return tasks.filter(t=>eligibleBreakTask(t,day,dependencies,options)&&(!options.compatible||options.compatible(t)))
-  .map(t=>{const residual=t.unestimated?null:Math.max(0,Number(options.remaining?.(t)??t.count*(t.seconds??t.minutes*60))||0);
+  .map(t=>{const residual=t.unestimated?null:Math.max(0,Number(options.remaining?.(t)??taskWorkSeconds(t))||0);
    return {...t,residual,fits:residual!==null&&residual>0&&residual<=capacity,dates:t.dates||tasksDates(t.line)};})
   .sort((a,b)=>(b.priority??2)-(a.priority??2)||(a.dates.due||'9999').localeCompare(b.dates.due||'9999')||Number(b.fits)-Number(a.fits)||(a.residual??Infinity)-(b.residual??Infinity)||a.path.localeCompare(b.path)||a.index-b.index);
 }
