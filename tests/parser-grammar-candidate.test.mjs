@@ -197,6 +197,12 @@ test('D009 grouped heading materialization preserves siblings, IDs and task quot
  const marked={...plan,source:source.replace('[[Routine#Mattina|Alias]]','[[Routine#Mattina|Alias]] <!-- tempvs-allocation:group-marker -->')};
  await assert.rejects(materializeHeadings(daily,marked,context),/marker/);
  assert.equal(identified,2);
+ // Even a single historical row with a non-slot import marker must retain
+ // its original identity; no task IDs should be touched.
+ const singleton=prepareDailyPlan({source:'@Studio = 2h\n+09:00 1h [[Routine#Mattina|Alias]] <!-- tempvs-allocation:group-marker -->',date,blockId,state,candidateGrammar:true,id:()=> 'single-'+(++n)});
+ assert.equal(singleton.records.length,1);
+ await assert.rejects(materializeHeadings(daily,singleton,context),/marker/);
+ assert.equal(identified,2);
  const protectedPlan={...plan,records:plan.records.map((r,i)=>i===0?{...r,locked:true}:r)};
  assert.equal(await materializeHeadings(daily,protectedPlan,context),source);
  assert.equal(identified,2);
