@@ -154,6 +154,29 @@ try {
   }),beforeCopy);
   await page.evaluate(()=>{delete navigator.clipboard;delete globalThis.copiedTempvsRow;});
   console.log('Canonical whitespace suggestion: explicit copy, daily and archive unchanged.');
+
+  await invalidDaily.getByRole('button',{name:'Prova sintassi TEMPVS'}).click();
+  const textPreview=page.locator('.tempvs-text-preview');
+  assert.match(await textPreview.locator('[role=alert]').textContent(),/DAILY_ROW/);
+  const draft=textPreview.getByRole('textbox',{name:'Testo TEMPVS di prova'});
+  await draft.fill('@Studio = 2h\n+23:30 1h30m (40m)\n+09:00 30m done=1799s');
+  assert.equal(await textPreview.locator('.tempvs-text-preview-result').textContent(),'');
+  await textPreview.getByRole('button',{name:'Verifica sintassi'}).click();
+  assert.match(await textPreview.locator('summary').textContent(),/4 sessioni.*Programmato 1 h 30 min.*Consuntivo dichiarato 29 min 59 s.*Residuo 0 min/);
+  await textPreview.locator('summary').click();
+  assert.match(await textPreview.textContent(),/00:10 \(\+1g\).*40 min/);
+  await draft.fill('@Studio = 1h\n+99:00 30m\n+');
+  await textPreview.getByRole('button',{name:'Verifica sintassi'}).click();
+  assert.equal(await textPreview.locator('summary').count(),0);
+  assert.match(await textPreview.locator('[role=alert]').textContent(),/Riga 3, colonna 1 · DAILY_ROW · Incompleta/);
+  await textPreview.getByRole('button',{name:'Chiudi anteprima'}).click();
+  assert.equal(await textPreview.count(),0);
+  assert.deepEqual(await page.evaluate(()=>{
+    const file=plugin.app.vault.getAbstractFileByPath('2099-11-08.md');
+    return {text:file.text,history:JSON.stringify(plugin.state.history),sessions:JSON.stringify(plugin.state.sessions)};
+  }),beforeCopy);
+  console.log('Canonical draft preview: totals, midnight, diagnostics, stale results and archive unchanged.');
+
   console.log('D007 daily summary: closed areas, exact totals, read-only disclosure and visible invalid row passed.');
   await page.evaluate(()=>plugin.commands['parser-guide'].callback());
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
