@@ -808,3 +808,29 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
  assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
  await p.onunload();
 });
+
+ test('manual candidate scheduling uses the remaining slot and allows explicit extra work',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-18',vault=p.app.vault;
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 3h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('ManualResidual.md','- [ ] Lettura ⌚️40m @Studio ^residual');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const rows=()=>p.state.history.filter(r=>r.registerDay===date);
+ const first=rows()[0].sessionId;
+ assert.deepEqual(Array.from(rows(),r=>r.minutes),[30]);
+ const before=day.text;
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','18:00',2),/superiore a quelle residue/);
+ assert.equal(day.text,before);
+ await p.taskSync.scheduleManual(task,date,'Studio','18:00',1);
+ assert.deepEqual(Array.from(rows(),r=>[r.start,r.minutes]),[['15:00',30],['18:00',10]]);
+ assert.equal(rows()[0].sessionId,first);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','19:00',1),/superiore a quelle residue/);
+ await p.taskSync.scheduleManual(task,date,'Studio','19:00',1,true);
+ assert.deepEqual(Array.from(rows(),r=>r.minutes),[30,10,30]);
+ assert.ok(rows().every(r=>r.planned&&!r.completed));
+ assert.equal(p.taskSync.stats(task).seconds,0);
+ await p.onunload();
+});
