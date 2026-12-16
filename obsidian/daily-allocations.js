@@ -78,7 +78,18 @@ function linkedLegacyRows(entry,linkedNotes){
 // freshly generated rows; never normalize an existing historical source.
 export function canonicalPlannerRows(row,area,areas){
  if(row.trim().startsWith('+')){
-  try{canonicalRow(row);return row;}catch{/* legacy input may start with + */}
+  let parsed;
+  try{parsed=canonicalRow(row);}catch{/* legacy input may start with + */}
+  if(parsed){
+   // D006: the suffix clock is a valid read alias, but newly generated
+   // planner rows use the prefix clock. Never rewrite historical input.
+   const suffix=/^\+\s+(\S+(?:\s+\([^()\s]+\))?)\s+\+(\d\d:\d\d)(?=\s|$)(.*)$/.exec(row.trim());
+   if(!suffix)return row;
+   const ordered='+'+suffix[2]+' '+suffix[1]+suffix[3];
+   if(JSON.stringify(canonicalRow(ordered))!==JSON.stringify(parsed))
+    throw Error('Orario non rappresentabile senza perdita.');
+   return ordered;
+  }
  }
  const parsed=parseAreaRegister(area+' 24h -30m\n'+row,areas);
  if(!parsed.slots.length||parsed.warnings?.length)throw Error('Attività non rappresentabile senza ambiguità.');
