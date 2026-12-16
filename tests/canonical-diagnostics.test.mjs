@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {diagnoseCanonicalRegister,parseAreaRegister} from '../obsidian/area-register.js';
+
+const areas=[{id:'s',name:'Studio'},{id:'p',name:'Personale'}];
+
+test('canonical diagnostics collect independent errors with original UTF-16 CRLF spans',()=>{
+ const source=['@Studio = 5h','  +99:00 30m [[📚|Test]]','+','@Inesistente = 1h','+08:00 1h','@Personale = 1h',' +09:00 0m','+10:00 30m'].join('\r\n');
+ const errors=diagnoseCanonicalRegister(source,areas);
+ assert.deepEqual(errors.map(d=>[d.code,d.line,d.column,d.status]),[
+  ['DAILY_ROW',2,3,'invalid'],['DAILY_ROW',3,1,'incomplete'],
+  ['DAILY_BUDGET',4,1,'invalid'],['DAILY_ROW',7,2,'invalid']
+ ]);
+ assert.deepEqual(errors.map(d=>source.slice(d.span.start,d.span.end)),[
+  '+99:00 30m [[📚|Test]]','+','@Inesistente = 1h','+09:00 0m'
+ ]);
+ assert.ok(errors.every(d=>d.remedy&&d.endColumn>d.column));
+ assert.deepEqual(diagnoseCanonicalRegister(source,areas),errors);
+ assert.throws(()=>parseAreaRegister(source,areas),/Riga 2: Orario non valido/);
+});
+
+test('diagnostic recovery respects incomplete headers, reader profiles and strict acceptance',()=>{
+ const source='@Studio =\n+09:00 30m\n@Personale = 1h\n+09:00 30m';
+ assert.deepEqual(diagnoseCanonicalRegister(source,areas).map(d=>[d.line,d.status]),[[1,'incomplete']]);
+ assert.throws(()=>parseAreaRegister(source,areas),/Riga 1/);
+ const row='@Studio = 1h\n+09:00 1h (30m) [[Nota]]';
+ assert.equal(diagnoseCanonicalRegister(row,areas).length,1);
+ assert.deepEqual(diagnoseCanonicalRegister(row,areas,{candidate:true}),[]);
+ assert.equal(parseAreaRegister(row,areas,undefined,{candidate:true}).slots.length,2);
+ assert.deepEqual(diagnoseCanonicalRegister('Studio @1h',areas),[]);
+});
