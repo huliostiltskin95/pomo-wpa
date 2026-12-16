@@ -105,6 +105,20 @@ export function taskSlotMinutes(task,index){
  }
  return task.minutes;
 }
+// Match only whole, individually attributed slots. Never infer a slot
+// from a partial/shared credit or silently treat it as additional work.
+export function remainingTaskSlots(task,rows){
+ if(!task.slotMinutes)return null;
+ const slots=task.slotMinutes.slice();
+ for(const row of rows){
+  const gross=row.grossMinutes??row.minutes;
+  const index=slots.indexOf(gross);
+  if(index<0||row.minutes!==gross||row.members?.length>1||row.linkedNotes?.length>1)
+   throw Error('Le sessioni esistenti non corrispondono alla stima. Modifica le sessioni dalla daily o scegli sessioni aggiuntive.');
+  slots.splice(index,1);
+ }
+ return slots;
+}
 export function taskGrossMinutes(task){
  return task.slotMinutes!==undefined?task.slotMinutes.reduce((sum,_,i)=>sum+taskSlotMinutes(task,i),0):task.count*task.minutes;
 }
