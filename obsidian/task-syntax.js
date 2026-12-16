@@ -69,7 +69,8 @@ export function parsePlainTask(line){
   .replace(/(?:\[|\()(?:start|scheduled|due|done|created|cancelled|priority|id|dependsOn)::[^\])]+(?:\]|\))/giu,'').trim()||'Task';
  return {count:0,minutes:0,seconds:null,unestimated:true,priority,taskId,depends,times:[],title,id:block.exec(line)?.[1],done:/[xX-]/.test(prefix[1]),line};
 }
-export function fileTasks(markdown,includeUnestimated=false){
+/** @param {string} markdown @param {boolean} [includeUnestimated] @param {{candidate?:boolean}} [options] */
+export function fileTasks(markdown,includeUnestimated=false,options={}){
  const result=[];let fence=null,frontmatter=false;
  for(const [index,line] of markdown.split(/\r?\n/).entries()){
   if(index===0&&line.trim()==='---'){frontmatter=true;continue;}
@@ -77,7 +78,7 @@ export function fileTasks(markdown,includeUnestimated=false){
   const marker=/^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
   if(fence){if(marker&&marker[1][0]===fence[0]&&marker[1].length>=fence.length&&!marker[2].trim())fence=null;continue;}
   if(marker){fence=marker[1];continue;}
-  const task=parseTask(line)||(includeUnestimated?parsePlainTask(line):null);if(task)result.push({...task,index,line});
+  const task=parseTask(line,options)||(includeUnestimated?parsePlainTask(line):null);if(task)result.push({...task,index,line});
  }
  return result;
 }
@@ -95,14 +96,32 @@ export function taskTarget(note){
  const m=/^(.*)#\^([a-zA-Z0-9-]+)$/.exec(note.path);
  return m?{path:m[1].replace(/(?:\.md)?$/i,'.md'),id:m[2],title:note.label.slice(2)}:null;
 }
+// A candidate vector is authoritative; legacy explicit counts remain uniform.
+export function taskSlotMinutes(task,index){
+ if(task.slotMinutes!==undefined){
+  const minutes=task.slotMinutes[index];
+  if(!Number.isSafeInteger(minutes)||minutes<=0)throw Error('Durata della sessione task non valida.');
+  return minutes;
+ }
+ return task.minutes;
+}
+export function taskGrossMinutes(task){
+ return task.slotMinutes!==undefined?task.slotMinutes.reduce((sum,_,i)=>sum+taskSlotMinutes(task,i),0):task.count*task.minutes;
+}
+export function taskTimingText(task,clocks){
+ // Preserve the estimate spelling for abbreviated tasks when reflecting times.
+ const parameter=task.slotMinutes!==undefined?task.line.slice(task.start,task.end).split(/\s+\+/)[0]:'⌚️'+task.count+'x'+task.minutes+'m'+(task.quota||'')+(task.noBreak?'!':'');
+ const base=task.slotMinutes!==undefined?task.token.split(',')[0]:task.count+'x'+task.minutes+'m';
+ return {text:parameter+clocks.map(c=>' +'+c).join(''),token:[base,...clocks.map(c=>'+'+c)].join(',')};
+}
 export function startsFor(task,day){
  if(!task.times.length)return [];
- if((task.totalMinutes??task.count*task.minutes)>2880&&task.times.length===1||task.count>2880)throw Error('Distribuisci le sessioni su più giornate dal pannello della nota.');
+ if(taskGrossMinutes(task)>2880&&task.times.length===1||task.count>2880)throw Error('Distribuisci le sessioni su più giornate dal pannello della nota.');
  const base=new Date(day+'T'+task.times[0]);
  let elapsed=0;
  return Array.from({length:task.count},(_,i)=>{
   const t=task.times.length===1?new Date(+base+elapsed*60000):new Date(day+'T'+task.times[i]);
-  elapsed+=task.slotMinutes?.[i]??task.minutes;
+  elapsed+=taskSlotMinutes(task,i);
   if(isNaN(+t)||task.times.length>1&&formatTime(t)!==task.times[i])throw Error('Orario locale non valido.');
   const next=new Date(day+'T12:00');next.setDate(next.getDate()+1);
   if(localDateString(t)>localDateString(next))throw Error('Distribuisci le sessioni su più giornate.');
