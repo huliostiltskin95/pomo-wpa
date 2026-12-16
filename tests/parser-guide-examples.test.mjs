@@ -32,3 +32,30 @@ test('copyable Markdown task guide examples retain duration, quota, pause and pr
   if(example.candidate)assert.ok(parseTask(example.source).error,example.title);
  }
 });
+
+test('canonical spacing remedies are explicit single insertions and preserve all other text',()=>{
+ const rows=[
+  ['  +09:00 1h(40m)  ','  +09:00 1h (40m)  '],
+  ['+09:00 30m[[Nota#II|Titolo 📚]]','+09:00 30m [[Nota#II|Titolo 📚]]'],
+  ['+09:00 1h (1h)[[Nota]]','+09:00 1h (1h) [[Nota]]']
+ ];
+ for(const [raw,expected] of rows){
+  const prefix='@Studio = 5h\r\n', source=prefix+raw;
+  const [d]=diagnoseCanonicalRegister(source,areas);
+  assert.ok(d?.suggestion,raw);
+  const s=d.suggestion;
+  assert.equal(s.from,s.to);
+  assert.equal(s.insert,' ');
+  assert.equal(s.replacement,expected);
+  assert.equal(source.slice(0,s.from)+s.insert+source.slice(s.to),prefix+expected);
+  assert.deepEqual(diagnoseCanonicalRegister(prefix+expected,areas),[]);
+  assert.deepEqual(parseAreaRegister(prefix+expected,areas).slots,parseAreaRegister(prefix+s.replacement,areas).slots);
+ }
+ for(const raw of ['+25:75 30m[[Nota]]','+09:00 1h(30m) [[Nota]]','+09:00 30m[[Nota]] done','+09:00 30m[[Nota]] <!-- tempvs-allocation:slot-a -->','+09:0030m[[Nota]]','+09:00 30m[[Nota']){
+  const d=diagnoseCanonicalRegister('@Studio = 5h\n'+raw,areas);
+  assert.ok(!d.some(item=>item.suggestion),raw);
+ }
+ const candidate='+09:00 1h(30m) [[Nota]]';
+ const [d]=diagnoseCanonicalRegister('@Studio = 5h\n'+candidate,areas,{candidate:true});
+ assert.equal(d.suggestion.replacement,'+09:00 1h (30m) [[Nota]]');
+});
