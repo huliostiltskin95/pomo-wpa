@@ -1000,3 +1000,33 @@ test('Q06 ordinary daily sync skips only the historical import heading and keeps
  assert.match(routine.text,/^- \[ \] A/m);
  await p.onunload();
 });
+
+
+test('characterization: task modal is not reachable from the ordinary Obsidian bundle entry point',async()=>{
+ const {build}=await import('esbuild');
+ const result=await build({entryPoints:['obsidian/main.js'],bundle:true,platform:'browser',format:'cjs',target:'es2020',external:['obsidian','electron','@codemirror/*','@lezer/*'],write:false,metafile:true,logLevel:'silent'});
+ const inputs=Object.keys(result.metafile.inputs);
+ assert.ok(inputs.includes('obsidian/task-sync.js'));
+ // Characterization only: replace this expectation when the task modal is
+ // deliberately wired to an approved ordinary entry point.
+ assert.ok(!inputs.includes('obsidian/task-ui.js'));
+});
+
+test('characterization: candidate immediate start in a non-register daily refuses before writing',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-24',realDate=Date,now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,source='Studio +16:00-17:00 -30m';
+ const day=await vault.create(date+'.md','~~~TEMPVS\n'+source+'\n~~~');
+ await p.daily.syncFile(day.path);
+ const {isRegister}=await import('../obsidian/daily-register.js');
+ assert.equal(isRegister(source,p.config.areas),false);
+ const note=await vault.create('NonRegisterCandidate.md','- [ ] Lettura ⌚️40m @Studio ^nr');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ const before=day.text,archive=JSON.stringify(p.state),taskText=note.text;
+ await assert.rejects(p.taskSync.startManual(task,'Studio'),/avvio preciso di una task richiede un blocco giornaliero per aree/);
+ assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
