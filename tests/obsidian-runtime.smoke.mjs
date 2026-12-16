@@ -768,3 +768,43 @@ test('manual task scheduling uses task-specific guarded daily writer and keeps r
  assert.equal(day.text,before);assert.equal(JSON.stringify(p.state),archive);
  await p.onunload();
 });
+
+test('opt-in daily heading materialization rolls back a concurrent live timer and then replays individual slots',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-17',vault=p.app.vault;
+ const routine=await vault.create('HeadingCandidate.md','# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b');
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+09:00 1h\n+11:00 30m\n~~~');
+ await p.daily.syncFile(day.path);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
+ const ids=Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId);
+ const source=p.daily.bindings[key].source;
+ day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingCandidate#Mattina|Alias]]');
+ const edited=day.text,process=vault.process;let armed=true;
+ vault.process=async(file,edit)=>{
+  await process(file,edit);
+  if(armed&&file.path===day.path&&file.text.includes('tempvs-tasks:')){
+   armed=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});
+  }
+ };
+ await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
+ assert.equal(armed,false);
+ assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
+ const live=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ Object.assign(live,{actualSeconds:0,paused:false});
+ await p.daily.syncFile(day.path,{candidateGrammar:true});
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
+ assert.deepEqual(Array.from(rows,r=>r.minutes),[30,30,30]);
+ assert.deepEqual(Array.from(rows.slice(0,2),r=>Array.from(r.members,m=>[m.path,m.seconds])),[
+  [['HeadingCandidate.md#^a',1500]],[['HeadingCandidate.md#^a',300],['HeadingCandidate.md#^b',900]]]);
+ assert.ok(rows.every(r=>r.planned&&!r.completed));
+ assert.match(routine.text,/^- \[ \] A/m);
+ const written=day.text;
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ await p.onunload();
+});
