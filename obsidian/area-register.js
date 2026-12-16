@@ -1,7 +1,7 @@
 import {completionSuffix,completedSlot} from './retrospective.js';
 import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
-import {DEFAULTS} from '../core/tempo-core.js';
+import {DEFAULTS,sourceDiagnostic} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily} from './canonical-daily.js';
@@ -128,24 +128,30 @@ function suggestion(line){
 }
 // A canonical daily is intentionally strict. Metadata produced by the plugin
 // is still allowed, but never let a malformed canonical row fall back to legacy.
-function parseCanonicalAreaRegister(source,areas,candidate=false){
+function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=null){
  const budgets=[],slots=[],warnings=[];
- let budget=null;
+ let budget=null,invalidHeading=false,offset=0;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
+  const lineOffset=offset;
+  offset+=raw.length+(source.slice(offset+raw.length,offset+raw.length+2)==='\r\n'?2:1);
   const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
   const precision=/\s+<!-- tempvs-start:(\d+) -->$/.exec(clean);
   const line=precision?clean.slice(0,precision.index).trim():clean;
   const offsetMs=precision?Number(precision[1]):0;
   if(!line||isReminder(raw)||/^date:\s*\d{4}-\d\d-\d\d$/i.test(line)||/^<!-- tempvs-block:[\w-]+ -->$/.test(line))continue;
+  const headingRow=line.startsWith('@');
+  // A failed heading leaves its scope unknown; do not infer rows under it.
+  if(diagnostics&&invalidHeading&&!headingRow)continue;
+  const firstSlot=slots.length;
   try{
-   if(line.startsWith('@')){
+   if(headingRow){
     const heading=canonicalBudget(line);
     if(!heading)throw Error('Usa @Area = 5h.');
     const area=areas.find(a=>a.name.toLowerCase()===heading.name.toLowerCase());
     if(!area)throw Error('Area sconosciuta: '+heading.name);
     if(budgets.some(b=>b.areaId===area.id))throw Error('Indica un solo budget per area e giorno.');
     budget={area:area.name,areaId:area.id,seconds:Number(heading.value)*60,assigned:0,sessionSeconds:1800};
-    budgets.push(budget);continue;
+    budgets.push(budget);invalidHeading=false;continue;
    }
    if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
    const completion=completionSuffix(line);
@@ -177,9 +183,28 @@ function parseCanonicalAreaRegister(source,areas,candidate=false){
    }
    for(const cycle of cycles){const slot={...cycle,...meta,offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
    budget.assigned+=Math.round(parsed.minutes*60);
-  }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
+  }catch(error){
+   if(!diagnostics)throw Error('Riga '+(index+1)+': '+error.message);
+   slots.length=firstSlot;
+   const code=headingRow?'DAILY_BUDGET':!budget?'DAILY_AREA_REQUIRED':'DAILY_ROW';
+   // Only clear, bounded prefixes count as incomplete; this never permits saving.
+   const incomplete=headingRow?/^@[^@=+\[\]]+\s*=\s*$/.test(line):
+    Boolean(budget)&&/^\+(?:(?:[0-3]\d|4[0-7]):[0-5]\d)?$/.test(line);
+   const from=Math.max(0,raw.search(/\S/)),to=raw.trimEnd().length;
+   diagnostics.push({...sourceDiagnostic(code,error.message,index+1,lineOffset,from,to),
+    status:incomplete?'incomplete':'invalid',
+    remedy:headingRow?'Controlla l’area configurata e usa @Area = 5h.':!budget?'Inserisci prima @Area = DURATA.':error.message});
+   if(headingRow){budget=null;invalidHeading=true;}
+  }
  }
- return {budgets,slots,warnings};
+ return diagnostics?.length?{budgets:[],slots:[],warnings:[]}:{budgets,slots,warnings};
+}
+
+// Diagnostic-only entry point: same reader, no partial plan, no mutation.
+export function diagnoseCanonicalRegister(source,areas,{candidate=false}={}){
+ const diagnostics=[];
+ if(isCanonicalDaily(source))parseCanonicalAreaRegister(source,areas,candidate,diagnostics);
+ return diagnostics;
 }
 
 export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=false}={}){
