@@ -638,3 +638,19 @@ test('canonical split writer keeps original ID and unrelated paused timer',async
  assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
  await p.onunload();
 });
+
+
+test('legacy register split writer keeps the original slot ID and unrelated live timer',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'Studio = 2h\n09:00-10:00 x1\n10:00-10:30 x1');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
+ assert.ok(first);assert.ok(other);
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{b:300}});
+ const before=JSON.parse(JSON.stringify(other)),source=p.daily.bindings[first.noteBlockId].source;
+ await p.daily.splitSession(first.id,'09:30',source);
+ assert.equal(p.state.sessions.length,3);
+ assert.equal(p.state.sessions.find(s=>s.id===first.id).end,'09:30');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),before);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});

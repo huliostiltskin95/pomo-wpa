@@ -210,3 +210,28 @@ test('split timer retains total measured work and individual note credits',()=>{
  assert.equal(parts[0].actualSeconds,1800);
  assert.equal(parts[1].actualSeconds,300);
 });
+
+
+test('future split preserves measured sequence cursor and credits exactly, with no duplicated state',()=>{
+ const {state}=fixture(),live=state.sessions[0];
+ const members=[{path:'A.md#^a',label:'A',seconds:1200},{path:'B.md#^b',label:'B',seconds:1200}];
+ Object.assign(live,{continuous:true,members,actualSeconds:1300,sequenceState:{paths:members.map(m=>m.path),credited:[1200,100],index:1,hold:true}});
+ const parts=[{...live,timerEndsAt:clock('09:40:00').toISOString(),members:members.map(m=>({...m}))},
+  {...live,id:'second',timerStartedAt:clock('09:40:00').toISOString(),members:[{...members[1]}]}];
+ preserveSplitTimerParts(live,parts,+clock('09:25:00'));
+ assert.deepEqual(parts[0].sequenceState,live.sequenceState);
+ assert.equal(parts[1].sequenceState,undefined);
+ assert.equal(parts.reduce((n,s)=>n+s.actualSeconds,0),1300);
+ assert.equal(parts[1].actualSeconds,0);
+});
+test('split refuses unrepresentable sequence history rather than resetting or inventing task credit',()=>{
+ const {state}=fixture(),live=state.sessions[0];
+ const members=[{path:'A.md#^a',label:'A',seconds:600},{path:'B.md#^b',label:'B',seconds:1200}];
+ Object.assign(live,{continuous:true,members,actualSeconds:700,sequenceState:{paths:members.map(m=>m.path),credited:[600,100],index:1,hold:false}});
+ const first={...live,timerEndsAt:clock('09:30:00').toISOString(),members:[members[0]]};
+ const second={...live,id:'second',timerStartedAt:clock('09:30:00').toISOString(),members:[members[1]]};
+ const before=JSON.stringify([live,first,second]);
+ assert.throws(()=>preserveSplitTimerParts(live,[first,second],+clock('09:15:00')),/non può preservare/);
+ assert.equal(JSON.stringify([live,first,second]),before);
+ assert.throws(()=>preserveSplitTimerParts(live,[{...first,members},second],+clock('09:40:00')),/non può preservare/);
+});

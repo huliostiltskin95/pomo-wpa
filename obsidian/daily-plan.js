@@ -215,6 +215,8 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
       Math.floor(live.actualSeconds||0)<edit.work||live.paused||+now>=edit.until)
     throw Error('La pausa o il consuntivo è cambiato.');
   }else if(edit.kind!=='split'||parts.length<2)throw Error('Operazione esplicita non valida.');
+  else if(old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||(old.members||[]).some(m=>m.actualSeconds!==undefined))
+   throw Error('La sessione contiene attribuzioni effettive: la divisione non può conservarle senza ambiguità.');
   if(proposal.records.length!==previous.length+parts.length-1||previous.some(h=>h.sessionId!==edit.id&&
     !proposal.records.some(n=>n.sessionId===h.sessionId&&replayKey(n)===replayKey(h))))
    throw Error('La modifica altererebbe un’altra sessione TEMPVS.');

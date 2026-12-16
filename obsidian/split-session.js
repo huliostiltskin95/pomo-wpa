@@ -33,7 +33,28 @@ export function preserveSplitTimer(original,first,second,now=Date.now()){
  return preserveSplitTimerParts(original,[first,second],now);
 }
 
+// The timer only stores aggregate per-task credits, not timestamped task
+// events. A past cut through those credits cannot be reconstructed safely.
+function splitSequence(original,parts,now){
+ const x=original.sequenceState;
+ if(!x)return null;
+ const oldPaths=(original.members||[]).map(m=>m.path);
+ if(!Array.isArray(x.paths)||!Array.isArray(x.credited)||x.paths.length!==oldPaths.length||
+    x.credited.length!==oldPaths.length||x.paths.some((p,i)=>p!==oldPaths[i])||
+    x.credited.some(n=>!Number.isFinite(n)||n<0)||!Number.isInteger(x.index)||x.index<0||x.index>oldPaths.length)
+  throw Error('Stato della sequenza TEMPVS non rappresentabile.');
+ if(!x.hold&&!x.index&&!x.credited.some(n=>n>0))return null;
+ const first=parts[0],paths=(first.members||[]).map(m=>m.path);
+ if(!first.continuous||now>+sessionBounds(first).end||
+    x.credited.some((n,i)=>n>0&&!paths.includes(oldPaths[i]))||
+    (x.index<oldPaths.length&&!paths.includes(oldPaths[x.index]))||
+    paths.some((p,i)=>!oldPaths.includes(p)||i>0&&oldPaths.indexOf(p)<=oldPaths.indexOf(paths[i-1])))
+  throw Error('La divisione non può preservare esattamente il lavoro misurato e la sequenza TEMPVS.');
+ return {paths,credited:paths.map(p=>x.credited[oldPaths.indexOf(p)]),
+  index:x.index===oldPaths.length?paths.length:paths.indexOf(oldPaths[x.index]),hold:!!x.hold};
+}
 export function preserveSplitTimerParts(original,parts,now=Date.now()){
+ const sequence=splitSequence(original,parts,now);
  const {start,end}=sessionBounds(original);
  const schedule=original.phaseSchedule||{timerStartedAt:start.toISOString(),timerEndsAt:end.toISOString(),
    workMinutes:original.workMinutes,cycleMinutes:original.cycleMinutes,breakEnabled:original.breakEnabled,
@@ -48,6 +69,7 @@ export function preserveSplitTimerParts(original,parts,now=Date.now()){
    session.observedCycles=Object.fromEntries(Object.entries(original.observedCycles||{}).filter(([end])=>Number(end)>+bounds.start&&Number(end)<=+bounds.end));
    session.paused=original.paused;
    session.finished=original.finished;
+   if(original.sequenceState){delete session.sequenceState;if(i===0&&sequence)session.sequenceState=sequence;}
    if(original.actualSource!==undefined&&session.actualSeconds>0)session.actualSource=original.actualSource;
  }
  // noteWork is measured credit, not a fresh estimate. Retain the total for
