@@ -47,7 +47,7 @@ try {
     window.module={exports:{}};
     window.mount=async()=>{const plugin=new module.exports.default();
       const files=new Map();
-      plugin.app.vault={getName:()=>window.tempvsPilotTest?'TEMPVS-PILOT':'Test ordinario',getAbstractFileByPath:path=>files.get(path),read:async f=>f.text,
+      plugin.app.vault={getName:()=>'Test ordinario',getAbstractFileByPath:path=>files.get(path),read:async f=>f.text,
         process:async(f,edit)=>{f.text=edit(f.text);},create:async(path,text)=>{
           const f={path,basename:path.split('/').at(-1).slice(0,-3),extension:'md',text}; files.set(path,f); return f;}};
       await plugin.onload();const view=plugin.factory({});leaves.push({view});await view.onOpen();window.plugin=plugin;window.view=view;};

@@ -1,4 +1,3 @@
-import {PILOT_PROFILE} from './pilot-profile.js';
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
@@ -691,12 +690,6 @@ class TempvsSettings extends PluginSettingTab {
 }
 export default class TempvsPlugin extends Plugin {
   async onload() {
-    // Fail before loading data, registering listeners or writing Markdown.
-    if(PILOT_PROFILE&&this.app.vault?.getName?.()!=='TEMPVS-PILOT'){
-      this.pilotBlocked=true;
-      const message='TEMPVS beta: consentito soltanto nel vault di prova TEMPVS-PILOT.';
-      new Notice(message,10000);throw Error(message);
-    }
     try {
       const data = await this.loadData();
       const legacy=data?.archive || (Array.isArray(data?.sessions)?data:null);
@@ -712,7 +705,7 @@ export default class TempvsPlugin extends Plugin {
       }
       this.state=normalizeArchive({sessions:[],defaults:data?.defaults||legacy?.defaults||ZERO().defaults});
       this.state.defaults.simple.noteEstimates={};
-      this.calendar={since:data?.calendarSince||today(),urls:PILOT_PROFILE?[]:(this.app.loadLocalStorage?.("tempo-pomodoro:calendars")||[])};
+      this.calendar={since:data?.calendarSince||today(),urls:this.app.loadLocalStorage?.("tempo-pomodoro:calendars")||[]};
       this.dailyNotes=Object.create(null);
       this.allocations=[];
       this.timerFlags=data?.timerFlags||{};
@@ -1193,7 +1186,6 @@ export default class TempvsPlugin extends Plugin {
     await this.daily.editTimedRows(new Map([[id,null]]));
   }
   async onunload() {
-    if(this.pilotBlocked)return;
     this.clockStopped=true;
     this.breakOverlay?.destroy();
     window.clearTimeout(this.calendarDebounce);
