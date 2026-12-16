@@ -175,6 +175,29 @@ try {
   }),{duration:10,link:'ClickCandidate.md#^click-test',precise:true,prior:1500,open:true,written:true});
   console.log('Ordinary task command: real browser clicks schedule and start the remaining slot.');
 
+  // Explicit syntax with candidate flag off. The modal itself must not
+  // identify a task before a valid action, and a visible break must block
+  // the command even when invoked directly via the command API.
+  await page.evaluate(async()=>{
+    plugin.taskSync.candidateTaskGrammar=false;
+    window.fixtureClock=+new Date('2099-11-07T14:00:12.345');
+    window.oldDaily=await plugin.app.vault.create('2099-11-07.md','~~~TEMPVS\nStudio +16:00-17:00 -30m\n~~~');
+    await plugin.daily.syncFile(oldDaily.path);
+    window.explicitNote=await plugin.app.vault.create('ExplicitCursor.md','- [ ] Lettura ⌚️2x30m @Studio');
+    window.oldSnapshot={note:explicitNote.text,daily:oldDaily.text,history:JSON.stringify(plugin.state.history)};
+    Object.defineProperty(plugin.breakOverlay,'visible',{configurable:true,get:()=>true});
+    try{await openCursorTask(explicitNote);}finally{delete plugin.breakOverlay.visible;}
+  });
+  assert.equal(await page.getByRole('button',{name:'Programma nella daily',exact:true}).count(),0);
+  assert.ok(await page.evaluate(()=>window.notices.some(n=>/pausa immersiva/.test(n))));
+  await page.evaluate(()=>openCursorTask(explicitNote));
+  await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).waitFor();
+  assert.ok(await page.evaluate(()=>explicitNote.text===oldSnapshot.note));
+  await page.getByRole('button',{name:'Avvia timer adesso',exact:true}).click();
+  await page.waitForFunction(()=>window.notices.some(n=>/blocco giornaliero per aree/.test(n)));
+  assert.ok(await page.evaluate(()=>explicitNote.text===oldSnapshot.note&&oldDaily.text===oldSnapshot.daily&&JSON.stringify(plugin.state.history)===oldSnapshot.history));
+  console.log('Q10 contextual command: explicit task, immersive visibility guard and historical source rejection without writes passed.');
+
   assert.deepEqual(errors,[]);
   console.log('Obsidian 1.1 actual bundle UI: timer, controls, daily, retrospective links, independent ledger, guide and responsive layout passed.');
 } finally { await browser.close(); }
