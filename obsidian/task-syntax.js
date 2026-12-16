@@ -99,24 +99,49 @@ export function taskTarget(note){
 export function taskSlotMinutes(task,index){
  if(task.slotMinutes!==undefined){
   const minutes=task.slotMinutes[index];
-  if(!Number.isSafeInteger(minutes)||minutes<=0)throw Error('Durata della sessione task non valida.');
+  if(!Number.isFinite(minutes)||minutes<=0||Math.abs(minutes*60-Math.round(minutes*60))>1e-8||!Number.isSafeInteger(Math.round(minutes*60)))throw Error('Durata della sessione task non valida.');
   return minutes;
  }
  return task.minutes;
 }
-// Match only whole, individually attributed slots. Never infer a slot
-// from a partial/shared credit or silently treat it as additional work.
+// Q08: preserve the old exact-slot matching when possible. For an
+// incomplete or newly rescheduled slot, use only unambiguous registered
+// gross credits and reservations, never the timer's measured focus.
 export function remainingTaskSlots(task,rows){
  if(!task.slotMinutes)return null;
  const slots=task.slotMinutes.slice();
+ const fail=()=>{throw Error('Le sessioni esistenti non corrispondono alla stima. Modifica le sessioni dalla daily o scegli sessioni aggiuntive.');};
+ const seconds=minutes=>{
+  const n=Math.round(minutes*60);
+  if(!Number.isFinite(minutes)||!Number.isSafeInteger(n)||n<0||Math.abs(minutes*60-n)>1e-8)fail();
+  return n;
+ };
+ let exact=true,used=0;
  for(const row of rows){
-  const gross=row.grossMinutes??row.minutes;
-  const index=slots.indexOf(gross);
-  if(index<0||row.minutes!==gross||row.members?.length>1||row.linkedNotes?.length>1)
-   throw Error('Le sessioni esistenti non corrispondono alla stima. Modifica le sessioni dalla daily o scegli sessioni aggiuntive.');
-  slots.splice(index,1);
+  const gross=seconds(row.grossMinutes??row.minutes),credited=seconds(row.minutes);
+  if(!gross||credited>gross||row.members?.length>1||row.linkedNotes?.length>1||row.members?.length&&row.linkedNotes?.length)fail();
+  const index=slots.findIndex(m=>seconds(m)===gross);
+  if(credited===gross&&index>=0)slots.splice(index,1);
+  else exact=false;
+  used+=credited;
  }
- return slots;
+ if(exact)return slots;
+ // A row outside the original slot vector must be a true daily register
+ // record attributed solely to this task. A planned reservation consumes
+ // its gross duration; a completed record consumes its recorded gross.
+ for(const row of rows){
+  const gross=seconds(row.grossMinutes??row.minutes),credited=seconds(row.minutes);
+  if(!row.registerBlock||row.legacy||row.conflict||row.cycleAttributions!==undefined||
+     (row.members?.length||row.linkedNotes?.length)!==1)fail();
+  if(row.completed){
+   if(!Number.isSafeInteger(row.completedSeconds)||row.completedSeconds!==credited)fail();
+  }else if(!row.planned||credited!==gross)fail();
+ }
+ const remaining=task.slotMinutes.reduce((sum,m)=>sum+seconds(m),0)-used;
+ if(remaining<0)fail();
+ const result=[];
+ for(let left=remaining;left>0;left-=1800)result.push(Math.min(left,1800)/60);
+ return result;
 }
 export function taskGrossMinutes(task){
  return task.slotMinutes!==undefined?task.slotMinutes.reduce((sum,_,i)=>sum+taskSlotMinutes(task,i),0):task.count*task.minutes;
