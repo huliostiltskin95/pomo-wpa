@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
@@ -13,7 +14,7 @@ import {noteLinks} from './notes-integration.js';
 const makeId=()=>'tv-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
 export class TaskSync {
  constructor(plugin){
-  this.plugin=plugin;this.candidateTaskGrammar=false;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
+  this.plugin=plugin;this.candidateTaskGrammar=PILOT_PROFILE;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
  }
  get daily(){return this.plugin.daily;}
  index(path,text){

@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 // @ts-check
 import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
 import {canonicalMinutes} from './canonical-daily.js';
@@ -19,7 +20,7 @@ export function suggestRange(line,ch){
  return {from:token.index,to:ch+line.slice(ch).match(/^[\dxm=s!]*/i)[0].length,time:false};
 }
 /** @param {string} line @param {{candidate?:boolean}} [options] */
-export function parseTask(line,options={}){
+export function parseTask(line,options={candidate:PILOT_PROFILE}){
  const prefix=taskPrefix.exec(line);
  if(!prefix)return null;
  // Examples inside inline code and comments are ordinary Markdown.
@@ -69,7 +70,7 @@ export function parsePlainTask(line){
  return {count:0,minutes:0,seconds:null,unestimated:true,priority,taskId,depends,times:[],title,id:block.exec(line)?.[1],done:/[xX-]/.test(prefix[1]),line};
 }
 /** @param {string} markdown @param {boolean} [includeUnestimated] @param {{candidate?:boolean}} [options] */
-export function fileTasks(markdown,includeUnestimated=false,options={}){
+export function fileTasks(markdown,includeUnestimated=false,options={candidate:PILOT_PROFILE}){
  const result=[];let fence=null,frontmatter=false;
  for(const [index,line] of markdown.split(/\r?\n/).entries()){
   if(index===0&&line.trim()==='---'){frontmatter=true;continue;}

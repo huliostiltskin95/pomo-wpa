@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {registerSummary} from './daily-summary.js';
 import {taskTarget} from './task-syntax.js';
 import {materializeHeadings} from './heading-associations.js';
@@ -608,7 +609,7 @@ export class DailyBlocks {
   finally{this.applying=false;}
   if(context?.kind==='estimate'||previous&&!previous.archived)this.refresh();
  }
- syncFile(path,{force=false,candidateGrammar=false}={}){return this.queue(async()=>{
+ syncFile(path,{force=false,candidateGrammar=PILOT_PROFILE}={}){return this.queue(async()=>{
   if(this.detached.has(path))return;
   const context=await this.context(path);
   const file=context?.file||this.plugin.app.vault.getAbstractFileByPath(path);
@@ -769,7 +770,7 @@ export class DailyBlocks {
    const at=siblings.findIndex(h=>h.sessionId===sessionId);
    lines.splice(row,1,...replacement);
    const source=lines.join('\n');
-   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),deferRegisterProtection:true});
    const partIds=plan.records.filter(r=>r.sourceRow===row+at||r.sourceRow===row+at+1).map(r=>r.sessionId);
    const registerEdit={kind:'split',id:sessionId,parts:partIds,before:replayKey(siblings.find(h=>h.sessionId===sessionId))};
    await this.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit,originalSource:binding.source,preserveSource:true,split:{id:sessionId,partIds}});
@@ -789,7 +790,7 @@ export class DailyBlocks {
    const replacement=siblings.flatMap((h,i)=>i===at?rows.map((line,j)=>/<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/.test(line)?line:explicit(line,j?uid():sessionId)):[explicit(intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes),h.sessionId)]);
   lines.splice(row,1,...replacement);
   const source=lines.join('\n');
-  const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),deferRegisterProtection:true});
   const partIds=plan.records.filter(r=>r.sourceRow===row+at||r.sourceRow===row+at+1).map(r=>r.sessionId);
   const registerEdit={kind:'split',id:sessionId,parts:partIds,before:replayKey(siblings.find(h=>h.sessionId===sessionId))};
   await this.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit,originalSource:binding.source,preserveSource:true,split:{id:sessionId,partIds}});

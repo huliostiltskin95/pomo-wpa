@@ -1223,3 +1223,22 @@ test('explicit task starts associated with grammar flag disabled',async()=>{
  assert.match(note.text,/^- \[ \]/);
  await p.onunload();
 });
+
+
+test('isolated pilot refuses the shared vault before any write', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ const {PluginClass,getSaved}=mockPlugin(false),p=new PluginClass();
+ p.app.vault.getName=()=> 'Production';
+ await assert.rejects(p.onload(),/TEMPVS-PILOT/);
+ assert.equal(getSaved(),null);assert.equal(p.commands.length,0);assert.equal(p.app.vault.getMarkdownFiles().length,0);
+});
+test('isolated pilot activates both readers through ordinary entry points', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[Nota]]');
+ p.app.vault.getName=()=> 'TEMPVS-PILOT';await p.onload();
+ assert.equal(p.taskSync.candidateTaskGrammar,true);
+ const plan=await p.daily.preview(vault.child());
+ assert.equal(plan.candidateGrammar,true);assert.equal(plan.records.map(r=>r.minutes).join(','),'30,30');
+ await p.daily.syncFile(vault.file.path);
+ assert.equal(p.state.history.map(r=>r.minutes).join(','),'30,30');
+ assert.equal(p.taskSync.index('Task.md','- [ ] Routine ⌚️40m! @Studio')[0].slotMinutes.join(','),'30,10');
+ await p.onunload();
+});

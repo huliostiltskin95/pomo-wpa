@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {completionSuffix,completedSlot} from './retrospective.js';
 import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
@@ -233,13 +234,13 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
 }
 
 // Diagnostic-only entry point: same reader, no partial plan, no mutation.
-export function diagnoseCanonicalRegister(source,areas,{candidate=false}={}){
+export function diagnoseCanonicalRegister(source,areas,{candidate=PILOT_PROFILE}={}){
  const diagnostics=[];
  if(isCanonicalDaily(source))parseCanonicalAreaRegister(source,areas,candidate,diagnostics);
  return diagnostics;
 }
 
-export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=false}={}){
+export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=PILOT_PROFILE}={}){
  if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas,candidate);
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){

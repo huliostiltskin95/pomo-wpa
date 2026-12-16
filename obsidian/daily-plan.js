@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {bareSessionRow} from './shared-sessions.js';
 import {completionOfLine} from './retrospective.js';
@@ -297,9 +298,12 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  return preserved;
 }
 
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
- // Candidate replay must always use the full protection gate.
- if(candidateGrammar){protectRegisterReplay=true;preserveRegisterHistory=true;}
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+ // Only a dedicated, side-effect-free edit preflight may defer the gate.
+ // Its caller supplies the explicit edit descriptor to commit, which
+ // reparses and verifies again before any mutation.
+ candidateGrammar ??= PILOT_PROFILE;
+ if(candidateGrammar&&!deferRegisterProtection){protectRegisterReplay=true;preserveRegisterHistory=true;}
  if(!validDay(date))throw Error('Data non valida.');
  for(const [index,line] of source.split(/\r?\n/).entries()){
   if(!isReminder(line)&&/\[\[/.test(bareSessionRow(line))&&!completionOfLine(line)&&!(isCanonicalDaily(source)&&/^\s*\+/.test(line)))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');

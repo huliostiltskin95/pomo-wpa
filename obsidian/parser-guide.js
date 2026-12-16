@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {Modal} from 'obsidian';
 import {dailyGuideExamples,taskGuideExamples} from './parser-guide-examples.js';
 
@@ -19,7 +20,7 @@ export class ParserGuide extends Modal {
     details.createEl('pre').createEl('code',{text:source});details.createEl('p',{text:effect});
    }
   };
-  section('Daily · sintassi ordinaria',dailyGuideExamples.filter(e=>!e.candidate&&!e.coordinated));
+  section(PILOT_PROFILE?'Daily · sintassi pilota':'Daily · sintassi ordinaria',dailyGuideExamples.filter(e=>!e.candidate&&!e.coordinated&&(!PILOT_PROFILE||!e.title.startsWith('Riferimenti ·'))));
   section('Task Markdown · sintassi ordinaria',taskGuideExamples.filter(e=>!e.candidate));
   root.createEl('h3',{text:'Programmazione e diagnostica'});
   root.createEl('p',{text:'TEMPVS: Pianifica task sotto il cursore. L’avvio preciso e la programmazione del residuo richiedono un registro per area (anche legacy) o una daily vuota. Le vecchie fasce senza registro restano leggibili e non sono convertite automaticamente (Q10).'});
@@ -28,9 +29,9 @@ export class ParserGuide extends Modal {
   root.createEl('p',{text:'Nel blocco canonico, Prova sintassi TEMPVS apre una bozza separata: puoi modificare il testo, premere Verifica sintassi e consultare durate, budget e sessioni. Chiudi anteprima senza modificare la daily. Non è una verifica delle sovrapposizioni o del salvataggio.'});
   root.createEl('p',{text:'Se compare una correzione formale, copiala esplicitamente e incollala solo nella riga indicata dopo averla controllata. Non vengono corretti automaticamente orari, durate o consuntivi.'});
   root.createEl('p',{text:'Nel singolo blocco canonico, digita @ e parte del nome dell’area oppure un budget con quantità senza unità. Se l’editor di Obsidian mostra il completamento, scegli esplicitamente l’area o m/h. Nessuna quantità viene inserita automaticamente.'});
-  root.createEl('h3',{text:'Grammatica candidata · non ancora attivata'});
-  root.createEl('p',{text:'Gli esempi seguenti descrivono il contratto futuro, non abilitano alcuna funzionalità. Il residuo di una stima breve usa soltanto il lordo registrato e le prenotazioni non ambigue, mai il focus misurato (Q08).'});
-  section('Daily e task candidate', [...dailyGuideExamples.filter(e=>e.candidate),...taskGuideExamples.filter(e=>e.candidate)]);
+  root.createEl('h3',{text:PILOT_PROFILE?'Grammatica candidata · attiva nel vault di prova':'Grammatica candidata · non ancora attivata'});
+  root.createEl('p',{text:(PILOT_PROFILE?'Profilo pilota: usa questi esempi soltanto nel vault TEMPVS-PILOT. ':'Gli esempi seguenti descrivono il contratto futuro, non abilitano alcuna funzionalità. ')+'Il residuo di una stima breve usa soltanto il lordo registrato e le prenotazioni non ambigue, mai il focus misurato (Q08).'});
+  section('Daily e task candidate', [...dailyGuideExamples.filter(e=>e.candidate),...taskGuideExamples.filter(e=>e.candidate)].map(e=>PILOT_PROFILE?{...e,effect:e.effect.replace('Solo profilo candidato; non usare prima dell’attivazione.','Profilo pilota attivo: usare solo nel vault di prova.')}:e));
   section('Precisione · aggiornamento coordinato necessario',dailyGuideExamples.filter(e=>e.coordinated));
   section('Forme secondarie e stime nelle note',secondary.map(([title,source,effect])=>({title,source,effect})));
   root.createEl('p',{text:'Non riscrivere automaticamente le vecchie daily. Riordina o alterna le sessioni per area soltanto con i comandi espliciti.'});

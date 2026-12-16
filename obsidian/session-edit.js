@@ -129,7 +129,7 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
    return sessionLine(draft,timing,b.date);
   });
   const source=replaceSessionRows(b,records,sessions,new Map([[key,replacements]]));
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),deferRegisterProtection:true});
   if(plan.records.length!==records.length+parts.length-1)throw Error('La divisione modificherebbe il numero di sessioni.');
   guard();
   await daily.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit:{kind:'split',id:key,parts:ids,before:replayKey(row)},originalSource:b.source,preserveSource:true,split:{id:key,partIds:ids}});

@@ -47,12 +47,14 @@ try {
     window.module={exports:{}};
     window.mount=async()=>{const plugin=new module.exports.default();
       const files=new Map();
-      plugin.app.vault={getAbstractFileByPath:path=>files.get(path),read:async f=>f.text,
+      plugin.app.vault={getName:()=>window.tempvsPilotTest?'TEMPVS-PILOT':'Test ordinario',getAbstractFileByPath:path=>files.get(path),read:async f=>f.text,
         process:async(f,edit)=>{f.text=edit(f.text);},create:async(path,text)=>{
           const f={path,basename:path.split('/').at(-1).slice(0,-3),extension:'md',text}; files.set(path,f); return f;}};
       await plugin.onload();const view=plugin.factory({});leaves.push({view});await view.onOpen();window.plugin=plugin;window.view=view;};
   });
   await page.addScriptTag({content:readFileSync('obsidian/dist/main.js','utf8')});
+  const pilot=process.env.TEMPVS_PILOT_TEST==='1';
+  await page.evaluate(value=>{window.tempvsPilotTest=value;},pilot);
   await page.evaluate(()=>window.mount());
   await page.evaluate(()=>{
     plugin.breakSettings.enabled=false;
@@ -64,6 +66,40 @@ try {
     plugin.app.metadataCache={getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
     plugin.app.workspace.openLinkText=async(...args)=>{window.openedResource=args;};
   });
+
+  if(pilot){
+    await page.evaluate(async()=>{
+      if(plugin.taskSync.candidateTaskGrammar!==true)throw Error('Pilot task reader inactive');
+      const vault=plugin.app.vault;
+      await vault.create('Nota.md','# Nota');
+      window.pilotDaily=await vault.create('2099-11-06.md','~~~TEMPVS\n@Studio = 3h\n+09:00 1h [[Nota]]\n~~~');
+      await plugin.daily.syncFile(pilotDaily.path);
+      const root=document.body.createDiv({cls:'pilot-daily'});
+      plugin.processors.TEMPVS('',root,{sourcePath:pilotDaily.path,getSectionInfo:()=>({lineStart:0}),addChild:child=>child.onload()});
+    });
+    await page.waitForFunction(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').length===2);
+    assert.deepEqual(await page.evaluate(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').map(r=>r.minutes)),[30,30]);
+    const daily=page.locator('.pilot-daily');
+    await daily.getByRole('button',{name:'Prova sintassi TEMPVS'}).click();
+    const modal=page.locator('.tempvs-text-preview');
+    await modal.getByRole('textbox',{name:'Testo TEMPVS di prova'}).fill('@Studio = 1h\n+09:00 1h (30m) [[Nota]]');
+    await modal.getByRole('button',{name:'Verifica sintassi'}).click();
+    assert.match(await modal.locator('summary').textContent(),/2 sessioni/);
+    await modal.getByRole('button',{name:'Chiudi anteprima'}).click();
+    await page.evaluate(async()=>{
+      window.pilotNote=await plugin.app.vault.create('PilotTask.md','- [ ] Routine ⌚️40m! @Studio ^pilot-task');
+      await plugin.commands['plan-task-at-cursor'].editorCallback({getValue:()=>pilotNote.text,getCursor:()=>({line:0,ch:0})},{file:pilotNote});
+    });
+    await page.getByLabel('Giorno',{exact:true}).fill('2099-11-06');
+    await page.getByLabel('Inizio',{exact:true}).fill('15:00');
+    await page.getByLabel('Sessioni',{exact:true}).fill('2');
+    await page.getByRole('button',{name:'Programma nella daily',exact:true}).click();
+    await page.waitForFunction(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').length===4);
+    assert.deepEqual(await page.evaluate(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').map(r=>r.minutes)),[30,30,30,10]);
+    assert.ok(await page.evaluate(()=>pilotNote.text.startsWith('- [ ]')&&plugin.taskSync.candidateTaskGrammar));
+    assert.deepEqual(errors,[]);
+    console.log('Pilot bundle: default daily sync, D004 text preview, D005/Q07 task command passed.');
+  }else{
   await page.getByRole('button',{name:'+ Nuova sessione',exact:true}).click();
   await page.getByRole('button',{name:'15 min',exact:true}).click();
   assert.equal(await page.getByLabel('Durata totale in minuti').inputValue(),'15');
@@ -271,4 +307,5 @@ try {
 
   assert.deepEqual(errors,[]);
   console.log('Obsidian 1.1 actual bundle UI: timer, controls, daily, retrospective links, independent ledger, guide and responsive layout passed.');
+  }
 } finally { await browser.close(); }

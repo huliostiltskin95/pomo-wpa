@@ -1,3 +1,4 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {withMembers} from './shared-sessions.js';
 import {matchBudgetHeading,parseAreaRegister} from './area-register.js';
 import {isCanonicalDaily,formatCanonicalRow,canonicalRow,canonicalSlots} from './canonical-daily.js';
@@ -79,14 +80,14 @@ function linkedLegacyRows(entry,linkedNotes){
 export function canonicalPlannerRows(row,area,areas){
  if(row.trim().startsWith('+')){
   let parsed;
-  try{parsed=canonicalRow(row);}catch{/* legacy input may start with + */}
+  try{parsed=canonicalRow(row,{candidate:PILOT_PROFILE});}catch{/* legacy input may start with + */}
   if(parsed){
    // D006: the suffix clock is a valid read alias, but newly generated
    // planner rows use the prefix clock. Never rewrite historical input.
    const suffix=/^\+\s+(\S+(?:\s+\([^()\s]+\))?)\s+\+(\d\d:\d\d)(?=\s|$)(.*)$/.exec(row.trim());
    if(!suffix)return row;
    const ordered='+'+suffix[2]+' '+suffix[1]+suffix[3];
-   if(JSON.stringify(canonicalRow(ordered))!==JSON.stringify(parsed))
+   if(JSON.stringify(canonicalRow(ordered,{candidate:PILOT_PROFILE}))!==JSON.stringify(parsed))
     throw Error('Orario non rappresentabile senza perdita.');
    return ordered;
   }
@@ -147,7 +148,7 @@ export function appendUnifiedAllocation(markdown,allocation,areas=[],options={})
   const {note,id,...entry}=allocation;
   const shared=note?.seconds!=null||note?.noBreak;
   const linkedNotes=!shared&&note?[note]:[];
-  let row=options.candidate?
+  let row=(options.candidate??PILOT_PROFILE)?
    formatCanonicalRow({...entry,linkedNotes,id:shared?undefined:id},{candidate:true}):
    linkedLegacyRows({...entry,id:shared?undefined:id},linkedNotes);
   if(note?.seconds!=null||note?.noBreak){
