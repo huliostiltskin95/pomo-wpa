@@ -42,18 +42,37 @@ export function canonicalBudget(line) {
 }
 // Candidate-only grammar: explicit opt-in, no default runtime change.
 // Keep individual/metadata-bearing historical rows on the established reader.
-function candidateRow(line) {
+// Shared lexical pass for canonical candidate rows. Offsets are UTF-16 in
+// the original line; lexical recognition is not semantic validation.
+export function canonicalRowTokens(line) {
  const input=line.trim();
- if(!input.startsWith('+'))throw Error('Usa +09:00 2h (40m) oppure + 1h [[Nota#Heading]].');
+ const offset=line.length-line.trimStart().length;
+ const tokens=[];
+ if(!input.startsWith('+'))return {tokens,error:'Usa +09:00 2h (40m) oppure + 1h [[Nota#Heading]].'};
  const prefix=/^\+(\d{2}:\d{2})(?=\s)/.exec(input);
- if(!prefix&&!/^\+\s/.test(input))throw Error('Orario o prefisso non valido.');
- let rest=input.slice(prefix?prefix[0].length:1).trim();
- let clock=prefix?.[1],duration,unit;
+ if(!prefix&&!/^\+\s/.test(input))return {tokens,error:'Orario o prefisso non valido.'};
+ const size=prefix?prefix[0].length:1;
+ tokens.push({from:offset,to:offset+size,kind:prefix?'time':'punctuation',value:input.slice(0,size)});
+ let at=size;
+ while(at<input.length){
+  const whitespace=/^\s+/.exec(input.slice(at));
+  if(whitespace){at+=whitespace[0].length;continue;}
+  const match=/^(\[\[[^\[\]\r\n]+\]\]|\([^()\s]+\)|\+\d{2}:\d{2}|\S+)(?=\s|$)/.exec(input.slice(at));
+  if(!match)return {tokens,error:'Parametro non valido.'};
+  const value=match[1];
+  const kind=value.startsWith('[[')?'wiki':value.startsWith('(')?'cycle':value.startsWith('+')?'time':'duration';
+  tokens.push({from:offset+at,to:offset+at+value.length,kind,value});
+  at+=value.length;
+ }
+ return {tokens,error:null};
+}
+function candidateRow(line) {
+ const lexical=canonicalRowTokens(line);
+ if(lexical.error)throw Error(lexical.error);
+ const [prefix,...rest]=lexical.tokens;
+ let clock=prefix.kind==='time'?prefix.value.slice(1):undefined,duration,unit;
  const links=[];
- while(rest){
-  const match=/^(\[\[[^\[\]\r\n]+\]\]|\([^()\s]+\)|\+\d{2}:\d{2}|\S+)(?=\s|$)/.exec(rest);
-  if(!match)throw Error('Parametro non valido.');
-  const token=match[1];
+ for(const {value:token} of rest){
   if(token.startsWith('[[')){
    if(!noteLinks(token).length)throw Error('Wikilink non valido.');
    links.push(token);
@@ -68,7 +87,6 @@ function candidateRow(line) {
    if(duration!==undefined)throw Error('Indica una sola durata complessiva.');
    duration=token;
   }
-  rest=rest.slice(token.length).trimStart();
  }
  if(duration===undefined)throw Error('Indica la durata complessiva.');
  const minutes=rowMinutes(duration),cycle=unit===undefined?30:rowMinutes(unit);
