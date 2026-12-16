@@ -208,3 +208,21 @@ test('heading group capacity preflight never multiplies quota; preserves noBreak
  assert.deepEqual(parts.map(p=>p.map(m=>[m.seconds,m.noBreak,m.portion])),[[[1800,true,true]],[[600,true,true]]]);
  assert.throws(()=>headingMemberParts(rows,[{...member,noBreak:false}],{}),/Capacità insufficiente/);
 });
+
+
+test('heading mixed pause capacity is evaluated for each ordered slot',()=>{
+ const rows=[{canonical:true,minutes:30,cycleMinutes:30},{canonical:true,minutes:30,cycleMinutes:30}];
+ const a={path:'A.md#^a',label:'A',seconds:1800,noBreak:true};
+ const b={path:'B.md#^b',label:'B',seconds:1500};
+ const shape=parts=>parts.map(p=>p.map(m=>[m.path,m.seconds,Boolean(m.noBreak),m.portion]));
+ assert.deepEqual(shape(headingMemberParts(rows,[a,b],{})),[
+  [['A.md#^a',1800,true,true]],[['B.md#^b',1500,false,true]]]);
+ // Mixing a regular member into a noBreak slot would reduce its capacity.
+ assert.deepEqual(shape(headingMemberParts(rows,[{...a,seconds:1600},b],{})),[
+  [['A.md#^a',1600,true,true]],[['B.md#^b',1500,false,true]]]);
+ // When both fit under the mixed policy, preserve their order within the slot.
+ assert.deepEqual(shape(headingMemberParts(rows,[{...a,seconds:900},b],{})),[
+  [['A.md#^a',900,true,true],['B.md#^b',600,false,true]],[['B.md#^b',900,false,true]]]);
+ assert.throws(()=>headingMemberParts(rows,[a,{...b,seconds:1501}],{}),/Capacità insufficiente/);
+ assert.throws(()=>headingMemberParts(rows.map(r=>({...r,pauseMode:'on'})),[a,b],{}),/Capacità insufficiente/);
+});
