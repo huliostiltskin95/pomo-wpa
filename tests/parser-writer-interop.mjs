@@ -221,7 +221,13 @@ test('Q08 second-exact legacy allocation cannot be inserted into a 1.2.0 canonic
   assert.equal(legacy.slots[0].offset,12.345);
   assert.deepEqual(legacy.slots[0].linkedNotes,[allocation.note]);
   assert.throws(()=>parseAreaRegister('@Studio = 2h\n'+row,areas,{},{candidate:api===candidate}));
-  assert.throws(()=>api.appendUnifiedAllocation('~~~TEMPVS\n@Studio = 2h\n~~~',allocation,areas,{candidate:api===candidate}),/minuti interi/);
+  const write=()=>api.appendUnifiedAllocation('~~~TEMPVS\n@Studio = 2h\n~~~',allocation,areas,{candidate:api===candidate});
+  if(api===old)assert.throws(write,/minuti interi/);
+  else{
+   const source=write().split('~~~TEMPVS\n')[1].split('\n~~~')[0];
+   assert.match(source,/1650s/);
+   assert.equal(parseAreaRegister(source,areas).slots[0].minutes*60,1650);
+  }
  }
 });
 
@@ -251,5 +257,33 @@ test('Q08 legacy register has an exact existing representation using an explicit
    assert.equal(reader.retrospectiveTotals(done,()=> 'daily.md',p=>p).get('A.md').get('Studio'),1650);
    assert.deepEqual(snapshot(reader,replay(reader,completed,done)),snapshot(reader,done));
   }
+ }
+});
+
+
+test('Q09 canonical exact seconds preserve IDs and timing through actual writer, completion and replay',()=>{
+ const allocation={area:'Studio',minutes:27.5,cycleMinutes:27.5,start:'18:00',offsetMs:12345,id:'slot-q09',note:{path:'A.md#^a',label:'⌚ A'}};
+ const original='~~~TEMPVS\n@Studio = 2h\n~~~';
+ const areas=candidate.normalizeArchive({sessions:[]}).defaults.simple.areas;
+ for(const mode of [false,true]){
+  const markdown=candidate.appendUnifiedAllocation(original,allocation,areas,{candidate:mode});
+  const source=markdown.split('~~~TEMPVS\n')[1].split('\n~~~')[0];
+  assert.match(source,/1650s/);
+  assert.throws(()=>replay(old,source));
+  const state=replay(candidate,source),row=state.history[0],session=state.sessions[0];
+  assert.equal(row.sessionId,'q09');assert.equal(row.minutes*60,1650);
+  assert.equal(session.id,row.sessionId);
+  assert.equal(+new Date(session.timerEndsAt)- +new Date(session.timerStartedAt),1650000);
+  assert.equal(new Date(session.timerStartedAt).getMilliseconds(),345);
+  assert.deepEqual(row.linkedNotes,[allocation.note]);
+  assert.equal(candidate.retrospectiveTotals(state,()=> 'daily.md',p=>p).size,0);
+  const individual='@Studio = 2h\n'+candidate.canonicalSessionLine(row,session,date);
+  assert.deepEqual(snapshot(candidate,replay(candidate,individual)),snapshot(candidate,state));
+  const completed=candidate.expandCompletedRows({source,date},state.history,state.sessions,new Map([[row.sessionId,1649]]));
+  const done=replay(candidate,completed);
+  assert.equal(done.history[0].sessionId,row.sessionId);
+  assert.equal(done.history[0].minutes*60,1650);assert.equal(done.history[0].completedSeconds,1649);
+  assert.equal(candidate.retrospectiveTotals(done,()=> 'daily.md',p=>p).get('A.md').get('Studio'),1649);
+  assert.deepEqual(snapshot(candidate,replay(candidate,completed,done)),snapshot(candidate,done));
  }
 });
