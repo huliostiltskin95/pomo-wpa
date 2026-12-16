@@ -590,3 +590,35 @@ test('completion writer protects another live session and keeps measured metadat
  assert.ok(!p.state.syncDeleted.sessions.includes(other.id));assert.ok(!p.state.syncDeleted.history.includes(other.id));
  await p.onunload();
 });
+
+
+test('planning allocation rejects a collateral register change before writing the daily',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[A]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const live=p.state.sessions[0];Object.assign(live,{actualSeconds:420,paused:true,actualSource:'timer',noteWork:{estimate:420}});
+ const before=JSON.parse(JSON.stringify(live)),original=vault.text();
+ const rows=[{date:'2099-11-06',area:'Studio',minutes:30,start:'10:00'}];
+ await assert.rejects(p.daily.writeAllocations(rows,false,text=>text.replace('[[A]]','[[B]]')),/sessione TEMPVS è in corso/);
+ assert.equal(vault.text(),original);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions[0])),before);
+ assert.ok(!p.state.syncDeleted.sessions.includes(live.id));assert.ok(!p.state.syncDeleted.history.includes(live.id));
+ await p.daily.writeAllocations(rows,false,text=>text.replace('\n\x60\x60\x60\n','\n+10:00 30m\n\x60\x60\x60\n'));
+ assert.equal(p.state.sessions.length,2);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
+ await p.onunload();
+});
+
+test('future register reordering and undo preserve an unrelated running timer',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 30m [[A]]\n+10:00 30m');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const live=p.state.sessions[0],future=p.state.sessions[1];
+ Object.assign(live,{actualSeconds:420,paused:true,actualSource:'timer',noteWork:{estimate:420}});
+ const before=JSON.parse(JSON.stringify(live));
+ await p.daily.moveTimes(new Map([[future.id,+new Date('2099-11-06T10:30')]]));
+ assert.equal(p.state.sessions.find(s=>s.id===future.id).start,'10:30');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
+ await p.daily.undoOrder();
+ assert.equal(p.state.sessions.find(s=>s.id===future.id).start,'10:00');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
+ await p.onunload();
+});

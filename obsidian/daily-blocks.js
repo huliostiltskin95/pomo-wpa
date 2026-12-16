@@ -198,7 +198,7 @@ export class DailyBlocks {
     if(!allocation.id||!findDailyBlocks(before)[0]?.source.includes('<!-- tempvs-allocation:'+allocation.id+' -->')){
      markdown=append(before);
      this.validateAllocationSource(markdown,allocation.date,file.path,respectBudget?allocation.area:null);
-     await this.replaceAllocationText(file,before,markdown);
+     await this.replaceAllocationText(file,before,markdown,()=>this.validateAllocationSource(markdown,allocation.date,file.path,respectBudget?allocation.area:null));
     }
    }
    return file;
@@ -211,7 +211,7 @@ export class DailyBlocks {
   const blockId=this.bindingId(path)||blockIdentity(block.source)||uid();
   this.validateBinding(blockId,path,date);
   const plan=prepareDailyPlan({source:block.source,date,blockId,state:this.plugin.state,previousSource:this.bindings[blockId]?.source,
-   protectedBlockIds:this.protectedBlocks(blockId)});
+   protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true});
   const budget=plan.budgets?.find(b=>b.area===area);
   if(budget?.seconds!=null&&budget.assigned>budget.seconds)throw Error('Tempo superiore al budget disponibile.');
  }
@@ -253,12 +253,13 @@ export class DailyBlocks {
    this.plugin.refresh?.(true);
   });
  }
- async replaceAllocationText(file,before,after){
+ async replaceAllocationText(file,before,after,validate){
   const {vault,workspace}=this.plugin.app;
   await vault.process(file,current=>{
    if(current!==before||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>
     view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))
     throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
+   validate?.();
    return after;
   });
  }
@@ -361,7 +362,8 @@ export class DailyBlocks {
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
    const id=this.bindingId(file.path)||blockIdentity(original)||uid();
    this.validateBinding(id,file.path,date);
-   const proposal=prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id)});
+   const prepare=()=>prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
+   const proposal=prepare();
    if(budgetDay){
     const budget=proposal.budgets?.find(b=>b.area===area);
     if(date!==budgetDay||budget?.seconds==null||budget.assigned>budget.seconds)
@@ -371,6 +373,7 @@ export class DailyBlocks {
    }
    await vault.process(file,current=>{
     if(current!==markdown||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
+    prepare();
     return next;
    });
    this.detached.delete(file.path);
@@ -681,7 +684,7 @@ export class DailyBlocks {
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
-  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,registerCompletions:prepared.registerCompletions,state:this.plugin.state,id:()=>newIds.shift()||uid()});
+  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,state:this.plugin.state,id:()=>newIds.shift()||uid()});
   const body=prepared.keepSource||prepared.preserveSource||fresh.records?plain(prepared.source):serializeDailyPlan(fresh.sessions,prepared.date,prepared.source);
   const canonical=explicitDay(prepared.originalSource)&&!explicitDay(body)?'date: '+prepared.date+'\n'+body:body;
   const previousBinding=this.bindings[prepared.blockId];
@@ -697,7 +700,7 @@ export class DailyBlocks {
     if(archivePlanningKey(this.plugin.state)!==fresh.planningKey)throw Error('Le sessioni sono cambiate durante il salvataggio. Prepara nuovamente le modifiche.');
     await this.plugin.change(()=>{
      const available=newDailyPlanIds(fresh, this.plugin.state);
-     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,registerCompletions:prepared.registerCompletions,state:this.plugin.state,id:()=>available.shift()||uid()});
+     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
      const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
@@ -802,7 +805,7 @@ export class DailyBlocks {
   const legacy=!isRegister(b.source,this.plugin.config.areas);
   const records=legacy?legacyRecords(b,this.plugin.config.areas,sessions):this.plugin.state.history.filter(r=>r.registerBlock===id);
   const source=rewriteTimes(b,records,sessions,changes);
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
   if(plan.sessions.length!==sessions.length||!legacy&&plan.records?.length!==records.length)throw Error('Il riordino cambierebbe il numero delle sessioni.');
   const byId=new Map(plan.sessions.map(s=>[s.id,s]));
   for(const s of sessions){
@@ -825,7 +828,7 @@ export class DailyBlocks {
   if(!b||b.source!==undo.after||Date.now()>=undo.until)throw Error('La daily è cambiata o la sessione è iniziata.');
   const ctx=await this.context(b.path);
   if(ctx?.block.source!==b.source)throw Error('La daily è cambiata.');
-  const plan=prepareDailyPlan({source:undo.before,date:b.date,blockId:undo.id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(undo.id)});
+  const plan=prepareDailyPlan({source:undo.before,date:b.date,blockId:undo.id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(undo.id),protectRegisterReplay:true,preserveRegisterHistory:true});
   await this.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
   this.lastOrder=null;this.plugin.refresh?.(true);
  });}

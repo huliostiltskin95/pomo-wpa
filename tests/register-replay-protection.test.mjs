@@ -132,3 +132,20 @@ test('scoped completion preserves other live timers and rejects changes outside 
  assert.equal(state.history.find(r=>r.sessionId===first.id).completedSeconds,1799);
  assert.ok(!state.syncDeleted.sessions.includes(other.id));assert.ok(!state.syncDeleted.history.includes(other.id));
 });
+
+
+test('planning-only register writers protect completed credits even without a live session',()=>{
+ const {state,plan}=fixture();
+ const done='@Studio = 1h\n+09:00 1h (1h) done=3599s [[A]]';
+ applyDailyPlan(state,plan(done));
+ state.sessions=[];
+ const before=JSON.stringify(state);
+ const prepare=source=>prepareDailyPlan({source,date,blockId,state,previousSource:done,protectRegisterReplay:true,preserveRegisterHistory:true,now:clock('08:00:00')});
+ for(const source of [omitted,done.replace('3599s','3500s'),done.replace('[[A]]','[[B]]')]){
+  assert.throws(()=>prepare(source),/consuntivo TEMPVS non selezionato/);
+  assert.equal(JSON.stringify(state),before);
+ }
+ const proposed=prepare(done.replace('\n+','\n\n+'));
+ assert.equal(proposed.records[0].completedSeconds,3599);
+ assert.equal(JSON.stringify(state),before);
+});
