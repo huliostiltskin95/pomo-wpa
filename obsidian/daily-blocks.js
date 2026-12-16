@@ -1061,8 +1061,21 @@ class DailyBlock extends MarkdownRenderChild {
      // Preserve binding/replay errors that do not originate in the row parser.
      if(error&&!diagnostics.some(d=>error==='Riga '+d.line+': '+d.message))alert.createEl('p',{text:error});
      for(const d of diagnostics){
-      const label='Riga '+d.line+', colonna '+d.column+' · '+d.code+(d.status==='incomplete'?' · Incompleta':'');
+      const label='Riga '+d.line+', colonna '+(d.focusColumn??d.column)+' · '+d.code+(d.status==='incomplete'?' · Incompleta':'');
       alert.createEl('p',{text:label+': '+d.message+(d.remedy!==d.message?' '+d.remedy:'')});
+      if(d.suggestion){
+       const suggestion=alert.createDiv({cls:'tempvs-diagnostic-suggestion'});
+       suggestion.createEl('small',{text:'Suggerimento (nessuna modifica automatica): '});
+       suggestion.createEl('code',{text:d.suggestion.replacement});
+       const copy=suggestion.createEl('button',{text:'Copia riga corretta',attr:{type:'button'}});
+       copy.addEventListener('click',async event=>{
+        event.preventDefault();event.stopPropagation();
+        try{
+         await navigator.clipboard.writeText(d.suggestion.replacement);
+         new Notice('Riga copiata. Incollala manualmente nel blocco TEMPVS.');
+        }catch{new Notice('Clipboard non disponibile: seleziona e copia il suggerimento.');}
+       });
+      }
      }
     }
     if(!binding&&!error&&!diagnostics.length)el.createEl('small',{text:'Riepilogo in attesa di sincronizzazione.',attr:{role:'status'}});
