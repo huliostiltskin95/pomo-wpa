@@ -87,7 +87,7 @@ export function memberEdit(daily,id,expected,mutate,guard=()=>{}){
   mutate(update);
   const source=replaceSessionRows(b,records,sessions,edits);
   if(source===b.source)return;
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
   if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante l’associazione.');
   guard();await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
  });
