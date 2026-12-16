@@ -28,6 +28,25 @@ export function clockFromMinutes(minutes) {
   const dayMinute = minutes % 1440;
   return String(Math.floor(dayMinute / 60)).padStart(2, "0") + ":" + String(dayMinute % 60).padStart(2, "0");
 }
+// Civil clock interval, deliberately independent of dates and DST.
+// Equal clocks are zero here; callers choose whether they mean a full day.
+export function clockIntervalMinutes(start, end) {
+  const from = timeToMinutes(start), until = timeToMinutes(end);
+  return (until - from + 1440) % 1440;
+}
+export function isCalendarDate(value) {
+  if(typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+// Source offsets are UTF-16, zero-based and end-exclusive; line/column are 1-based.
+export function sourceDiagnostic(code, message, line, lineOffset, start, end) {
+  return {code, message, line, column:start+1, endColumn:end+1, span:{start:lineOffset+start,end:lineOffset+end}};
+}
+export function formatDiagnostic(diagnostic) {
+  return 'Riga '+diagnostic.line+': '+diagnostic.message;
+}
 export function dateTime(date, time) {
   const [y, mo, d] = date.split("-").map(Number), [h, mi] = time.split(":").map(Number);
   return new Date(y, mo - 1, d, h, mi, 0, 0);
@@ -66,9 +85,7 @@ export function validSession(session) {
       : Number.isInteger(session.cycleMinutes) && session.cycleMinutes >= 1 && session.cycleMinutes <= 1439;
     if (!validLength || session.cycleMinutes <= session.workMinutes || session.customBreakMinutes !== undefined) return false;
   }
-  const [year, month, day] = session.date.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return false;
+  if (!isCalendarDate(session.date)) return false;
   const start = timeToMinutes(session.start), end = timeToMinutes(session.end);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
   if (session.customBreakMinutes !== undefined &&
@@ -77,9 +94,8 @@ export function validSession(session) {
   return true;
 }
 export function sessionDurationMinutes(session) {
-  const start = timeToMinutes(session.start), end = timeToMinutes(session.end);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return NaN;
-  return (end - start + 1440) % 1440 || 1440;
+  const minutes = clockIntervalMinutes(session.start, session.end);
+  return Number.isFinite(minutes) ? minutes || 1440 : NaN;
 }
 export function sessionBounds(session) {
   // Immediate timers retain second precision; scheduled sessions keep local calendar times.

@@ -1,5 +1,5 @@
-import {escapeHtml as esc, dateTime, formatTime} from './core/tempo-core.js';
-import {parseQuick, focusCycle, customPause, grossCycle} from './core/tempo-simple.js';
+import {escapeHtml as esc, dateTime, formatTime, timeToMinutes, formatDiagnostic} from './core/tempo-core.js';
+import {parseQuickDetailed, focusCycle, customPause, grossCycle} from './core/tempo-simple.js';
 
 // Fields are converted to the same requests used by the existing scheduler.
 export function rowRequest(row, areas, defaultFocus) {
@@ -7,7 +7,7 @@ export function rowRequest(row, areas, defaultFocus) {
   const minutes=Number(row.minutes);
   if (!Number.isInteger(minutes)||minutes<1||minutes>10080) throw Error('Indica da 1 a 10080 minuti lordi interi.');
   if (!['windows','fixed'].includes(row.placement)) throw Error('Scegli come collocare la sessione.');
-  if (row.placement==='fixed' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.start)) throw Error('Indica l’orario di inizio.');
+  if (row.placement==='fixed' && !Number.isFinite(timeToMinutes(row.start))) throw Error('Indica l’orario di inizio.');
   if (row.placement==='fixed' && minutes>1440) throw Error('Con orario fisso la durata massima è 24 ore.');
   const dayOffset=Number(row.dayOffset??0);
   if(![0,1].includes(dayOffset))throw Error('Scegli il giorno di inizio.');
@@ -92,7 +92,9 @@ export function createPlannerTable({document,areas,defaults,checkPlan,invalidate
   $('planner-add').onclick=()=>{const row=newRow();refresh();row.querySelector('select').focus();};
   $('planner-import').onclick=()=>{
     try{
-      const imported=parseQuick($('quick').value,areas());if(!imported.length)throw Error('Incolla almeno una sessione.');
+      const {requests:imported,diagnostics}=parseQuickDetailed($('quick').value,areas());
+      if(diagnostics.length)throw Error(diagnostics.map(formatDiagnostic).join(' · '));
+      if(!imported.length)throw Error('Incolla almeno una sessione.');
       // Parse every line before changing the table: an error never imports half a batch.
       if(body.children.length===1&&body.firstElementChild===initialRow&&!initialRow.dataset.edited)body.replaceChildren();
       imported.forEach(newRow);$('quick').value='';refresh();

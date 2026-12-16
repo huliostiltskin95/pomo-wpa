@@ -1,6 +1,6 @@
 import {validateEstimates} from './tempo-estimates.js';
 import {normalizeAreaLinks} from './tempo-areas.js';
-import {sessionBounds, localDateString, formatTime, validSession, hasSessionOverlaps, getPhase, normalizeSession, dateTime, pauseMinutes, durationLabel, timeToMinutes, decimalDurationMinutes, clockFromMinutes} from './tempo-core.js';
+import {sessionBounds, localDateString, formatTime, validSession, hasSessionOverlaps, getPhase, normalizeSession, dateTime, pauseMinutes, durationLabel, timeToMinutes, decimalDurationMinutes, clockFromMinutes, clockIntervalMinutes, sourceDiagnostic, formatDiagnostic} from './tempo-core.js';
 
 // Color values are stored with areas and survive JSON backup and Dropbox merge.
 export const DEFAULT_AREA_COLORS = Object.freeze({
@@ -137,23 +137,25 @@ export function planSessions(requests, windows, existing, defaults, now=new Date
 }
 // The legacy form keeps "-60m" as the Pomodoro gross cycle.
 // A fixed range uses "-30m" as the gross duration of each separate session.
-export function parseQuick(text,areas) {
-  return text.split('\n').flatMap((line,index)=>{
-    if(!line.trim())return [];
-    try{
-    const input=line.trim();
+// One line in, requests out; no dates, IDs, state or writes.
+class QuickInputError extends Error {
+  constructor(code,message,start=null,end=null){
+    super(message);this.code=code;this.start=start;this.end=end;
+  }
+}
+function parseQuickLine(input,areas) {
     const range=input.match(/^(.+?)\s+\+\s*((?:[01]\d|2[0-3]):[0-5]\d)\s*-\s*((?:[01]\d|2[0-3]):[0-5]\d)\s+-\s*(\d+(?:[.,]\d+)?)\s*(m|h)$/i);
     if(range){
       const area=areas.find(a=>a.name.trim().replace(/\s+/g,' ').toLocaleLowerCase()===range[1].trim().replace(/\s+/g,' ').toLocaleLowerCase());
-      if(!area)throw Error('Area sconosciuta: '+range[1].trim()+'.');
-      const from=timeToMinutes(range[2]),until=timeToMinutes(range[3]);
-      const total=(until-from+1440)%1440,value=decimalDurationMinutes(range[4],range[5]);
+      if(!area)throw new QuickInputError('unknown_area','Area sconosciuta: '+range[1].trim()+'.',0,range[1].length);
+      const from=timeToMinutes(range[2]);
+      const total=clockIntervalMinutes(range[2],range[3]),value=decimalDurationMinutes(range[4],range[5]);
       const each=Math.round(value);
-      if(Math.abs(value-each)>1e-9)throw Error('La durata lorda deve corrispondere a minuti interi.');
-      if(!total)throw Error('La fascia deve avere inizio e fine diversi.');
-      if(!Number.isInteger(each)||each<1||each>1439)throw Error('La durata lorda di una sessione deve essere da 1 a 1439 minuti.');
+      if(Math.abs(value-each)>1e-9)throw new QuickInputError('non_integer_duration','La durata lorda deve corrispondere a minuti interi.');
+      if(!total)throw new QuickInputError('empty_range','La fascia deve avere inizio e fine diversi.');
+      if(!Number.isInteger(each)||each<1||each>1439)throw new QuickInputError('duration_range','La durata lorda di una sessione deve essere da 1 a 1439 minuti.');
       const sessions=[];
-      if(each>total)throw Error('La fascia è più breve di una sessione lorda da '+each+' minuti.');
+      if(each>total)throw new QuickInputError('range_too_short','La fascia è più breve di una sessione lorda da '+each+' minuti.');
       for(let consumed=0;consumed+each<=total;consumed+=each){
         const at=from+consumed;
         sessions.push({area:area.name,...(area.id?{areaId:area.id}:{}),minutes:each,cycleMinutes:each,rangeSession:true,start:clockFromMinutes(at),...(at>=1440?{dayOffset:1}:{})});
@@ -162,12 +164,16 @@ export function parseQuick(text,areas) {
       return sessions;
     }
     const match=input.match(/^(.+?)\s+@(\d+(?:[.,]\d+)?)\s*(h|min|m)(.*)$/i);
-    if(!match)throw Error('Usa: Studio +14:00-16:00 -30m oppure Studio @2h +14:00 -60m.');
+    if(!match)throw new QuickInputError('invalid_syntax','Usa: Studio +14:00-16:00 -30m oppure Studio @2h +14:00 -60m.');
     const area=areas.find(a=>a.name.toLocaleLowerCase()===match[1].trim().toLocaleLowerCase());
     const minutes=Math.round(decimalDurationMinutes(match[2],match[3]));
-    if(!area || minutes<1 || minutes>10080)throw Error('Controlla area e durata lorda (da 1 minuto a 168 ore).');
+    if(!area || minutes<1 || minutes>10080)throw new QuickInputError(!area?'unknown_area':'duration_range','Controlla area e durata lorda (da 1 minuto a 168 ore).',!area?0:null,!area?match[1].length:null);
     let start,focusMinutes,customBreakMinutes,cycleMinutes;
-    for(const token of match[4].trim().split(/\s+/).filter(Boolean)) {
+    const tailOffset=input.length-match[4].length;
+    for(const part of match[4].matchAll(/\S+/g)) {
+      const token=part[0],startOffset=tailOffset+part.index;
+      const invalid=(code,message)=>new QuickInputError(code,message,startOffset,startOffset+token.length);
+      try {
       if(/^\+([01]\d|2[0-3]):[0-5]\d$/.test(token) && !start)
         start=token.slice(1);
       else if(/^~\d{1,3}m?$/i.test(token) && focusMinutes===undefined)
@@ -178,13 +184,39 @@ export function parseQuick(text,areas) {
       }
       else if(/^!\d{1,4}m?$/i.test(token) && customBreakMinutes===undefined)
         customBreakMinutes=customPause(Number(token.slice(1).replace(/m$/i,'')),minutes);
-      else throw Error('Opzione non valida: '+token+'. Usa +HH:MM, -60m (pomodoro lordo), ~40m (focus) o !5m (pausa finale).');
+      else throw invalid('invalid_option','Opzione non valida: '+token+'. Usa +HH:MM, -60m (pomodoro lordo), ~40m (focus) o !5m (pausa finale).');
+      } catch(error) {
+        if(error instanceof QuickInputError) throw error;
+        throw invalid('invalid_option',error.message);
+      }
     }
     if(cycleMinutes!==undefined&&(focusMinutes!==undefined||customBreakMinutes!==undefined))
-      throw Error('Non combinare -minuti con ~focus o !pausa finale.');
+      throw new QuickInputError('conflicting_options','Non combinare -minuti con ~focus o !pausa finale.');
     return [{area:area.name,...(area.id?{areaId:area.id}:{}),minutes,...(cycleMinutes!==undefined?{cycleMinutes}:{}),...(start?{start}:{}),...(focusMinutes!==undefined?{focusMinutes}:{}),...(customBreakMinutes!==undefined?{customBreakMinutes}:{})}];
-    }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
-  });
+}
+// No partial requests are returned when any line is invalid.
+export function parseQuickDetailed(text,areas,stopAtFirst=false) {
+  const requests=[],diagnostics=[];
+  let lineOffset=0;
+  for(const [index,line] of text.split('\n').entries()){
+    const input=line.trim(),leading=line.length-line.trimStart().length;
+    if(input){
+      try{requests.push(...parseQuickLine(input,areas));}
+      catch(error){
+        const known=error instanceof QuickInputError;
+        diagnostics.push(sourceDiagnostic(known?error.code:'invalid_input',error.message,index+1,lineOffset,leading+(known?error.start??0:0),leading+(known?error.end??input.length:input.length)));
+        if(stopAtFirst)break;
+      }
+    }
+    lineOffset+=line.length+1;
+  }
+  return {requests:diagnostics.length?[]:requests,diagnostics};
+}
+// Public legacy API still throws the first error with the original message.
+export function parseQuick(text,areas) {
+  const result=parseQuickDetailed(text,areas,true);
+  if(result.diagnostics.length)throw Error(formatDiagnostic(result.diagnostics[0]));
+  return result.requests;
 }
 // Only observable time counts. Long suspended/offline gaps never become completed work.
 export function measuredFocus(session,from,to,maxGap=15000) {

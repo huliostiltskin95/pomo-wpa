@@ -18,6 +18,22 @@ try {
   assert.equal(await page.locator('[data-field="cycle"]').last().inputValue(),'60');
   await page.locator('#prepare-plan').click();
   assert.match(await page.locator('#proposal-list').innerText(),/Studio/);
+  // Invalid imports cannot change the existing rows, preview or saved archive.
+  const beforeImport=await page.evaluate(()=>localStorage.getItem('tempo-pomodoro-v2'));
+  const invalidBatch='Studio @30m +11:00\nStudio @0m\nStudio @1h +09:00 +10:00';
+  await page.locator('#quick').fill(invalidBatch);
+  await page.locator('#planner-import').click();
+  assert.equal(await page.locator('#planner-rows tr').count(),2);
+  assert.equal(await page.locator('#quick').inputValue(),invalidBatch);
+  assert.match(await page.locator('#toast').textContent(),/Riga 2:.*Riga 3:/);
+  assert.equal(await page.locator('#proposal').isVisible(),true);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('tempo-pomodoro-v2')),beforeImport);
+  // A real table edit must invalidate the preview before saving.
+  await page.locator('[data-field="minutes"]').first().fill('46');
+  assert.equal(await page.locator('#proposal').isVisible(),false);
+  await page.locator('[data-field="minutes"]').first().fill('45');
+  await page.locator('#prepare-plan').click();
+  assert.equal(await page.locator('#proposal').isVisible(),true);
   await page.locator('#confirm-plan').click();
   await page.locator('#session-date').fill('2099-11-06');
   assert.match(await page.locator('#session-list').innerText(),/Studio/);
