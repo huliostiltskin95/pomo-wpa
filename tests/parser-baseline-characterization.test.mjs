@@ -9,7 +9,7 @@ import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
 import {retrospectiveTotals} from '../obsidian/retrospective.js';
 
 // Characterization of main 5c042bf (v1.2.0), not the approved new grammar.
-// Retain legacy assertions under a legacy parser profile when D004-D007 land.
+// Historical cardinality is descriptive, not a required legacy profile (D009).
 const areas=[{id:'study',name:'Studio'},{id:'work',name:'Lavoro'}];
 const shape=row=>canonicalSlots(canonicalRow(row)).map(s=>[s.start,s.minutes,s.dayOffset]);
 test('baseline P02: unmarked linked rows can represent a long individual session',()=>{
@@ -73,7 +73,21 @@ test('baseline P09: current linked writer omits a 30m cycle and reparses it as 6
  assert.equal(line,'+ 1h [[A]]');
  assert.deepEqual(shape(line),[[null,60,0]]);
 });
-test.todo('D004/P09: a new linked 60m planning block with a 30m cycle must round-trip to two 30m slots, or the old formatter must reject it');
+test('D009 baseline: segmentation alone does not change completed gross credit',()=>{
+ const date='2090-10-10';
+ const credit=source=>{
+  const state=normalizeArchive({sessions:[]});let n=0;
+  applyDailyPlan(state,prepareDailyPlan({source,date,blockId:'daily',state,id:()=> 'id-'+(++n)}));
+  const totals=retrospectiveTotals(state,()=> 'daily.md',p=>p+'.md');
+  return {gross:state.history.reduce((sum,r)=>sum+r.minutes*60,0),completed:state.history.reduce((sum,r)=>sum+(r.completedSeconds||0),0),a:totals.get('A.md')?.get('Studio'),b:totals.get('B.md')?.get('Studio')};
+ };
+ const one=credit('@Studio = 1h\n+09:00 1h (1h) done=3599s [[A]] [[B]]');
+ const two=credit('@Studio = 1h\n+09:00 30m done [[A]] [[B]]\n+09:30 30m done=1799s [[A]] [[B]]');
+ assert.deepEqual(one,two);
+ assert.equal(one.completed,3599);
+ assert.equal(one.a+one.b,3599);
+});
+test.todo('D004/D009: new linked planning uses the approved default cycle; preserve historical gross, actual work, explicit quotas and completion without duplicate credit');
 test.todo('D005: gross shorthand with residual 40m must plan [30,10] without uniform-duration multiplication');
 test.todo('D006/P03: PWA duplicate fields and due/long-term conflicts must be rejected in both orders; preserve alias pipes');
 test.todo('D006/P07: canonical token order for output, unambiguous alternative order on input, with shared source spans');
