@@ -61,6 +61,7 @@ for(const mobile of [false,true])test("Obsidian "+(mobile?"mobile":"desktop")+" 
   await p.onload();
   assert.ok(p.commands.some(c=>c.id==="open-tempvs"));
   assert.ok(p.commands.some(c=>c.id==="toggle-compact-view"));
+  assert.ok(p.commands.some(c=>c.id==="plan-task-at-cursor"&&typeof c.editorCallback==="function"));
   await p.start("Studio",30,25,5);
   assert.equal(p.state.sessions.length,1);
   assert.equal(p.state.sessions[0].customBreakMinutes,5);
@@ -1019,14 +1020,12 @@ test('Q06 ordinary daily sync skips only the historical import heading and keeps
 });
 
 
-test('characterization: task modal is not reachable from the ordinary Obsidian bundle entry point',async()=>{
+test('task modal is reachable from the ordinary Obsidian bundle entry point',async()=>{
  const {build}=await import('esbuild');
  const result=await build({entryPoints:['obsidian/main.js'],bundle:true,platform:'browser',format:'cjs',target:'es2020',external:['obsidian','electron','@codemirror/*','@lezer/*'],write:false,metafile:true,logLevel:'silent'});
  const inputs=Object.keys(result.metafile.inputs);
  assert.ok(inputs.includes('obsidian/task-sync.js'));
- // Characterization only: replace this expectation when the task modal is
- // deliberately wired to an approved ordinary entry point.
- assert.ok(!inputs.includes('obsidian/task-ui.js'));
+ assert.ok(inputs.includes('obsidian/task-ui.js'));
 });
 
 test('characterization: candidate immediate start in a non-register daily refuses before writing',async()=>{
