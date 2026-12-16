@@ -684,7 +684,7 @@ export class DailyBlocks {
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
-  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,state:this.plugin.state,id:()=>newIds.shift()||uid()});
+  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,state:this.plugin.state,id:()=>newIds.shift()||uid()});
   const body=prepared.keepSource||prepared.preserveSource||fresh.records?plain(prepared.source):serializeDailyPlan(fresh.sessions,prepared.date,prepared.source);
   const canonical=explicitDay(prepared.originalSource)&&!explicitDay(body)?'date: '+prepared.date+'\n'+body:body;
   const previousBinding=this.bindings[prepared.blockId];
@@ -700,7 +700,7 @@ export class DailyBlocks {
     if(archivePlanningKey(this.plugin.state)!==fresh.planningKey)throw Error('Le sessioni sono cambiate durante il salvataggio. Prepara nuovamente le modifiche.');
     await this.plugin.change(()=>{
      const available=newDailyPlanIds(fresh, this.plugin.state);
-     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,state:this.plugin.state,id:()=>available.shift()||uid()});
+     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
      const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
@@ -771,7 +771,8 @@ export class DailyBlocks {
    }
   }
   const at=siblings.findIndex(h=>h.sessionId===sessionId);
-  const replacement=siblings.flatMap((h,i)=>i===at?rows:[intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes)]);
+  const explicit=(line,key)=>line.replace(/\s*<!-- tempvs-allocation:[\w-]+ -->\s*$/,'')+' <!-- tempvs-allocation:slot-'+key+' -->';
+   const replacement=siblings.flatMap((h,i)=>i===at?rows.map((line,j)=>/<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/.test(line)?line:explicit(line,j?uid():sessionId)):[explicit(intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes),h.sessionId)]);
   lines.splice(row,1,...replacement);
   const source=lines.join('\n');
   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
@@ -890,7 +891,7 @@ export class DailyBlocks {
       }
     }
     const source=lines.filter(line=>line!==null).join('\n');
-    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true,registerCorrectionIds:[...updates.keys()]});
     await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true});
   });
  }
@@ -902,7 +903,7 @@ export class DailyBlocks {
   const sessions=daySessions(this.plugin.state,binding.date,blockId).filter(s=>!binding.hiddenSessionIds?.includes(s.id)).map(s=>updates.has(s.id)?{...s,linkedNotes:updates.get(s.id)}:s);
   const body=serializeDailyPlan(sessions,binding.date,binding.source);
   const source=explicitDay(binding.source)?'date: '+binding.date+'\n'+body:body;
-  const plan=prepareDailyPlan({source,date:binding.date,blockId,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(blockId)});
+  const plan=prepareDailyPlan({source,date:binding.date,blockId,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true});
   for(const session of plan.sessions)if(updates.has(session.id))delete session.noteEstimateId;
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:true});
  });}
@@ -910,7 +911,7 @@ export class DailyBlocks {
   const context=await this.locate(child),blockId=this.bindingId(context.file.path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,context.file.path,context.date);
   const source=serializeDailyPlan(daySessions(this.plugin.state,context.date,blockId),context.date,context.block.source);
-  return {...context,...prepareDailyPlan({source,date:context.date,blockId,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state}),originalSource:context.block.source};
+  return {...context,...prepareDailyPlan({source,date:context.date,blockId,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true,state:this.plugin.state}),originalSource:context.block.source};
  }
  detach(path){return this.queue(async()=>{
   this.detached.add(path);clearTimeout(this.timers.get(path));

@@ -157,7 +157,7 @@ export function replanSession(daily,id,expected,key,{start,minutes,immediate=fal
   validateSequence(draft,duration*60,p.state.defaults);
   const line=canonicalSessionLine(draft,null,b.date,at);
   const source=replaceSessionRows(b,records,sessions,new Map([[key,[line]]]));
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
   if(plan.records.length!==records.length)throw Error('La modifica cambierebbe il numero delle sessioni.');
   const budget=plan.budgets?.find(x=>x.areaId===row.areaId),old=b.budgets?.find(x=>x.areaId===row.areaId);
   if(budget&&budget.assigned>budget.seconds&&budget.assigned>(old?.assigned??0))throw Error('Budget dell’area insufficiente.');

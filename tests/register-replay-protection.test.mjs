@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeArchive} from '../core/tempo-simple.js';
-import {prepareDailyPlan,applyDailyPlan,assertRegisterReplaySafe} from '../obsidian/daily-plan.js';
+import {prepareDailyPlan,applyDailyPlan,assertRegisterReplaySafe,replayKey} from '../obsidian/daily-plan.js';
 
 const date='2090-10-10', blockId='register-protection';
 const initial='@Studio = 1h\n+09:00 1h [[A]]';
@@ -148,4 +148,46 @@ test('planning-only register writers protect completed credits even without a li
  const proposed=prepare(done.replace('\n+','\n\n+'));
  assert.equal(proposed.records[0].completedSeconds,3599);
  assert.equal(JSON.stringify(state),before);
+});
+
+
+test('scoped split preserves identity and rejects collateral changes or collisions',()=>{
+ const {state}=fixture();
+ const live=state.sessions[0],previous=state.history[0];
+ Object.assign(live,{actualSeconds:420,paused:true});
+ const source='@Studio = 1h\n+09:00 30m [[A]] <!-- tempvs-allocation:slot-'+live.id+' -->\n+09:30 30m <!-- tempvs-allocation:slot-new-split -->';
+ const candidate=prepareDailyPlan({source,date,blockId,state,previousSource:initial,now:clock('09:10:00')});
+ const edit={kind:'split',id:live.id,parts:[live.id,'new-split'],before:replayKey(previous)};
+ const before=JSON.stringify(state);
+ assert.doesNotThrow(()=>assertRegisterReplaySafe(state,{...candidate,registerEdit:edit},clock('09:10:00')));
+ assert.throws(()=>assertRegisterReplaySafe(state,{...candidate,registerEdit:{...edit,parts:[]}},clock('09:10:00')),/Operazione esplicita/);
+ assert.throws(()=>assertRegisterReplaySafe(state,{...candidate,registerEdit:{...edit,parts:['new-split',live.id]}},clock('09:10:00')),/sessione selezionata/);
+ assert.throws(()=>assertRegisterReplaySafe(state,{...candidate,records:[...candidate.records,{...previous,sessionId:'extra'}],registerEdit:edit},clock('09:10:00')),/altra sessione/);
+ assert.equal(JSON.stringify(state),before);
+});
+test('explicit attribution is allowed only within the original measured break',()=>{
+ const {state}=fixture();
+ const live=state.sessions[0],previous=state.history[0];
+ Object.assign(live,{actualSeconds:3000,paused:false});
+ const proposal=prepareDailyPlan({source:initial.replace('[[A]]','[[B]] <!-- tempvs-allocation:slot-'+live.id+' -->'),date,blockId,state,previousSource:initial,now:clock('09:55:00')});
+ const edit={kind:'attribution',id:live.id,parts:[live.id],before:replayKey(previous),work:3000,until:+clock('10:00:00')};
+ const before=JSON.stringify(state);
+ assert.doesNotThrow(()=>assertRegisterReplaySafe(state,{...proposal,registerEdit:edit},clock('09:55:00')));
+ assert.throws(()=>assertRegisterReplaySafe(state,{...proposal,registerEdit:edit},clock('10:00:00')),/pausa o il consuntivo/);
+ assert.throws(()=>assertRegisterReplaySafe(state,{...proposal,registerEdit:{...edit,work:3001}},clock('09:55:00')),/pausa o il consuntivo/);
+ assert.equal(JSON.stringify(state),before);
+});
+test('intentional register corrections cannot rewrite unselected historical credits',()=>{
+ const state=normalizeArchive({sessions:[]});let n=0;
+ const source='@Studio = 1h\n+09:00 30m done=1799s [[A]]\n+09:30 30m done=1798s [[B]]';
+ const args={date,blockId,state,now:clock('11:00:00'),id:()=> 'correction-'+(++n)};
+ applyDailyPlan(state,prepareDailyPlan({...args,source}));
+ const [first,other]=state.history;const before=JSON.stringify(state);
+ const selected=source.replace('1799s','1790s');
+ const prepare=next=>prepareDailyPlan({...args,source:next,previousSource:source,protectRegisterReplay:true,preserveRegisterHistory:true,registerCorrectionIds:[first.sessionId]});
+ assert.throws(()=>prepare(selected.replace('1798s','1700s')),/altra sessione/);
+ assert.equal(JSON.stringify(state),before);
+ const corrected=prepare(selected);
+ assert.equal(corrected.records.find(r=>r.sessionId===first.sessionId).completedSeconds,1790);
+ assert.equal(corrected.records.find(r=>r.sessionId===other.sessionId).completedSeconds,1798);
 });
