@@ -24,6 +24,5 @@ jobs:
         run: |
           nohup python3 -m http.server 8123 --bind 127.0.0.1 --directory dist/pwa >/tmp/tempvs-http.log 2>&1 &
           sleep 2
-      - run: node tests/agenda-v2.e2e.mjs
-      - run: node tests/phase2.e2e.mjs
-      - run: node tests/phase3.e2e.mjs
+      # index.html loads simple.js. The older agenda UI scripts target a retired entrypoint.
+      - run: node tests/simple.e2e.mjs
