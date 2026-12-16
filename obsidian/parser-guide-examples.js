@@ -6,7 +6,7 @@ export const dailyGuideExamples=[
  {title:'Riferimenti · lettura ordinaria',source:'@Studio = 1h\n+09:00 1h [[Nota#Heading|Titolo]]',seconds:[3600],effect:'Nel profilo ordinario una riga con riferimento rappresenta una sola sessione; la futura grammatica cambia questa regola.'},
  {title:'Ciclo personalizzato',source:'@Studio = 1h30m\n+11:00 1h30m (40m)',seconds:[2400,2400,600],effect:'Due cicli da 40 minuti e un residuo da 10.'},
  {title:'Oltre mezzanotte',source:'@Studio = 2h30m\n+23:30 2h\n+25:30 30m',seconds:[1800,1800,1800,1800,1800],effect:'25:30 indica l’01:30 del giorno seguente.'},
- {title:'Consuntivo individuale',source:'@Studio = 30m\n+09:00 30m done=750s [[Nota]]',seconds:[1800],effect:'750 secondi lordi registrati, non una nuova stima di concentrazione.'},
+ {title:'Sessione conclusa',source:'@Studio = 30m\n+09:00 30m done=750s [[Nota]]',seconds:[1800],effect:'750 secondi lordi registrati, non una nuova stima di concentrazione.'},
  {title:'Riferimenti · candidato D004/D006',source:'@Studio = 1h\n+09:00 1h (30m) [[Nota#Heading|Titolo]]',candidate:true,seconds:[1800,1800],effect:'Il riferimento non modifica il ciclo. Solo profilo candidato; non usare prima dell’attivazione.'},
  {title:'Sessione precisa · Q09',source:'@Studio = 30m\n+09:00 1650s (1650s) [[Nota]]',seconds:[1650],effect:'Una sessione individuale da 1650 secondi. Il lettore 1.2.0 non supporta questa forma: coordinare tutti i dispositivi prima dell’uso.',coordinated:true}
 ];
