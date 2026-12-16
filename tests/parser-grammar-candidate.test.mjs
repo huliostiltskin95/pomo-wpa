@@ -244,3 +244,29 @@ test('heading mixed pause capacity is evaluated for each ordered slot',()=>{
  assert.throws(()=>remainingTaskSlots(task,[{minutes:30},{minutes:30}]),/non corrispondono/);
  assert.equal(remainingTaskSlots({count:2,minutes:30},[]),null);
 });
+
+test('heading assignments respect Tasks dates on each effective day across midnight',async()=>{
+ const source='@Studio = 1h\n+23:30 1h [[Routine#Notte]]';
+ const date='2090-10-10',blockId='heading-date',state=normalizeArchive({sessions:[]});
+ let n=0,identified=0;
+ const plan=prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,id:()=> 'date-'+(++n)});
+ assert.deepEqual(plan.records.map(r=>r.date),[date,'2090-10-11']);
+ const a='- [ ] A ⌚️1x25m ^a',b='- [ ] B ⌚️1x25m 🛫 2090-10-11 ⏳ 2090-10-11 ^b',c='- [ ] C ⌚️1x25m 🛫 2090-10-12 ^c';
+ const file={path:'Routine.md',text:['# Notte',a,b,c].join('\n')};
+ const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
+ const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified++;return t;}};
+ const daily={plugin:{app:{vault},taskSync,state},readMarkdown:async f=>f.text};
+ const context={file:{path:date+'.md'}};
+ const resolved=await materializeHeadings(daily,plan,context);
+ assert.equal(identified,2);
+ for(const candidateGrammar of [false,true]){
+  const replay=prepareDailyPlan({source:resolved,date,blockId,state,candidateGrammar,id:()=> 'other-'+(++n)});
+  assert.deepEqual(replay.records.map(r=>[r.date,r.members.map(m=>[m.path,m.seconds])]),[
+   [date,[['Routine.md#^a',1500]]],['2090-10-11',[['Routine.md#^b',1500]]]]);
+  assert.ok(replay.records.every(r=>r.planned&&!r.completed));
+ }
+ // Never reorder the heading just to make a task eligible sooner.
+ file.text=['# Notte',b,a,c].join('\n');
+ await assert.rejects(materializeHeadings(daily,plan,context),/Capacità insufficiente/);
+ assert.equal(identified,2);
+});
