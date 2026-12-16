@@ -764,7 +764,7 @@ test('manual task scheduling uses task-specific guarded daily writer and keeps r
  assert.equal(p.taskSync.stats(task).seconds,0);
  assert.match(note.text,/^- \[ \]/);
  const before=day.text,archive=JSON.stringify(p.state);
- await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','15:00',2));
+ await assert.rejects(p.taskSync.scheduleManual({...task,line:task.line+' changed'},date,'Studio','18:00',2),/task è cambiata/);
  assert.equal(day.text,before);assert.equal(JSON.stringify(p.state),archive);
  await p.onunload();
 });
