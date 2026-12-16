@@ -1,6 +1,6 @@
 import {withMembers} from './shared-sessions.js';
 import {matchBudgetHeading,parseAreaRegister} from './area-register.js';
-import {isCanonicalDaily,formatCanonicalRow,canonicalRow} from './canonical-daily.js';
+import {isCanonicalDaily,formatCanonicalRow,canonicalRow,canonicalSlots} from './canonical-daily.js';
 import {findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {noteLinks} from './notes-integration.js';
 import {parseQuick} from '../core/tempo-simple.js';
@@ -62,6 +62,18 @@ export function unifiedAllocationRow({area,minutes,cycleMinutes,focusMinutes,cus
  return row;
 }
 
+// Ordinary readers cannot represent a linked group in one row. Materialize
+// the same cycles the unlinked formatter would produce, without dropping links.
+// Do not replicate an existing identity or precision across several records.
+function linkedLegacyRows(entry,linkedNotes){
+ if(!linkedNotes?.length)return formatCanonicalRow(entry);
+ const {id,offsetMs,...timing}=entry;
+ const base=formatCanonicalRow({...timing,linkedNotes:[]});
+ const slots=canonicalSlots(canonicalRow(base));
+ if(slots.length>1&&(id||offsetMs))throw Error('Usa righe individuali per un gruppo con riferimenti e metadati.');
+ return slots.map(slot=>formatCanonicalRow({...slot,cycleMinutes:slot.minutes,linkedNotes,id,offsetMs},{candidate:true})).join('\n');
+}
+
 // UI inputs may still use the previous quick-entry grammar. Translate only
 // freshly generated rows; never normalize an existing historical source.
 export function canonicalPlannerRows(row,area,areas){
@@ -79,8 +91,8 @@ export function canonicalPlannerRows(row,area,areas){
    start=String(Math.floor(at/60)%24).padStart(2,'0')+':'+String(at%60).padStart(2,'0');
    dayOffset=at>=1440;
   }
-  return formatCanonicalRow({minutes:slot.minutes,start,dayOffset,notes:slot.linkedNotes,
-   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes});
+  return linkedLegacyRows({minutes:slot.minutes,start,dayOffset,
+   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes},slot.linkedNotes);
  }).join('\n');
 }
 
@@ -123,9 +135,10 @@ export function appendUnifiedAllocation(markdown,allocation,areas=[],options={})
   if(at<0)throw Error('L’area deve essere già presente nella daily con il suo budget.');
   const {note,id,...entry}=allocation;
   const shared=note?.seconds!=null||note?.noBreak;
-  // Candidate allocations explicitly preserve the association; historical
-  // ordinary writers are unchanged until the broader integration is verified.
-  let row=formatCanonicalRow({...entry,note:shared?null:note,...(options.candidate?{linkedNotes:!shared&&note?[note]:[]}:{}),id:shared?undefined:id},{candidate:options.candidate});
+  const linkedNotes=!shared&&note?[note]:[];
+  let row=options.candidate?
+   formatCanonicalRow({...entry,linkedNotes,id:shared?undefined:id},{candidate:true}):
+   linkedLegacyRows({...entry,id:shared?undefined:id},linkedNotes);
   if(note?.seconds!=null||note?.noBreak){
    const key=id?.startsWith('slot-')?id.slice(5):(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
    row=withMembers(row,key,[note.noBreak?{...note,seconds:note.seconds??Math.round(entry.minutes*60),portion:true}:note],false,Boolean(note.noBreak));
