@@ -188,22 +188,25 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  const preserved=new Set();
  if(!proposal.records&&!registered.size)return preserved;
  for(const old of state.sessions){
-  if((old.noteBlockId!==proposal.blockId&&!registered.has(old.id))||old.finished||old.completed||old.dailyRetired||old.manualSuperseded)continue;
+  const record=proposal.records?.find(r=>r.sessionId===old.id);
+  if((old.noteBlockId!==proposal.blockId&&!registered.has(old.id)&&!record)||old.dailyRetired||old.manualSuperseded)continue;
   const before=sessionBounds(old);
-  if(!(old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
   const next=proposal.sessions.find(s=>s.id===old.id);
   const after=next&&sessionBounds(next);
-  const record=proposal.records?.find(r=>r.sessionId===old.id);
+  const previous=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
+  // An unchanged completed row is not a retrospective correction.
+  if(old.finished||old.completed){
+   if(previous?.completed&&record?.completed&&after&&+before.start===+after.start&&+before.end===+after.end&&replayKey(previous)===replayKey(record))preserved.add(old.id);
+   continue;
+  }
+  if(!(old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
   if(!next||!record||+before.start!==+after.start||+before.end!==+after.end)
    throw Error('Una sessione TEMPVS è in corso: non rimuovere o modificare la sua fascia durante la sincronizzazione.');
-  const previous=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
-  if(previous){
-   if(replayKey(previous)!==replayKey(record))
-    throw Error('Una sessione TEMPVS è in corso: non modificare le associazioni, le pause o i consuntivi tramite la sincronizzazione.');
-   // Identical source semantics: keep the current live timer object, including
-   // fields not represented by the writer or known by the replay planner.
-   preserved.add(old.id);
-  }
+  if(!previous)throw Error('Una sessione TEMPVS è in corso: impossibile riconciliare il timer senza il suo precedente record.');
+  if(replayKey(previous)!==replayKey(record))
+   throw Error('Una sessione TEMPVS è in corso: non modificare le associazioni, le pause o i consuntivi tramite la sincronizzazione.');
+  // Identical source semantics: keep fields not represented by the writer.
+  preserved.add(old.id);
  }
  return preserved;
 }

@@ -65,3 +65,29 @@ test('protected active register replay refuses same-bounds attribution edits and
  assert.ok(!state.syncDeleted.sessions.includes(live.id));
  assert.ok(!state.syncDeleted.history.includes(live.id));
 });
+
+test('protected register replay refuses to adopt a running timer without a prior register record',()=>{
+ const {state,plan}=fixture();
+ state.history=[];
+ Object.assign(state.sessions[0],{actualSeconds:420,paused:true});
+ const before=JSON.stringify(state);
+ assert.throws(()=>plan(initial,'09:10:00'),/sessione TEMPVS è in corso/);
+ assert.equal(JSON.stringify(state),before);
+});
+
+test('equivalent completed replay preserves measured session data without forbidding intentional daily corrections',()=>{
+ const {state,plan}=fixture();
+ const done='@Studio = 1h\n+09:00 1h done=3599s [[A]]';
+ applyDailyPlan(state,plan(done));
+ const live=state.sessions[0];
+ Object.assign(live,{actualSeconds:2700,actualSource:'timer',noteWork:{estimate:2700},observedCycles:[{work:2700}]});
+ const snapshot=JSON.parse(JSON.stringify(live));
+ applyDailyPlan(state,plan(done.replace('\n+','\n\n+')));
+ assert.deepEqual(JSON.parse(JSON.stringify(state.sessions[0])),snapshot);
+ assert.equal(state.history[0].sourceRow,2);
+ assert.equal(state.history[0].completedSeconds,3599);
+ assert.ok(!state.syncDeleted.sessions.includes(live.id));
+ assert.ok(!state.syncDeleted.history.includes(live.id));
+ applyDailyPlan(state,plan(done.replace('3599s','3500s')));
+ assert.equal(state.history[0].completedSeconds,3500);
+});

@@ -76,7 +76,11 @@ export class DailyBlocks {
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
     if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     const id=this.bindingId(file.path);
-    if(id)this.queue(async()=>{applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
+    if(id)this.queue(async()=>{
+     if(this.bindings[id]?.path!==file.path||vault.getAbstractFileByPath(file.path))return;
+     this.removeMissingBinding(id);
+     await this.syncLedgers();this.plugin.refresh(true);
+    }).catch(error=>{this.errors.set(file.path,error.message);(this.unreadDays??=new Set()).add(file.path);new Notice('TEMPVS: '+error.message);this.plugin.refresh?.(true);});
     this.plugin.refresh?.(true);
    }));
    this.plugin.registerEvent(vault.on('delete',file=>{this.plugin.estimates?.archive(file.path).catch(e=>new Notice(e.message));}));
@@ -454,12 +458,21 @@ export class DailyBlocks {
    }
   });
  }
+ // Every automatic missing-file/block path uses the same pre-mutation guard.
+ removeMissingBinding(id){
+  const state=this.plugin.state;
+  const removal={blockId:id,sessions:[],records:[],removeIds:state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)};
+  assertRegisterReplaySafe(state,removal);
+  applyRegister(state,removal);
+  delete this.bindings[id];
+ }
  async initialize(){
   this.indexing=true;
   this.unreadDays=new Set();
   const files=this.plugin.app.vault.getMarkdownFiles();
   for(const [id,binding] of Object.entries(this.bindings))if(!files.some(file=>file.path===binding.path)){
-   applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];
+   try{this.removeMissingBinding(id);}
+   catch(error){this.errors.set(binding.path,error.message);this.unreadDays.add(binding.path);}
   }
   for(const file of files){
    if(this.destroyed)return;
@@ -592,12 +605,7 @@ export class DailyBlocks {
    if(id){
     this.applying=true;
     try{await this.plugin.change(()=>{
-     const removeIds=this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id);
-     const removal={blockId:id,sessions:[],records:[],removeIds};
-     assertRegisterReplaySafe(this.plugin.state,removal);
-     applyRegister(this.plugin.state,removal);
-     
-     delete this.bindings[id];
+     this.removeMissingBinding(id);
     });}finally{this.applying=false;}
    }
    await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();else if(!this.indexing)await this.syncLedgers(path);return;

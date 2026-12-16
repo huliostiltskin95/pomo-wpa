@@ -514,3 +514,32 @@ test('internal pauses attribute each observed cycle without fragmenting the dail
  assert.match(a.text,/C: 25m @Studio/);assert.match(b.text,/C: 25m @Studio/);assert.match(a.text,/- \[ \]/);assert.match(b.text,/- \[x\]/);
  await p.onunload();
 });
+
+test('register replay rolls back a preview when the timer becomes active during the note write',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');await p.onload();
+ await p.daily.syncFile(vault.file.path);
+ const original=vault.text(),id=p.state.sessions[0].id;
+ const plan=await p.daily.preview(vault.child(),'@Studio = 1h');
+ const process=p.app.vault.process;let first=true;
+ p.app.vault.process=async(...args)=>{await process(...args);if(first){first=false;Object.assign(p.state.sessions[0],{actualSeconds:420,paused:true});}};
+ await assert.rejects(p.daily.apply(plan),/sessione TEMPVS è in corso/);
+ assert.equal(vault.text(),original);
+ assert.equal(p.state.sessions[0].id,id);assert.equal(p.state.sessions[0].actualSeconds,420);assert.equal(p.state.sessions[0].paused,true);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ assert.equal(Object.values(p.daily.bindings)[0].source,'@Studio = 1h\n+09:00 1h [[A]]');
+ await p.onunload();
+});
+
+test('startup reconciliation of a missing daily protects its active register timer and binding',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');await p.onload();
+ await p.daily.syncFile(vault.file.path);
+ const id=p.state.sessions[0].id;
+ Object.assign(p.state.sessions[0],{actualSeconds:420,paused:true});
+ p.app.vault.getMarkdownFiles=()=>[];p.app.vault.getAbstractFileByPath=()=>null;
+ await p.daily.initialize();
+ assert.equal(p.state.sessions[0].id,id);assert.equal(p.state.sessions[0].actualSeconds,420);assert.equal(p.state.sessions[0].paused,true);
+ assert.ok(p.daily.bindingId(vault.file.path));assert.ok(p.daily.unreadDays.has(vault.file.path));
+ assert.match(p.daily.errors.get(vault.file.path),/sessione TEMPVS è in corso/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ await p.onunload();
+});
