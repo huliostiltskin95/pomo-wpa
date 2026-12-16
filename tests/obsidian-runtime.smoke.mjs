@@ -1118,6 +1118,17 @@ test('Q08 one-second residual starts in a previously empty daily without roundin
  assert.equal(Math.round(p.taskSync.stats(task).seconds),2399);
  assert.equal(day.text,history);assert.match(note.text,/^- \[ \]/);
  assert.match(tomorrow.text,/@1s/);
+ const {getPhase}=await import('../core/tempo-core.js');
+ const phase=getPhase(timer,new realDate(now));
+ assert.equal(phase.kind,'work');assert.equal(phase.remaining,1);
+ assert.equal(+phase.end-now,1000);
+ now+=1000;
+ Object.assign(timer,{finished:true,actualSeconds:1,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[timer.id,1]]));
+ assert.equal(Math.round(p.taskSync.stats(task).seconds),2400);
+ assert.equal(p.state.sessions.find(s=>s.id===timer.id).actualSeconds,1);
+ assert.equal(day.text,history);assert.match(note.text,/^- \[ \]/);
+ assert.match(tomorrow.text,/done/);
  await p.onunload();
 });
 
@@ -1164,5 +1175,51 @@ test('Q09 exact canonical residual can move and replan without changing duration
  const saved=day.text,archive=JSON.stringify(p.state);
  await assert.rejects(replanSession(p.daily,block,p.daily.bindings[block].source,id,{start:next,minutes:1.234}),/durata esatta/);
  assert.equal(day.text,saved);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+test('Q09 split preserves exact whole seconds and original ID',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-31',realDate=Date,now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+16:00 1650s (1650s) [[A|A]] <!-- tempvs-start:12345 --> <!-- tempvs-allocation:slot-exact-split -->\n~~~');
+ await p.daily.syncFile(day.path);
+ const id='exact-split',original=p.state.sessions.find(s=>s.id===id),start=+new realDate(original.timerStartedAt),end=+new realDate(original.timerEndsAt),block=original.noteBlockId;
+ await p.daily.splitSession(id,'16:10',p.daily.bindings[block].source);
+ const rows=p.state.history.filter(r=>r.registerBlock===block);
+ assert.equal(rows.length,2);
+ assert.equal(Math.round(rows.reduce((sum,r)=>sum+r.minutes*60,0)),1650);
+ const parts=p.state.sessions.filter(s=>s.noteBlockId===block).sort((a,b)=>+new realDate(a.timerStartedAt)-+new realDate(b.timerStartedAt));
+ assert.equal(parts[0].id,id);
+ assert.equal(+new realDate(parts[0].timerStartedAt),start);
+ assert.equal(+new realDate(parts[0].timerEndsAt),+new realDate(parts[1].timerStartedAt));
+ assert.equal(+new realDate(parts[1].timerEndsAt),end);
+ assert.equal(rows.find(r=>r.sessionId===id).linkedNotes[0].path,'A');
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));
+ assert.ok(!p.state.syncDeleted.history.includes(id));
+ const written=day.text;
+ await p.daily.syncFile(day.path);
+ assert.equal(day.text,written);
+ assert.equal(p.state.history.filter(r=>r.registerBlock===block).length,2);
+ await p.onunload();
+});
+
+test('explicit task starts associated with grammar flag disabled',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-22',realDate=Date,now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('ExplicitStart.md','- [ ] Lettura ⌚️2x30m @Studio');
+ const [task]=p.taskSync.index(note.path,note.text);
+ assert.equal(p.taskSync.candidateTaskGrammar,false);
+ await p.taskSync.startManual(task,'Studio');
+ const row=p.state.history.find(r=>r.registerDay===date);
+ assert.equal(row.minutes,30);
+ assert.match(row.linkedNotes[0].path,/^ExplicitStart\.md#\^/);
+ assert.equal(+new realDate(p.active().timerStartedAt),now);
+ assert.match(note.text,/^- \[ \]/);
  await p.onunload();
 });
