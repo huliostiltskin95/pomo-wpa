@@ -7,7 +7,8 @@ import {diagnoseCanonicalRegister} from './area-register.js';
 export function editorDiagnosticSpans(block,areas){
  if(block.heading)return [];
  return diagnoseCanonicalRegister(block.source,areas).map(d=>({
-  ...d,from:block.start+d.span.start,to:block.start+d.span.end
+  ...d,from:block.start+d.span.start,to:block.start+d.span.end,
+  ...(d.focusSpan?{focusFrom:block.start+d.focusSpan.start,focusTo:block.start+d.focusSpan.end}:{})
  }));
 }
 
@@ -33,7 +34,7 @@ export function syntaxExtension(getAreas=()=>[]){
           if(!combined){
             if(!this.diagnosticCache.has(block))this.diagnosticCache.set(block,editorDiagnosticSpans(block,areas));
             for(const d of this.diagnosticCache.get(block)){
-              const start=Math.max(from,d.from),end=Math.min(to,d.to);
+              const start=Math.max(from,d.focusFrom??d.from),end=Math.min(to,d.focusTo??d.to);
               if(start<end)marks.push(Decoration.mark({
                 class:'tempvs-diagnostic-'+d.status,
                 attributes:{title:d.message+(d.remedy!==d.message?' '+d.remedy:'')}
