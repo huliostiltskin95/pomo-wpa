@@ -1329,7 +1329,7 @@ test('UI-I007 automatic routine acquires latest occurrences at start and retains
   const entries=note.text.split('\n').flatMap((line,index)=>/^- \[ \]/.test(line)?[{path:note.path,lineNumber:index,originalMarkdown:line,status:{type:'TODO'},id:'',dependsOn:[]}]:[]);
   return query.endsWith('sort by priority')||query.endsWith('not done')?entries:[];
  }}}}};
- const day=await vault.create('2099-12-27.md','~~~TEMPVS\n@Personale = 1h\n+09:00 30m [[RoutineStart]]\n~~~');
+ const day=await vault.create('2099-12-27.md','~~~TEMPVS\n@Personale = 1h\n+09:00 15m [[RoutineStart]]\n~~~');
  await p.daily.syncFile(day.path);
  let row=p.state.history.find(r=>r.registerDay==='2099-12-27');
  assert.equal(row.members,undefined);assert.doesNotMatch(day.text,/tempvs-tasks:/);
@@ -1338,7 +1338,7 @@ test('UI-I007 automatic routine acquires latest occurrences at start and retains
  assert.ok(p.routineWrite);assert.equal(await p.routineWrite,true,notices.join(' | '));
  row=p.state.history.find(r=>r.registerDay==='2099-12-27');
  assert.deepEqual(Array.from(row.members,m=>[m.path,m.seconds]),[['RoutineStart.md#^a',360],['RoutineStart.md#^b',600]]);
- assert.equal(row.continuous,true);assert.equal(p.state.sessions.find(s=>s.id===row.sessionId).breakEnabled,false);
+ assert.equal(row.minutes,15);assert.equal(row.continuous,true);assert.equal(p.state.sessions.find(s=>s.id===row.sessionId).breakEnabled,false);
  assert.match(day.text,/tempvs-tasks: seq pause=off/);
  note.text+='\n- [ ] New ⌚️5m! ^new';p.taskSync.index(note.path,note.text);
  await p.daily.syncFile(day.path,{force:true});

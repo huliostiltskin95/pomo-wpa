@@ -2,7 +2,7 @@ import {queryResourceTaskState} from './resource-task-state.js';
 import {resourceTaskModel} from './resource-task-model.js';
 import {PILOT_PROFILE} from './pilot-profile.js';
 import {completedOccurrence} from './task-agenda.js';
-import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
+import {membersOf,splitCredit,fileCredits,recordedShares,reservationShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
@@ -180,7 +180,7 @@ export class TaskSync {
     const binding=this.daily.bindings[id];if(!binding||isRegister(binding.source,this.plugin.config.areas))continue;
     records.push(...legacyRecords(binding,this.plugin.config.areas,this.lastState.sessions.filter(s=>s.noteBlockId===id)));
    }
-   for(const r of records)for(const m of (r.completed?recordedShares(r,r.completedSeconds??Math.round(r.minutes*60)):splitCredit(Math.round(r.minutes*60),membersOf(r))).shares){
+   for(const r of records)for(const m of (r.completed?recordedShares(r,r.completedSeconds??Math.round(r.minutes*60)):reservationShares(r,Math.round(r.minutes*60))).shares){
     const ref=this.resolve(m,this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
     const key=ref.path+'#'+ref.id;
     if(!this.byTask.has(key))this.byTask.set(key,[]);

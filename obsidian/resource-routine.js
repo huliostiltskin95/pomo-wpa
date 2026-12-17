@@ -46,8 +46,8 @@ export function activateResourceRoutine(p,key,at=Date.now()){
   // Until deferred sequence support is available, never bypass a blocked task.
   if(draft.blocked.length)throw Error('La routine contiene task bloccate: scansione automatica non avviata.');
   if(!draft.ready.length)return false;
-  const gross=Math.round(row.minutes*60);
-  if(draft.seconds>gross)throw Error('Durata della routine insufficiente: adegua la fascia alla stima, senza ridurre le task.');
+  // The explicitly reserved duration is not a cap on individual estimates.
+  // The existing elastic timer extends the active interval only when needed.
   const members=[];
   for(const n of draft.ready){
    guard();

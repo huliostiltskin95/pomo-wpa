@@ -1,6 +1,6 @@
 import {PILOT_PROFILE} from './pilot-profile.js';
 import {completionSuffix,completedSlot} from './retrospective.js';
-import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
+import {bareSessionRow,readMembers,splitCredit,reservationShares} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
 import {DEFAULTS,sourceDiagnostic} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
@@ -182,7 +182,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
     if(compactArea.some(slot=>slot.areaId!==budget.areaId))throw Error('L’area della riga deve coincidere con il budget soprastante.');
     if(precision)throw Error('Usa una riga canonica per un orario con precisione in secondi.');
     const meta=readMembers(raw);
-    if(meta.members){if(compactArea.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');splitCredit(Math.round(compactArea[0].minutes*60),meta.members);}
+    if(meta.members){if(compactArea.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');reservationShares({...compactArea[0],...meta,linkedNotes:completion?.linkedNotes?.length?completion.linkedNotes:compactArea[0].linkedNotes},Math.round(compactArea[0].minutes*60));}
     if(meta.locked&&compactArea.length!==1)throw Error('Blocca una singola sessione alla volta.');
     if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
     for(const slot of compactArea)slots.push({... (completion?completedSlot(slot,completion):slot),...meta,canonical:true});
@@ -200,7 +200,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
 
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
-    splitCredit(Math.round(cycles[0].minutes*60),meta.members);
+    reservationShares({...cycles[0],...meta,linkedNotes:completion?.linkedNotes?.length?completion.linkedNotes:linkedNotes},Math.round(cycles[0].minutes*60));
    }
    for(const cycle of cycles){const slot={...cycle,...meta,...(cycle.visibleNoBreak?{pauseMode:'off'}:{}),offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
    budget.assigned+=Math.round(parsed.minutes*60);
@@ -385,7 +385,7 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=PILO
   if(meta.members){
    if(markedRows.has(slot.sourceRow))throw Error('Ogni sessione condivisa richiede una riga distinta.');
    markedRows.add(slot.sourceRow);
-   splitCredit(Math.round(slot.minutes*60),meta.members);
+   reservationShares({...slot,...meta},Math.round(slot.minutes*60));
    Object.assign(slot,meta);
   }
  }

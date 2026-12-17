@@ -106,7 +106,7 @@ export function renderResourcePanel(parent,p,row,id,session,view){
    if(model.mode==='routine'){
     const draft=routineDraft(model,row.resourceOrder);
     group.createEl('small',{text:'Routine · acquisizione all’avvio · '+readableDuration(draft.seconds)+' stimate'});
-    if(draft.seconds>Math.round(row.minutes*60))group.createEl('small',{text:'Fascia insufficiente: adegua la durata prima dell’avvio.',attr:{role:'alert'}});
+    if(draft.seconds>Math.round(row.minutes*60))group.createEl('small',{text:'Stima superiore alla fascia: estensione automatica se necessaria e compatibile con le sessioni successive.',attr:{role:'alert'}});
     if(draft.blocked.length)group.createEl('small',{text:'Task bloccate: scansione automatica sospesa.',attr:{role:'alert'}});
    }
    for(const issue of model.issues)group.createEl('small',{text:typeof issue==='string'?issue:issue.message,attr:{role:'alert'}});

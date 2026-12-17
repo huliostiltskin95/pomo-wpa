@@ -48,10 +48,28 @@ export function sequenceCapacity(row,gross,defaults={workMinutes:25,breakEnabled
  const focus=Math.round((row.focusMinutes??defaults.workMinutes??25)*60),period=Math.round(focus*6/5);
  return Math.floor(gross/period)*focus+Math.min(gross%period,focus);
 }
+// A resource routine is an ordered estimate snapshot, not a division of
+// the enclosing reservation. Its full estimates can exceed that reservation.
+export function isResourceRoutine(row){
+ return Boolean(row?.continuous&&row.linkedNotes?.length===1&&!taskTarget(row.linkedNotes[0])&&
+  row.members?.length&&row.members.every(m=>m.noBreak===true)&&row.pauseMode!=='on');
+}
+export function reservationShares(row,gross){
+ if(!isResourceRoutine(row))return splitCredit(gross,membersOf(row));
+ if(!Number.isSafeInteger(gross)||gross<0)throw Error('Durata della routine non valida.');
+ const seen=new Set();let seconds=0;
+ const shares=row.members.map(m=>{
+  if(seen.has(m.path)||!Number.isSafeInteger(m.seconds)||m.seconds<=0)throw Error('Stima o identità della routine non valida.');
+  seen.add(m.path);seconds+=m.seconds;
+  if(!Number.isSafeInteger(seconds))throw Error('Stima complessiva non valida.');
+  return {...m,share:m.seconds};
+ });
+ return {shares,residual:Math.max(0,gross-seconds),capacity:Math.max(0,gross-seconds),overrun:Math.max(0,seconds-gross)};
+}
 export function validateSequence(row,gross,defaults){
  if(row.cycleAttributions!==undefined)validateCycles(row.cycleAttributions,gross);
  if(row.actualWorkSeconds!==undefined){const {shares,residual}=recordedShares(row,gross);return {shares,residual,capacity:residual};}
- return splitCredit(row.completed?gross:sequenceCapacity(row,gross,defaults),membersOf(row));
+ return reservationShares(row,row.completed?gross:sequenceCapacity(row,gross,defaults));
 }
 export function splitCredit(gross,members){
  if(!Number.isSafeInteger(gross)||gross<0)throw Error('Durata della sessione non valida.');
@@ -80,6 +98,7 @@ export function fileCredits(row,gross,resolve){
  if(row.cycleAttributions!==undefined)return row.completed?cycleFileCredits(row,row.completedSeconds??gross):[];
  if(!row.members?.length&&!row.continuous&&row.actualWorkSeconds===undefined&&!(row.linkedNotes||[]).some(taskTarget))return resourceCredits(row.linkedNotes,gross,resolve);
  if(row.members===undefined)return [{path:row.linkedNotes?.[0]?.path,seconds:gross}];
+ if(isResourceRoutine(row)&&!row.completed)return [];
  const {shares,residual}=(row.continuous||row.actualWorkSeconds!==undefined)&&row.completed?recordedShares(row,row.completedSeconds??gross):splitCredit(gross,row.members);
  return [...shares.map(m=>({path:m.path.split('#')[0],seconds:m.share})),{path:primaryNote(row)?.path,seconds:residual}];
 }
