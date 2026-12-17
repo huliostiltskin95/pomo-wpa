@@ -102,7 +102,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   if(slot.visibleNoBreak)Object.assign(record,{visibleNoBreak:true,pauseMode:'off'});
   if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+slot.completedSeconds*1000)):null});
   if(elapsedFromDaily)Object.assign(record,{elapsedFromDaily:true,measured:false});
-  if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked,...(slot.continuous?{continuous:true}:{}),...(slot.pauseMode?{pauseMode:slot.pauseMode}:{}),...(slot.actualWorkSeconds!==undefined?{actualWorkSeconds:slot.actualWorkSeconds}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{})});
+  if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked,...(slot.continuous?{continuous:true}:{}),...(slot.pauseMode?{pauseMode:slot.pauseMode}:{}),...(slot.actualWorkSeconds!==undefined?{actualWorkSeconds:slot.actualWorkSeconds}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{}),...(slot.resourceOrder!==undefined?{resourceOrder:slot.resourceOrder}:{})});
   if(slot.cycleAttributions!==undefined)validateCycles(slot.cycleAttributions,slot.completed?slot.completedSeconds:Math.round(slot.minutes*60));
   if((slot.continuous||slot.actualWorkSeconds!==undefined)&&!slot.completed)validateSequence(slot,Math.round(slot.minutes*60),state.defaults);
   if((record.continuous||record.actualWorkSeconds!==undefined||record.cycleAttributions!==undefined)&&record.completed)recordedShares(record,record.completedSeconds);

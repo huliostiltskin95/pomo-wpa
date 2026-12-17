@@ -1,3 +1,4 @@
+import {encodeResourceOrder,decodeResourceOrder} from './resource-task-order.js';
 import {resourceCredits} from './resource-credits.js';
 import {decodeCycles,encodeCycles,cycleShares,cycleFileCredits,validateCycles} from './cycle-attribution.js';
 // The daily keeps the source links, their order and the explicit seconds.
@@ -97,6 +98,9 @@ export function readMembers(line){
  const cycleToken=/^cycles=(\S+)(?:\s|$)/.exec(rest);
  const cycleAttributions=cycleToken?decodeCycles(cycleToken[1]):undefined;
  if(cycleToken)rest=rest.slice(cycleToken[0].length).trim();
+ const orderToken=/^order=(\S+)(?:\s|$)/.exec(rest);
+ const resourceOrder=orderToken?decodeResourceOrder(orderToken[1]):undefined;
+ if(orderToken)rest=rest.slice(orderToken[0].length).trim();
  while(rest){
   const item=/^\[\[([^\[\]|\n]+#\^[\w-]+)\|([^\[\]|\n]+)\]\](?:=(\d+)s(~)?)?(?:\/(\d+)s)?(!)?(?=\s|$)/.exec(rest);
   if(!item)throw Error('Riferimento a task non valido nella daily.');
@@ -105,19 +109,19 @@ export function readMembers(line){
  }
  if(continuous&&members.some(m=>m.seconds==null)||!continuous&&!work&&members.some(m=>m.actualSeconds!==undefined))throw Error('Metadati della sequenza non validi.');
  if(work&&!Number.isSafeInteger(Number(work[1])))throw Error('Consuntivo di lavoro non valido.');
- return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{}),...(cycleAttributions!==undefined?{cycleAttributions}:{})};
+ return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{}),...(cycleAttributions!==undefined?{cycleAttributions}:{}),...(resourceOrder!==undefined?{resourceOrder}:{})};
 }
-export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds,cycleAttributions){
+export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds,cycleAttributions,resourceOrder){
  // The visible suffix owns the policy; do not duplicate it in hidden metadata.
  if(/^\s*\+(?:\d{2}:\d{2})?\s+\S+!(?=\s|$)/.test(bareSessionRow(line)))pauseMode=undefined;
  const links=members.map(m=>{
   if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
   return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+((continuous||actualWorkSeconds!==undefined)&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'')+(m.noBreak?'!':'');
  });
- return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...(cycleAttributions!==undefined?['cycles='+encodeCycles(cycleAttributions)]:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
+ return bareSessionRow(line).replace(identity,'')+' <!-- tempvs-tasks:'+['',...(locked?['!']:[]),...(continuous?['seq']:[]),...(pauseMode?['pause='+pauseMode]:[]),...(actualWorkSeconds!==undefined?['work='+actualWorkSeconds+'s']:[]),...(cycleAttributions!==undefined?['cycles='+encodeCycles(cycleAttributions)]:[]),...(resourceOrder?.length?['order='+encodeResourceOrder(resourceOrder)]:[]),...links].join(' ')+' --> <!-- tempvs-allocation:slot-'+id+' -->';
 }
 export function decorateRow(line,row){
- return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions);
+ return row.members===undefined?line:withMembers(line,row.sessionId||row.id,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions,row.resourceOrder);
 }
 export function distributeParts(row,lengths){
  const {shares}=splitCredit(lengths.reduce((a,b)=>a+b,0),membersOf(row));

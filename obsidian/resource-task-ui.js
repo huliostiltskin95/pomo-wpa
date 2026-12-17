@@ -1,3 +1,4 @@
+import {orderedResourceNodes,moveResourceNode} from './resource-task-order.js';
 import {Modal,Notice} from 'obsidian';
 import {localDateString} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
@@ -45,7 +46,7 @@ function resourceModal(p,id,row,expected){
     const label=(title(file)+(heading?' · '+heading:'')).replace(/[\[\]|\r\n]/g,' ');
     await memberEdit(p.daily,id,expected,update=>update(row.sessionId,draft=>{
      if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile per l’associazione.');
-     draft.linkedNotes=[{path,label}];
+     draft.linkedNotes=[{path,label}];delete draft.resourceOrder;
     }),()=>allowed(p));
     modal.close();
    });
@@ -60,7 +61,7 @@ function resourceModal(p,id,row,expected){
   if(row.linkedNotes?.length)action(el,'Rimuovi associazione',async()=>{
    await memberEdit(p.daily,id,expected,update=>update(row.sessionId,draft=>{
     if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile.');
-    draft.linkedNotes=[];
+    draft.linkedNotes=[];delete draft.resourceOrder;
    }),()=>allowed(p));modal.close();
   });
  };
@@ -92,6 +93,8 @@ export function renderResourcePanel(parent,p,row,id,session,view){
   const day=row.date||binding.date,seen=new Set();
   const toggle=content.createEl('label',{text:'Mostra task non disponibili '}).createEl('input',{attr:{type:'checkbox'}});
   toggle.checked=showUnavailable;toggle.onchange=()=>{showUnavailable=toggle.checked;content.remove();content=null;draw();};
+  const saveOrder=order=>memberEdit(p.daily,id,binding.source,update=>update(row.sessionId,draft=>{if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile.');draft.resourceOrder=order;}),()=>allowed(p));
+  if(canEdit&&!row.locked&&row.resourceOrder?.length)action(content,'Ripristina ordine originale',()=>saveOrder([]));
   for(const note of row.linkedNotes){
    const model=p.taskSync.resourceTasks(note,binding.path,day);
    const group=content.createDiv();
@@ -102,9 +105,10 @@ export function renderResourcePanel(parent,p,row,id,session,view){
    if(model.mode==='routine')group.createEl('small',{text:'Routine rilevata; la scansione automatica non è ancora attiva in questo ramo di sviluppo.'});
    for(const issue of model.issues)group.createEl('small',{text:typeof issue==='string'?issue:issue.message,attr:{role:'alert'}});
    const visible=n=>!n.task.done&&(n.task.availability!=='future'||showUnavailable||n.task.overdue)||n.children.some(visible);
-   const order=nodes=>model.mode==='routine'?nodes:[...nodes].sort((a,b)=>(a.task.priorityRank??Infinity)-(b.task.priorityRank??Infinity)||a.task.index-b.task.index);
+   const order=nodes=>orderedResourceNodes(nodes,row.resourceOrder,model.mode==='routine');
    function render(nodes,host){
-    for(const n of order(nodes)){
+    const ordered=order(nodes);
+    for(const [index,n] of ordered.entries()){
      const task=n.task,k=task.path+'\0'+task.index;
      if(!visible(n))continue;
      if(seen.has(k)){render(n.children,host);continue;}
@@ -114,6 +118,7 @@ export function renderResourcePanel(parent,p,row,id,session,view){
      check.checked=task.done;
      check.disabled=task.done||task.availability!=='ready'||day!==localDateString()||Boolean(p.breakOverlay?.visible);
      label.createSpan({text:task.title+(task.done?' · completata':task.availability==='blocked'?' · bloccata':task.availability==='future'?' · futura':task.availability==='unknown'?' · stato non verificato':'')+(task.overdue?' · scaduta':'')});
+     if(canEdit&&!row.locked&&model.mode==='ordinary')for(const [delta,label] of [[-1,'↑'],[1,'↓']])if(ordered[index+delta])action(line,label,()=>saveOrder(moveResourceNode(ordered,index,delta,row.resourceOrder)));
      if(n.seconds!=null)line.createEl('small',{text:readableDuration(n.workUnit?n.seconds:n.remainingSeconds)});
      check.onchange=async()=>{if(!check.checked)return;check.disabled=true;try{await p.taskSync.completeResource(task,day);}catch(e){check.checked=false;check.disabled=false;new Notice(e.message);}};
      if(n.children.some(visible)){

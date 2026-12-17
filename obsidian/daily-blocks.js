@@ -920,7 +920,7 @@ export class DailyBlocks {
         if(/\[\[[^\]]+\]\]/.test(original))lines[index]=original.replace(/\[\[[^\]]+\]\](?:\s+\[\[[^\]]+\]\])*/g,()=>wiki);
         else if(/^\s*-/.test(original))lines[index]=original.replace(/^(\s*-\s*)/,(_,prefix)=>prefix+wiki+' ');
         else lines[index]=original+' '+wiki;
-        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions);
+        if(row.members)lines[index]=withMembers(lines[index],sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions,row.resourceOrder);
         else if(binding.source.split(/\r?\n/)[index].includes('<!-- tempvs-allocation:slot-'))lines[index]+=' <!-- tempvs-allocation:slot-'+sessionId+' -->';
       }
     }

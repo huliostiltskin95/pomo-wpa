@@ -97,7 +97,7 @@ test('D009 actual heading writer across midnight preserves portions and slot ide
  assert.deepEqual(plan.records.map(r=>r.minutes),[30,30]);
  const {materializeHeadings}=await import('../obsidian/heading-associations.js');
  const {fileTasks}=await import('../obsidian/task-syntax.js');
- const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b\n# Sera\n- [ ] C ⌚️1x5m ^c'};
+ const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x35m! ^a\n- [ ] B ⌚️1x10m! ^b\n# Sera\n- [ ] C ⌚️1x5m ^c'};
  const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
  let identified=0;
  const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified++;return t;}};
@@ -121,7 +121,7 @@ test('D009 actual heading writer across midnight preserves portions and slot ide
  assert.deepEqual(expected.map(r=>r.start),['23:30','00:00']);
  assert.deepEqual(expected.map(r=>r.date),[date,'2090-10-11']);
  assert.deepEqual(expected.map(r=>r.members),[
-  [['Routine.md#^a',1500,true]],[['Routine.md#^a',300,true],['Routine.md#^b',900,true]]]);
+  [['Routine.md#^a',1800,true]],[['Routine.md#^a',300,true],['Routine.md#^b',600,true]]]);
  assert.ok(expected.every(r=>r.planned&&!r.completed&&r.continuous&&r.links[0].label==='Alias'));
  for(const api of [old,candidate]){
   const rebuilt=replay(api,written);
@@ -167,7 +167,7 @@ test('D009 group marker cannot simply be replaced by individual slot markers wit
 });
 
 
-test('Q06 historical heading import remains intact while an ordinary heading is materialized',async()=>{
+test('Q06 historical heading import remains intact while ordinary heading stays resource-only',async()=>{
  const marker='<!-- tempvs-allocation:group-q06 -->';
  const historic='+09:00 1h [[Historical#Mattina|Storico]] '+marker;
  const source='@Studio = 2h\n'+historic+'\n+11:00 30m [[Routine#Mattina|Alias]]\n+12:00 30m done=750s [[Credit]] <!-- tempvs-allocation:slot-q06-credit -->';
@@ -183,7 +183,7 @@ test('Q06 historical heading import remains intact while an ordinary heading is 
  const daily={plugin:{app:{vault},taskSync,state},readMarkdown:async f=>f.text};
  const written=await materializeHeadings(daily,plan,{file:{path:date+'.md'}},message=>warnings.push(message));
  assert.equal(written.split('\n')[1],historic);
- assert.match(written,/tempvs-tasks:/);assert.deepEqual(identified,['Routine.md']);
+ assert.equal(written,source);assert.deepEqual(identified,[]);
  assert.equal(warnings.length,1);assert.match(warnings[0],/Riga 2/);
  assert.equal(written.split('\n').at(-1),source.split('\n').at(-1));
  const fence='\x60\x60\x60';
