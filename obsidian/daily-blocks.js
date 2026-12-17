@@ -676,7 +676,9 @@ export class DailyBlocks {
    throw error;
   }
   const headingWarnings=[];
-  const resolved=await materializeHeadings(this,plan,context,message=>headingWarnings.push(message));
+  // Historical writer remains available to replay its own fixture contract.
+  // Production resource routines acquire their occurrences at actual start.
+  const resolved=DAILY_AUTHORITY?plan.source:await materializeHeadings(this,plan,context,message=>headingWarnings.push(message));
   if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,sourceAuthority:DAILY_AUTHORITY,state:this.plugin.state});
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:resolved===context.block.source,preserveSource:true});
   if(headingWarnings.length)new Notice('TEMPVS: '+headingWarnings.join('\n'));

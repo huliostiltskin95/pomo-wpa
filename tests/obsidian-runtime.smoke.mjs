@@ -1316,3 +1316,32 @@ test('elastic task timer commits an extension and cascade in the actual daily wr
  assert.match(vault.text(),/\+09:00 1h1m/);assert.match(vault.text(),/\+10:01 30m/);
  await p.onunload();
 });
+
+test('UI-I007 automatic routine acquires latest occurrences at start and retains snapshot', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2099-12-27T08:55:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();
+ const vault=p.app.vault;
+ const note=await vault.create('RoutineStart.md','- [ ] A ⌚️5m! ^a\n- [ ] B ⌚️10m! ^b');
+ p.app.metadataCache={getFileCache:()=>({headings:[],listItems:[]}),getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ p.app.plugins={plugins:{'obsidian-tasks-plugin':{apiV1:{queryTasks(query){
+  const entries=note.text.split('\n').flatMap((line,index)=>/^- \[ \]/.test(line)?[{path:note.path,lineNumber:index,originalMarkdown:line,status:{type:'TODO'},id:'',dependsOn:[]}]:[]);
+  return query.endsWith('sort by priority')||query.endsWith('not done')?entries:[];
+ }}}}};
+ const day=await vault.create('2099-12-27.md','~~~TEMPVS\n@Personale = 1h\n+09:00 30m [[RoutineStart]]\n~~~');
+ await p.daily.syncFile(day.path);
+ let row=p.state.history.find(r=>r.registerDay==='2099-12-27');
+ assert.equal(row.members,undefined);assert.doesNotMatch(day.text,/tempvs-tasks:/);
+ note.text=note.text.replace('5m!','6m!');p.taskSync.index(note.path,note.text);
+ time=+new Date('2099-12-27T09:00:00');p.record();
+ assert.ok(p.routineWrite);assert.equal(await p.routineWrite,true);
+ row=p.state.history.find(r=>r.registerDay==='2099-12-27');
+ assert.deepEqual(Array.from(row.members,m=>[m.path,m.seconds]),[['RoutineStart.md#^a',360],['RoutineStart.md#^b',600]]);
+ assert.equal(row.continuous,true);assert.equal(p.state.sessions.find(s=>s.id===row.sessionId).breakEnabled,false);
+ assert.match(day.text,/tempvs-tasks: seq pause=off/);
+ note.text+='\n- [ ] New ⌚️5m! ^new';p.taskSync.index(note.path,note.text);
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(p.state.history.find(r=>r.sessionId===row.sessionId).members.length,2);
+ await p.onunload();
+});

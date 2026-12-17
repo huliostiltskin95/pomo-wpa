@@ -265,6 +265,16 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
    if(!Number.isSafeInteger(edit.work)||edit.work<=0||phase.kind!=='break'||+phase.end!==edit.until||parts.length!==1||next.breakEnabled!==live.breakEnabled||next.workMinutes!==live.workMinutes||next.customBreakMinutes!==live.customBreakMinutes||
       Math.floor(live.actualSeconds||0)<edit.work||live.paused||+now>=edit.until)
     throw Error('La pausa o il consuntivo è cambiato.');
+  }else if(edit.kind==='routine-start'){
+   const next=parts[0],r=rows[0],members=r.members||[];
+   if(parts.length!==1||old.locked||old.conflict||old.continuous||old.members?.length||old.linkedNotes?.length!==1||
+      old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||
+      !Number.isFinite(edit.at)||edit.at<+original.start||edit.at>=+original.end||
+      +now<+original.start||+now-+original.start>15000||+now>=+original.end||live.paused||live.actualSeconds>0||
+      !r.continuous||r.pauseMode!=='off'||next.breakEnabled!==false||!members.length||
+      members.some(m=>m.noBreak!==true||!Number.isSafeInteger(m.seconds)||m.seconds<=0)||
+      replayKey(r)!==replayKey({...old,members,continuous:true,pauseMode:'off'}))
+    throw Error('Avvio della routine non verificabile: la fascia o le task sono cambiate.');
   }else if(edit.kind!=='split'||parts.length<2)throw Error('Operazione esplicita non valida.');
   else if(old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||(old.members||[]).some(m=>m.actualSeconds!==undefined))
    throw Error('La sessione contiene attribuzioni effettive: la divisione non può conservarle senza ambiguità.');

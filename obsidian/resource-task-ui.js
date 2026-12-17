@@ -1,3 +1,4 @@
+import {routineDraft} from './resource-routine.js';
 import {orderedResourceNodes,moveResourceNode} from './resource-task-order.js';
 import {Modal,Notice} from 'obsidian';
 import {localDateString} from '../core/tempo-core.js';
@@ -102,7 +103,12 @@ export function renderResourcePanel(parent,p,row,id,session,view){
    if(!model){group.createEl('small',{text:'Risorsa non trovata.'});continue;}
    const suffix=note.path.split('#').slice(1).join('#');if(suffix)group.createEl('small',{text:suffix});
    group.createEl('small',{text:'Stima residua · '+readableDuration(model.remainingSeconds)});
-   if(model.mode==='routine')group.createEl('small',{text:'Routine rilevata; la scansione automatica non è ancora attiva in questo ramo di sviluppo.'});
+   if(model.mode==='routine'){
+    const draft=routineDraft(model,row.resourceOrder);
+    group.createEl('small',{text:'Routine · acquisizione all’avvio · '+readableDuration(draft.seconds)+' stimate'});
+    if(draft.seconds>Math.round(row.minutes*60))group.createEl('small',{text:'Fascia insufficiente: adegua la durata prima dell’avvio.',attr:{role:'alert'}});
+    if(draft.blocked.length)group.createEl('small',{text:'Task bloccate: scansione automatica sospesa.',attr:{role:'alert'}});
+   }
    for(const issue of model.issues)group.createEl('small',{text:typeof issue==='string'?issue:issue.message,attr:{role:'alert'}});
    const visible=n=>!n.task.done&&(n.task.availability!=='future'||showUnavailable||n.task.overdue)||n.children.some(visible);
    const order=nodes=>orderedResourceNodes(nodes,row.resourceOrder,model.mode==='routine');
@@ -118,7 +124,7 @@ export function renderResourcePanel(parent,p,row,id,session,view){
      check.checked=task.done;
      check.disabled=task.done||task.availability!=='ready'||day!==localDateString()||Boolean(p.breakOverlay?.visible);
      label.createSpan({text:task.title+(task.done?' · completata':task.availability==='blocked'?' · bloccata':task.availability==='future'?' · futura':task.availability==='unknown'?' · stato non verificato':'')+(task.overdue?' · scaduta':'')});
-     if(canEdit&&!row.locked&&model.mode==='ordinary')for(const [delta,label] of [[-1,'↑'],[1,'↓']])if(ordered[index+delta])action(line,label,()=>saveOrder(moveResourceNode(ordered,index,delta,row.resourceOrder)));
+     if(canEdit&&!row.locked)for(const [delta,label] of [[-1,'↑'],[1,'↓']])if(ordered[index+delta])action(line,label,()=>saveOrder(moveResourceNode(ordered,index,delta,row.resourceOrder)));
      if(n.seconds!=null)line.createEl('small',{text:readableDuration(n.workUnit?n.seconds:n.remainingSeconds)});
      check.onchange=async()=>{if(!check.checked)return;check.disabled=true;try{await p.taskSync.completeResource(task,day);}catch(e){check.checked=false;check.disabled=false;new Notice(e.message);}};
      if(n.children.some(visible)){

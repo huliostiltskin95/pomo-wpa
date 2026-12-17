@@ -1,3 +1,4 @@
+import {activateResourceRoutine,routineCandidate} from './resource-routine.js';
 import {isResourceSession} from './resource-task-ui.js';
 import {DAILY_AUTHORITY} from './pilot-profile.js';
 import {intervalsForDay,continuousDuration,continuousDateTime} from './continuous-intervals.js';
@@ -1074,14 +1075,30 @@ export default class TempvsPlugin extends Plugin {
     for(const view of views)view?.update?.(full);
     if(full)this.daily?.refresh();
   }
+  maybeStartResourceRoutine(now){
+    if(!DAILY_AUTHORITY||this.routineWrite||this.daily?.indexing||this.daily?.applying||this.changing||!this.daily||this.clockStopped)return;
+    const s=this.active(),row=s&&this.state.history.find(r=>r.sessionId===s.id&&r.registerBlock===s.noteBlockId);
+    if(!s||!routineCandidate(row)||s.paused||s.actualSeconds>0)return;
+    const bounds=sessionBounds(s);
+    if(now<+bounds.start||now-+bounds.start>15000||now>=+bounds.end)return;
+    this.routineAttempted??=new Set();
+    if(this.routineAttempted.has(s.id))return;
+    const b=this.daily.bindings[s.noteBlockId],model=this.taskSync.resourceTasks(row.linkedNotes[0],b?.path||'');
+    if(model?.mode!=='routine')return;
+    this.routineAttempted.add(s.id);this.routineId=s.id;
+    this.routineWrite=activateResourceRoutine(this,s.id,now).catch(e=>{new Notice('TEMPVS: '+e.message);return false;})
+     .finally(()=>{this.routineWrite=null;this.routineId=null;this.refresh(true);});
+  }
   record(allowExtend=true) {
     const now = Date.now();
+    this.maybeStartResourceRoutine(now);
     if (now <= this.lastTick) { this.lastTick = now; return; }
     const hidden=Boolean(this.eink&&this.einkHidden);
     const completed=new Map();
     const pending=this.elasticWrite&&this.state.sessions.find(s=>s.id===this.elasticId);
     const until=pending?Math.min(now,+sessionBounds(pending).end):now;
     for (const s of this.state.sessions) {
+      if(this.routineWrite&&this.routineId===s.id)continue;
       if(pending&&s.id!==pending.id&&+sessionBounds(s).start>=+sessionBounds(pending).end)continue;
       if(s.continuous&&!s.finished&&+sessionBounds(s).start<until&&+sessionBounds(s).end>this.lastTick&&skipCompletedSequence(s,m=>this.taskDone(m)))this.dirty=true;
       const elapsed = observeCycleWork(s, this.lastTick, until, hidden?0:this.eink ? Infinity : 15000,m=>this.taskDone(m));
