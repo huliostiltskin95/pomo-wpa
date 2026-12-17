@@ -138,9 +138,17 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
   const revision=await stageManifest(m);
   return finish(revision);
  }
- async function prepare({expectedHead,now,makeId,completion,materializeNew=false}){
+ async function prepare({expectedHead,now,makeId,completion,materializeNew=false,extension,validateProjection}){
   const {m,days}=await ready(expectedHead);
   const s=await sources(days,{allowEdits:!completion});
+  if(extension){
+   const {date,groupId,source}=extension;
+   if(completion||!materializeNew||typeof source!=='string'||typeof validateProjection!=='function'||s.changes.length!==1||
+    s.changes[0].date!==date||s.changes[0].groupId!==groupId||await sum(source)!==s.sources.find(x=>x.date===date)?.digest)
+    fail('extension is not the unique verified source change');
+   const old=days.find(d=>d.date===date)?.body.groups.find(g=>g.id===groupId),next=s.changes[0].slots;
+   if(!old||next.length<=old.entries.length||slotsKey(next.slice(0,old.entries.length))!==slotsKey(old.entries.map(e=>e.slot)))fail('extension would change previous slots');
+  }else if(validateProjection)fail('projection validation requires a scoped extension');
   let result;
   if(completion){
    const day=days.find(d=>d.date===completion.date);
@@ -154,6 +162,7 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
   }else{
    if(!s.changes.length)return {already:true,head:expectedHead};
    result=reconcileShadowInventory({days,expectedHeads:m.heads,changes:s.changes,reservedIds:m.reservedIds,retiredIds:m.retiredIds,now,makeId});
+   if(extension&&result.removed.length)fail('extension would retire an existing identity');
    // Opt-in experimental host only. Materialize before staging, not as a
    // second transaction that could leave new requests without a timer.
    if(materializeNew){
@@ -168,6 +177,7 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
    }
   }
   checkReserved(result.days,m.reservedIds,result.retiredIds);
+  if(extension)validateProjection(result.days.find(d=>d.date===extension.date));
   const writes=[],heads=[];
   for(const d of result.days){
    const old=days.find(x=>x.date===d.date);
