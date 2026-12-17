@@ -46,7 +46,7 @@ function compactLine(r,clock,count=1){
 function individual(r,s,date,canonical,seconds,dailyAuthority=false){
  const clock=clockOf(s,date);
  const plain=canonical&&dailyAuthority&&!r.locked&&r.members===undefined&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined;
- const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:plain?undefined:'slot-'+r.sessionId},{candidate:plain}):
+ const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,visibleNoBreak:r.visibleNoBreak,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:plain?undefined:'slot-'+r.sessionId},{candidate:plain}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
  const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
  if(r.cycleAttributions!==undefined){const result=seconds===undefined?{cycles:r.cycleAttributions,work:r.actualWorkSeconds}:finalizeCycles(r,s,seconds);return withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,result.work,result.cycles);}
@@ -83,12 +83,12 @@ export function expandCompletedRows(binding,records,sessions,completed,{dailyAut
    let j=i+1;
    while(j<group.length){
     const p=group[j-1],n=group[j],a=byId.get(p.sessionId),b=byId.get(n.sessionId);
-    if(completed.has(n.sessionId)||n.completed||n.members!==undefined||n.locked||n.linkedNotes?.length||r.linkedNotes?.length||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
+    if(completed.has(n.sessionId)||n.completed||n.members!==undefined||n.locked||Boolean(n.visibleNoBreak)!==Boolean(r.visibleNoBreak)||n.linkedNotes?.length||r.linkedNotes?.length||n.minutes>r.minutes||p.minutes!==r.minutes||Boolean(a)!==Boolean(b)||a&&+sessionBounds(a).end!==+sessionBounds(b).start)break;
     j++;
    }
    const rest=group.slice(i,j),clock=clockOf(s,binding.date);
    if(rest.length===1)output.push(individual(r,s,binding.date,canonical,undefined,dailyAuthority));
-   else if(canonical)output.push(formatCanonicalRow({minutes:rest.reduce((n,x)=>n+x.minutes,0),cycleMinutes:r.minutes,...clock}));
+   else if(canonical)output.push(formatCanonicalRow({minutes:rest.reduce((n,x)=>n+x.minutes,0),cycleMinutes:r.minutes,visibleNoBreak:r.visibleNoBreak,...clock}));
    else if(!clock.offsetMs&&rest.every(x=>x.minutes===r.minutes))output.push(compactLine(r,clock,rest.length));
    else for(const item of rest)output.push(individual(item,byId.get(item.sessionId),binding.date,canonical,undefined,dailyAuthority));
    i=j;

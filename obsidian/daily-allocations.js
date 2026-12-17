@@ -104,7 +104,7 @@ export function canonicalPlannerRows(row,area,areas){
    dayOffset=at>=1440;
   }
   return linkedLegacyRows({minutes:slot.minutes,start,dayOffset,
-   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes},slot.linkedNotes);
+   cycleMinutes:slot.singleCycle?slot.minutes:slot.cycleMinutes,visibleNoBreak:slot.visibleNoBreak,focusMinutes:slot.focusMinutes,customBreakMinutes:slot.customBreakMinutes},slot.linkedNotes);
  }).join('\n');
 }
 

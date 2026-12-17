@@ -202,7 +202,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
     splitCredit(Math.round(cycles[0].minutes*60),meta.members);
    }
-   for(const cycle of cycles){const slot={...cycle,...meta,offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
+   for(const cycle of cycles){const slot={...cycle,...meta,...(cycle.visibleNoBreak?{pauseMode:'off'}:{}),offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
    budget.assigned+=Math.round(parsed.minutes*60);
   }catch(error){
    if(!diagnostics)throw Error('Riga '+(index+1)+': '+error.message);

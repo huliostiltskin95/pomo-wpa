@@ -158,7 +158,7 @@ export function sessionTasks(parent,p,row,id,session,view){
    const mode=content.createEl('select',{attr:{'aria-label':'Pause della sessione'}});
    for(const [value,text] of [['auto','Pause: automatiche'],['on','Pause: attive'],['off','Pause: disattivate']])mode.createEl('option',{text,attr:{value}});
    mode.value=row.pauseMode||'auto';
-   mode.onchange=async()=>{try{await change(d=>{d.pauseMode=mode.value==='auto'?undefined:mode.value;});}catch(e){mode.value=row.pauseMode||'auto';new Notice(e.message);}};
+   mode.onchange=async()=>{try{await change(d=>{d.pauseMode=mode.value==='auto'?undefined:mode.value;if(d.canonical&&mode.value==='off')d.visibleNoBreak=true;else delete d.visibleNoBreak;});}catch(e){mode.value=row.pauseMode||'auto';new Notice(e.message);}};
    action(content,row.locked?'Sblocca sessione':'Blocca sessione',()=>change(d=>{d.locked=!d.locked;}));
   }
  }

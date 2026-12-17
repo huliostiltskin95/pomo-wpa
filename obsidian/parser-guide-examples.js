@@ -1,6 +1,7 @@
 // Copyable examples with their actual parser profile. No feature flag is
 // enabled by opening the guide. Keep expected slot seconds beside examples.
 export const dailyGuideExamples=[
+ {title:'Sessioni senza pause automatiche',source:'@Studio = 2h15m\n+08:00 1h! (1h)\n+09:00 1h!\n+10:00 15m!',seconds:[3600,1800,1800,900],effect:'Il suffisso ! dopo la durata disattiva le pause in tutte le sessioni della riga, senza cambiare la durata o la suddivisione. Togli ! per tornare alla policy automatica. Aggiorna tutti i lettori del vault prima di usare questa forma.'},
  {title:'Budget e sessioni consecutive',source:'@Studio = 5h\n+09:00 2h',seconds:[1800,1800,1800,1800],effect:'Il budget non crea sessioni. La seconda riga crea quattro cicli lordi da 30 minuti.'},
  {title:'Senza orario',source:'@Studio = 1h\n+ 1h',seconds:[1800,1800],effect:'Due cicli senza orario da collocare successivamente.'},
  {title:'Riferimenti · lettura ordinaria',source:'@Studio = 1h\n+09:00 1h [[Nota#Heading|Titolo]]',seconds:[3600],effect:'Nel profilo ordinario una riga con riferimento rappresenta una sola sessione; la futura grammatica cambia questa regola.'},

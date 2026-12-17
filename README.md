@@ -12,6 +12,10 @@ La grammatica semplificata è attiva nella build stabile. In una daily, il budge
 
 Nelle task Markdown puoi usare `⌚️40m` (30 + 10 minuti), `⌚️3x30m`, oppure `⌚️1x30m=5m @Studio` per una quota esplicita, e `!` per una task senza pausa. La stima non crea sessioni da sola; il completamento della task resta manuale.
 
+### Sessioni senza pause automatiche (estensione successiva a 1.3.0)
+
+`+10:55 15m!` crea una sessione di 15 minuti senza pausa; `+08:00 1h! (1h) [[Nota]]` crea un’ora indivisa, `+08:00 2h!` quattro mezz’ore senza pausa. Il suffisso appartiene alla durata totale, non al ciclo o al budget. La scelta Pause: disattivate in Gestisci task lo scrive nella daily; tornando ad automatiche lo rimuove. I vecchi metadati delle pause restano leggibili. La 1.3.0 pubblicata non legge il nuovo suffisso: aggiornare tutti i dispositivi prima dell’uso.
+
 ### Strumenti di verifica del testo
 
 - **Prova sintassi TEMPVS**: apri una bozza separata dal blocco canonico, modifica il testo e premi **Verifica sintassi**. Consulta il riepilogo o gli errori (riga, colonna e rimedio), quindi **Chiudi anteprima**. Nessuna scrittura nella daily o nell'archivio. La prova non verifica sovrapposizioni o sicurezza del commit.
@@ -27,7 +31,7 @@ Nelle task Markdown puoi usare `⌚️40m` (30 + 10 minuti), `⌚️3x30m`, oppu
 - Q09: `+09:00 1650s (1650s) [[Nota]]` è una riga individuale precisa nel nuovo lettore. **1.2.0 non la legge:** prima di usare nuove scritture aggiornare tutti i lettori del vault. Nessuna migrazione automatica.
 - Q10: avvio preciso e residuo associato soltanto in registri per area o daily vuote predisponibili; il non-register storico rimane invariato.
 
-Il riepilogo è di sola lettura; un errore non produce un piano parziale. Le forme e le durate degli esempi della guida interna sono raccolte in [parser-guide-examples.js](obsidian/parser-guide-examples.js) e sottoposte ai test dei lettori in [parser-guide-examples.test.mjs](tests/parser-guide-examples.test.mjs). La PWA attiva conserva il proprio pianificatore e la propria sintassi.
+Il riepilogo è di sola lettura; un errore non produce un piano parziale. Le forme e le durate degli esempi della guida interna sono raccolte in [parser-guide-examples.js](obsidian/parser-guide-examples.js) e sottoposte ai test dei lettori in [parser-guide-examples.test.mjs](tests/parser-guide-examples.test.mjs).
 
 ### Daily autorevole e timer informativi
 

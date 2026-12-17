@@ -99,6 +99,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   if(slot.planned||slot.completed)for(const key of ['focusMinutes','customBreakMinutes','cycleMinutes'])if(slot[key]!=null)record[key]=slot[key];
   if(slot.singleCycle)record.cycleMinutes=slot.minutes;
   if(slot.canonical)record.canonical=true;
+  if(slot.visibleNoBreak)Object.assign(record,{visibleNoBreak:true,pauseMode:'off'});
   if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+slot.completedSeconds*1000)):null});
   if(elapsedFromDaily)Object.assign(record,{elapsedFromDaily:true,measured:false});
   if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked,...(slot.continuous?{continuous:true}:{}),...(slot.pauseMode?{pauseMode:slot.pauseMode}:{}),...(slot.actualWorkSeconds!==undefined?{actualWorkSeconds:slot.actualWorkSeconds}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{})});

@@ -106,6 +106,8 @@ export function readMembers(line){
  return {members,locked,...(continuous?{continuous:true}:{}),...(pause?{pauseMode:pause[1]}:{}),...(work?{actualWorkSeconds:Number(work[1])}:{}),...(cycleAttributions!==undefined?{cycleAttributions}:{})};
 }
 export function withMembers(line,id,members,locked=false,continuous=false,pauseMode,actualWorkSeconds,cycleAttributions){
+ // The visible suffix owns the policy; do not duplicate it in hidden metadata.
+ if(/^\s*\+(?:\d{2}:\d{2})?\s+\S+!(?=\s|$)/.test(bareSessionRow(line)))pauseMode=undefined;
  const links=members.map(m=>{
   if(/[\[\]|\r\n]/.test(m.path))throw Error('Percorso della task non rappresentabile in un wikilink.');
   return '[['+m.path+'|'+m.label.replace(/[\[\]|\r\n]/g,' ').replace(/-->/g,'→')+']]'+(m.seconds==null?'':'='+m.seconds+'s'+(m.portion?'~':''))+((continuous||actualWorkSeconds!==undefined)&&m.actualSeconds!==undefined?'/'+m.actualSeconds+'s':'')+(m.noBreak?'!':'');

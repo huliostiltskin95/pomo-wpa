@@ -9,7 +9,7 @@ const tokens = /^\s*[TC]:|\bdone(?:=\d+s)?\b|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:--
 function canonicalSyntaxSpans(line){
  const {tokens,error}=canonicalRowTokens(line);
  if(error||tokens.length<2||tokens.slice(1).some(t=>
-  t.kind==='duration'?!/^(?:\d+h(?:\d+m)?|\d+[ms])$/i.test(t.value):
+  t.kind==='duration'?!/^(?:\d+h(?:\d+m)?|\d+[ms])!?$/i.test(t.value):
   t.kind==='cycle'?!/^\((?:\d+h(?:\d+m)?|\d+[ms])\)$/i.test(t.value):
   t.kind==='time'?!/^\+\d\d:\d\d$/.test(t.value):
   t.kind==='wiki'?!/^\[\[[^\[\]\r\n]+\]\]$/.test(t.value):true))return null;
@@ -25,7 +25,8 @@ function canonicalSyntaxSpans(line){
    add(targetEnd,to,'punctuation');
   }else if(kind==='cycle'){
    add(from,from+1,'punctuation');add(from+1,to-1,'duration');add(to-1,to,'punctuation');
-  }else add(from,to,kind);
+  }else if(kind==='duration'&&value.endsWith('!')){add(from,to-1,'duration');add(to-1,to,'punctuation');}
+  else add(from,to,kind);
  }
  return spans;
 }

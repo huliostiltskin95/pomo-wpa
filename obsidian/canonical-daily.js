@@ -89,6 +89,8 @@ function candidateRow(line) {
   }
  }
  if(duration===undefined)throw Error('Indica la durata complessiva.');
+ const visibleNoBreak=duration.endsWith('!');
+ if(visibleNoBreak)duration=duration.slice(0,-1);
  const minutes=rowMinutes(duration),cycle=unit===undefined?30:rowMinutes(unit);
  let start=null;
  if(clock!==undefined){
@@ -99,14 +101,15 @@ function candidateRow(line) {
  }
  const linkedNotes=noteLinks(links.join(' '));
  if((/s$/i.test(duration)||unit!==undefined&&/s$/i.test(unit))&&cycle<minutes)throw Error('Per durate in secondi usa una singola sessione con ciclo esplicito.');
- return {minutes,cycle,start,...(linkedNotes.length?{linkedNotes}:{})};
+ return {minutes,cycle,start,...(visibleNoBreak?{visibleNoBreak:true}:{}),...(linkedNotes.length?{linkedNotes}:{})};
 }
 /** @param {string} line @param {{candidate?:boolean}} [options] */
 export function canonicalRow(line,options={}) {
  if(options.candidate)return candidateRow(line);
  const match = /^\+(?:(\d{2}:\d{2}))?\s+([^\s\[]+)(?:\s+\(([^()\s]+)\))?(?:\s+\+(\d{2}:\d{2}))?((?:\s+\[\[[^\[\]\n]+\]\])*)$/.exec(line.trim());
  if (!match) throw Error('Usa +09:00 2h (40m) oppure + 1h [[Nota#Heading]].');
- const [, prefix, duration, unit, suffix, links] = match;
+ const [, prefix, durationToken, unit, suffix, links] = match;
+ const visibleNoBreak=durationToken.endsWith('!'),duration=visibleNoBreak?durationToken.slice(0,-1):durationToken;
  if(prefix&&suffix)throw Error('Indica un solo orario di inizio.');
  const clock=prefix||suffix,linkedNotes=noteLinks(links);
  const minutes = rowMinutes(duration);
@@ -120,7 +123,7 @@ export function canonicalRow(line,options={}) {
   if (start + minutes > 2880) throw Error('La fascia oltrepassa il giorno successivo.');
  }
  if((/s$/i.test(duration)||unit!==undefined&&/s$/i.test(unit))&&cycle<minutes)throw Error('Per durate in secondi usa una singola sessione con ciclo esplicito.');
- return {minutes,cycle,start,...(linkedNotes.length?{linkedNotes}:{})};
+ return {minutes,cycle,start,...(visibleNoBreak?{visibleNoBreak:true}:{}),...(linkedNotes.length?{linkedNotes}:{})};
 }
 export function canonicalSlots(row) {
  const slots=[];
@@ -129,7 +132,7 @@ export function canonicalSlots(row) {
   const at=row.start===null?null:row.start*60+elapsed;
   const minute=at===null?null:Math.floor(at/60);
   const start=minute===null?null:String(Math.floor(minute/60)%24).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
-  slots.push({minutes:Math.min(cycle,total-elapsed)/60,start,dayOffset:minute!==null&&minute>=1440?1:0,singleCycle:true,planned:true,...(at!==null&&at%60?{offset:at%60}:{}),...(row.linkedNotes?{linkedNotes:row.linkedNotes}:{})});
+  slots.push({minutes:Math.min(cycle,total-elapsed)/60,start,dayOffset:minute!==null&&minute>=1440?1:0,singleCycle:true,planned:true,...(row.visibleNoBreak?{visibleNoBreak:true,pauseMode:'off'}:{}),...(at!==null&&at%60?{offset:at%60}:{}),...(row.linkedNotes?{linkedNotes:row.linkedNotes}:{})});
  }
  return slots;
 }
@@ -162,9 +165,10 @@ export function formatCanonicalRow(entry,options={}) {
  // rows still use the historical profile. Never write a lossy candidate row.
  const candidate=Boolean(options.candidate&&!id&&!offsetMs);
  const omitCycle=options.candidate?cycle===(candidate||!links?30:minutes):cycle===30||links&&cycle===minutes;
- const line='+'+clock+' '+rowDuration(minutes)+(omitCycle?'':' ('+rowDuration(cycle)+')')+links;
+ const line='+'+clock+' '+rowDuration(minutes)+(entry.visibleNoBreak?'!':'')+(omitCycle?'':' ('+rowDuration(cycle)+')')+links;
  const parsed=canonicalRow(line,{candidate});
  if(options.candidate){
+  if(Boolean(parsed.visibleNoBreak)!==Boolean(entry.visibleNoBreak))throw Error('Politica delle pause non rappresentabile senza perdita.');
   if(parsed.cycle!==cycle)throw Error('Ciclo non rappresentabile senza perdita.');
   const expected=(entry.linkedNotes||[]).map(n=>({path:n.path,label:n.label||n.path}));
   if(JSON.stringify(parsed.linkedNotes||[])!==JSON.stringify(expected))throw Error('Riferimenti non rappresentabili senza perdita.');

@@ -9,7 +9,7 @@ export function canonicalSessionLine(row,session,date,override){
  const tomorrow=new Date(date+'T12:00');tomorrow.setDate(tomorrow.getDate()+1);
  if(start&&localDateString(start)!==date&&localDateString(start)!==localDateString(tomorrow))
   throw Error('L’orario non appartiene alla giornata o al giorno seguente.');
- const line=formatCanonicalRow({minutes:row.minutes,cycleMinutes:row.minutes,
+ const line=formatCanonicalRow({minutes:row.minutes,cycleMinutes:row.minutes,visibleNoBreak:row.visibleNoBreak,
   linkedNotes:row.completed?[]:row.linkedNotes||[],id:'slot-'+(row.sessionId||row.id),
   start:start&&formatTime(start),dayOffset:start&&localDateString(start)!==date,
   offsetMs:start&&start.getSeconds()*1000+start.getMilliseconds()});
