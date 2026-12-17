@@ -85,12 +85,26 @@ export function createShadowRuntime({store,readCheckpoint,writeCheckpoint}){
   await writeCheckpoint({head:result.head,pending:null});
   return dayAt(result.head,date);
  }
- async function recover(){
-  const c=await checkpoint();
-  if(!c.pending)fail('nessuna transazione da recuperare');
-  const result=await store.resume(c.pending);
+ // A missing local pending field is not evidence that no intent exists.
+ // Inspect the trusted direct successor; an orphan needs explicit revision
+ // confirmation, rather than automatically adopting another device's work.
+ async function inspectRecovery(){
+  const c=await checkpoint(),candidate=await store.recoveryCandidate(c.head);
+  if(c.pending&&candidate?.revision!==c.pending)fail('intento del checkpoint divergente o non sincronizzato');
+  return candidate?{...candidate,orphan:!c.pending}:null;
+ }
+ async function recover(revision){
+  const c=await checkpoint(),candidate=await store.recoveryCandidate(c.head);
+  if(!candidate)fail('nessuna transazione da recuperare');
+  if(c.pending&&candidate.revision!==c.pending)fail('intento del checkpoint divergente');
+  if(revision!==undefined&&revision!==candidate.revision)fail('identità del recupero divergente');
+  if(!c.pending){
+   if(revision!==candidate.revision)fail('intento orfano: conferma esplicita della revisione richiesta');
+   await writeCheckpoint({head:c.head,pending:revision});
+  }
+  const result=await store.resume(candidate.revision);
   await writeCheckpoint({head:result.head,pending:null});
   return result.head;
  }
- return {readDay,complete,recover};
+ return {readDay,complete,inspectRecovery,recover};
 }
