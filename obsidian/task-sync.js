@@ -1,3 +1,4 @@
+import {resourceTaskModel} from './resource-task-model.js';
 import {PILOT_PROFILE} from './pilot-profile.js';
 import {completedOccurrence} from './task-agenda.js';
 import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
@@ -18,6 +19,16 @@ export class TaskSync {
   this.plugin=plugin;this.candidateTaskGrammar=PILOT_PROFILE;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
  }
  get daily(){return this.plugin.daily;}
+ // No writes or scheduling: resolve the permanent file/heading association.
+ resourceTasks(note,source=''){
+  const [raw,...parts]=String(note?.path||'').split('#');
+  if(!raw||parts[0]?.startsWith('^'))return null;
+  const app=this.plugin.app;
+  const file=app.vault.getAbstractFileByPath(raw)||app.vault.getAbstractFileByPath(raw.replace(/(?:\.md)?$/i,'.md'))||app.metadataCache?.getFirstLinkpathDest?.(raw,source);
+  if(!file||file.extension!=='md')return null;
+  const cache=app.metadataCache?.getFileCache?.(file);
+  return {path:file.path,title:String(cache?.frontmatter?.title||file.basename||note.label||file.path),...resourceTaskModel(this.files.get(file.path)||[],cache?.headings||[],cache?.listItems||[],parts.length?parts.join('#'):undefined)};
+ }
  index(path,text){
   const tasks=fileTasks(text,true,{candidate:this.candidateTaskGrammar}).map(t=>({...t,path}));
   if(tasks.length){
