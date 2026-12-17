@@ -1,3 +1,4 @@
+import {DAILY_AUTHORITY} from './pilot-profile.js';
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
@@ -992,7 +993,9 @@ export default class TempvsPlugin extends Plugin {
       const elapsed = observeCycleWork(s, this.lastTick, now, this.eink ? Infinity : 15000);
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
       const bounds=sessionBounds(s);
-      if(s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
+      const row=DAILY_AUTHORITY&&s.registerPlanned&&now>=+bounds.end&&!this.pendingCompletions?.has(s.id)?
+        this.state.history.find(r=>r.sessionId===s.id&&r.planned&&r.canonical&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined):null;
+      if(row||s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
     this.lastTick = now;
     if(completed.size)this.queueCompleted(completed);
@@ -1018,7 +1021,11 @@ export default class TempvsPlugin extends Plugin {
     if(Math.floor(now/15000)!==Math.floor((now-1000)/15000))this.daily?.refresh();
     this.refresh(Math.floor(now / 60000) !== Math.floor((now-1000)/60000));
   }
-  timerKey(s){const b=sessionBounds(s);return JSON.stringify([s.date,s.area,+b.start,+b.end]);}
+  timerKey(s){const b=sessionBounds(s);
+    // Optional live timer observations are reusable only for the exact
+    // current assignment and timing. They never add a gross ledger credit.
+    return JSON.stringify([s.date,s.area,+b.start,+b.end,...(DAILY_AUTHORITY?[s.linkedNotes||[],s.members||null,s.workMinutes,s.breakEnabled,s.customBreakMinutes??null,s.cycleMinutes??null,Boolean(s.continuous),s.cycleAttributions??null]:[])]);
+  }
   restoreTimerFlags(sessions,existing){
     for(const s of sessions){
       if(existing.has(s.id)||s.completed)continue;
