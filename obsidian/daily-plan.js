@@ -1,4 +1,5 @@
 import {PILOT_PROFILE,DAILY_AUTHORITY} from './pilot-profile.js';
+import {elasticChanges,expectedElasticRow} from './elastic-timer.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {bareSessionRow} from './shared-sessions.js';
 import {completionOfLine} from './retrospective.js';
@@ -206,6 +207,26 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  const preserved=new Set(),completions=new Map(proposal.registerCompletions||[]);
  const edit=proposal.registerEdit;
  const corrections=new Set(proposal.registerCorrectionIds||[]);
+ if(edit?.kind==='elastic'){
+  const previous=state.history.filter(h=>h.registerBlock===proposal.blockId);
+  const old=previous.find(r=>r.sessionId===edit.id);
+  if(!old||replayKey(old)!==edit.before||completions.size||corrections.size||!proposal.records||proposal.records.length!==previous.length)
+   throw Error('La sessione da estendere è cambiata.');
+  const changes=elasticChanges(state,proposal.blockId,edit.id,edit.seconds,edit.at);
+  for(const row of previous){
+   const next=proposal.records.find(r=>r.sessionId===row.sessionId),change=changes.get(row.sessionId);
+   if(!next||replayKey(next)!==replayKey(change?expectedElasticRow(row,change):row)||Boolean(next.visibleNoBreak)!==Boolean(row.visibleNoBreak))
+    throw Error('L’estensione modificherebbe un’altra riga o le sue associazioni.');
+   if(change){
+    const s=proposal.sessions.find(s=>s.id===row.sessionId),bounds=s&&sessionBounds(s);
+    if(!bounds||+bounds.start!==change.start||+bounds.end!==change.end)throw Error('Orari dell’estensione non corrispondenti.');
+   }else{
+    const before=state.sessions.find(s=>s.id===row.sessionId),after=proposal.sessions.find(s=>s.id===row.sessionId);
+    if(before&&after&&+sessionBounds(before).start===+sessionBounds(after).start&&+sessionBounds(before).end===+sessionBounds(after).end)preserved.add(row.sessionId);
+   }
+  }
+  return preserved;
+ }
  // Explicit text replay is authoritative. A live, unchanged session keeps
  // its timer observations; a changed or removed slot has no residual credit.
  if(proposal.sourceAuthority&&!edit&&!completions.size&&!corrections.size){

@@ -3,7 +3,7 @@ import {advanceSequence} from './task-sequence.js';
 
 // Observation is scoped to the focus phase, not inferred from the planned
 // duration. The key is its end (the following break's start).
-export function observeCycleWork(s,from,to,maxGap=15000){
+export function observeCycleWork(s,from,to,maxGap=15000,isDone=()=>false){
  if(to<=from||to-from>maxGap||s.paused||s.finished)return 0;
  const b=sessionBounds(s);let cursor=Math.max(from,+b.start),end=Math.min(to,+b.end),total=0;
  while(cursor<end){
@@ -17,7 +17,7 @@ export function observeCycleWork(s,from,to,maxGap=15000){
    if(s.continuous){
     const before=s.sequenceState?.credited?.slice()||[];
     const beforePaths=s.sequenceState?.paths?.slice()||[];
-    advanceSequence(s,seconds);
+    advanceSequence(s,seconds,isDone);
     for(const [i,m] of (s.members||[]).entries()){
      const raw=s.sequenceState?.credited?.[i]||0,previous=beforePaths[i]===m.path?before[i]||0:0;
      const delta=Math.max(0,raw-previous);

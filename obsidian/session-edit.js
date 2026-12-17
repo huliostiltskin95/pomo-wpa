@@ -5,6 +5,7 @@ import {unifiedAllocationRow} from './daily-allocations.js';
 import {isRegister,prepareDailyPlan,replayKey} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
 import {canonicalSessionLine} from './canonical-session.js';
+import {elasticChanges} from './elastic-timer.js';
 
 export function dayRecords(plugin,id){
  const binding=plugin.daily.bindings[id];
@@ -163,5 +164,27 @@ export function replanSession(daily,id,expected,key,{start,minutes,immediate=fal
   const budget=plan.budgets?.find(x=>x.areaId===row.areaId),old=b.budgets?.find(x=>x.areaId===row.areaId);
   if(budget&&budget.assigned>budget.seconds&&budget.assigned>(old?.assigned??0))throw Error('Budget dell’area insufficiente.');
   guard();await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
+ });
+}
+
+// All changes in one protected daily transaction; no cross-file writes.
+export function extendTaskSession(daily,key,seconds=60){
+ return daily.queue(async()=>{
+  const p=daily.plugin,session=p.state.sessions.find(s=>s.id===key);
+  const id=session?.noteBlockId,b=daily.bindings[id],at=Date.now();
+  if(!b)throw Error('Daily della sessione non disponibile.');
+  const ctx=await daily.context(b.path);
+  if(ctx?.block.source!==b.source)throw Error('La daily è cambiata. Sincronizzala prima di estendere.');
+  const records=dayRecords(p,id),row=records.find(r=>r.sessionId===key);
+  if(!row)throw Error('Sessione non disponibile.');
+  const changes=elasticChanges(p.state,id,key,seconds,at);
+  const replacements=new Map();
+  for(const [id,change] of changes){
+   const r=records.find(r=>r.sessionId===id);
+   replacements.set(id,[canonicalSessionLine({...r,minutes:change.minutes},null,b.date,new Date(change.start))]);
+  }
+  const source=replaceSessionRows(b,records,p.state.sessions,replacements);
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit:{kind:'elastic',id:key,seconds,at,before:replayKey(row)},now:new Date(at)});
+  await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
  });
 }

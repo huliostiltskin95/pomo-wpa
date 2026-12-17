@@ -3,7 +3,7 @@ import {fileCredits,recordedShares,pausePolicy,validateSequence} from './shared-
 import {isReminder,preciseClock} from './plain-syntax.js';
 import {grossCycle} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
-import {dateTime,localDateString,sessionBounds,hasSessionOverlaps,sessionsOverlap} from '../core/tempo-core.js';
+import {dateTime,localDateString,sessionBounds,hasSessionOverlaps,sessionsOverlap,getPhase} from '../core/tempo-core.js';
 import {isAreaRegister,parseAreaRegister} from './area-register.js';
 
 const clock='(?:[01]\\d|2[0-3]):[0-5]\\d';
@@ -149,6 +149,18 @@ export function applyRegister(state,plan,preserved=new Set()){
   const old=plan.sourceAuthority&&!plan.retainObservationIds?.includes(s.id)?undefined:existing.get(s.id);
   if(old&&preserved.has(s.id))return old;
   const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
+  if(old&&plan.registerEdit?.kind==='elastic'&&plan.registerEdit.id===s.id){
+   // The original focus phase is extended, not restarted. Move its live
+   // observation bucket to the new end so later attribution sees all work.
+   const oldEnd=+getPhase(old,new Date(plan.registerEdit.at)).end;
+   const newEnd=+getPhase(s,new Date(plan.registerEdit.at)).end;
+   const observed={...old.observedCycles};
+   if(oldEnd!==newEnd&&observed[oldEnd]){
+    if(observed[newEnd])throw Error('Conflitto fra osservazioni della fase.');
+    observed[newEnd]=observed[oldEnd];delete observed[oldEnd];
+   }
+   return {...s,actualSeconds:old.actualSeconds||0,paused:old.paused,finished:false,noteWork:old.noteWork,sequenceState:old.sequenceState,observedCycles:observed};
+  }
   if(s.completed){
    const measured=old&&(completions.has(s.id)||s.elapsedFromDaily)?Object.fromEntries(['actualSource','noteWork','observedCycles','phaseSchedule','sequenceState'].filter(key=>old[key]!==undefined).map(key=>[key,old[key]])):{};
    return {...s,...measured,actualSeconds:plan.records.find(r=>r.sessionId===s.id)?.actualWorkSeconds??old?.actualSeconds??0,finished:true,paused:false};

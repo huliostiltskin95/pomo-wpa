@@ -8,25 +8,37 @@ function state(s){
     JSON.stringify(x.paths)===JSON.stringify(paths)&&Number.isInteger(x.index)&&x.index>=0&&x.index<=m.length)return x;
  return s.sequenceState={index:0,credited:m.map(()=>0),paths,hold:false};
 }
-function settle(s,x){
+function settle(s,x,isDone=()=>false){
  const m=s.members||[];
- while(!x.hold&&x.index<m.length&&x.credited[x.index]>=(m[x.index].seconds??0))x.index++;
+ while(x.index<m.length){
+  if(isDone(m[x.index])){x.index++;x.hold=false;continue;}
+  if(x.hold||x.credited[x.index]<(m[x.index].seconds??0))break;
+  x.index++;
+ }
 }
-export function advanceSequence(s,seconds){
+export function skipCompletedSequence(s,isDone){
+ if(!s.continuous)return false;
+ const x=state(s),before=x.index;settle(s,x,isDone);return before!==x.index;
+}
+export function remainingSequenceWork(s,isDone=()=>false){
+ const x=state(s);
+ return (s.members||[]).slice(x.index).reduce((sum,m,i)=>sum+(isDone(m)?0:Math.max(0,(m.seconds??0)-(x.credited[x.index+i]||0))),0);
+}
+export function advanceSequence(s,seconds,isDone=()=>false){
  if(!s.continuous||!Number.isFinite(seconds)||seconds<=0)return;
  const x=state(s),m=s.members||[];
- settle(s,x);
+ settle(s,x,isDone);
  while(seconds>0&&x.index<m.length){
   const n=x.hold?seconds:Math.min(seconds,Math.max(0,(m[x.index].seconds??0)-x.credited[x.index]));
   x.credited[x.index]+=n;seconds-=n;
   if(x.hold)break;
-  settle(s,x);
+  settle(s,x,isDone);
  }
 }
 export function sequenceView(s){
  const x=state(s),m=s.members||[];
  settle(s,x);
- return {current:m[x.index],next:m.slice(x.index+1),hold:x.hold,remaining:Math.max(0,(m[x.index]?.seconds??0)-(x.credited[x.index]??0))};
+ return {current:m[x.index],next:m.slice(x.index+1),hold:x.hold,remaining:Math.max(0,(m[x.index]?.seconds??0)-(x.credited[x.index]??0)),overrun:Math.max(0,(x.credited[x.index]??0)-(m[x.index]?.seconds??0))};
 }
 export function sequenceNext(s){
  const x=state(s);x.index=Math.min((s.members||[]).length,x.index+1);x.hold=false;settle(s,x);

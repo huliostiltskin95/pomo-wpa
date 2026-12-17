@@ -2,7 +2,8 @@ import {DAILY_AUTHORITY} from './pilot-profile.js';
 import {intervalsForDay,continuousDuration,continuousDateTime} from './continuous-intervals.js';
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
-import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
+import {advanceSequence,sequenceView,sequenceHold,sequenceNext,skipCompletedSequence} from './task-sequence.js';
+import {extensionNeeded} from './elastic-timer.js';
 import {TaskSync} from './task-sync.js';
 import {openTaskAtCursor} from './task-ui.js';
 import {sessionTasks} from './shared-ui.js';
@@ -11,7 +12,7 @@ import {membersOf} from './shared-sessions.js';
 import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
-import {dayRecords,memberEdit,editable,replanSession,liveTask} from './session-edit.js';
+import {dayRecords,memberEdit,editable,replanSession,liveTask,extendTaskSession} from './session-edit.js';
 import {orderControls} from './order-ui.js';
 import {ParserGuide} from './parser-guide.js';
 import {SplitSessionModal} from './split-modal.js';
@@ -108,7 +109,8 @@ class TempvsView extends ItemView {
     sequence.createDiv({cls:"tempvs-sequence-current"});
     sequence.createDiv({cls:"tempvs-sequence-next"});
     const sequenceActions=sequence.createDiv({cls:"tempvs-controls"});
-    button(sequenceActions,"Passa alla successiva",()=>plugin.stepSequence(false));
+    button(sequenceActions,"Completa",()=>plugin.completeCurrentTask()).addClass("tempvs-sequence-complete");
+    button(sequenceActions,"Skip",()=>plugin.stepSequence(false));
     button(sequenceActions,"Continua task",()=>plugin.stepSequence(true)).addClass("tempvs-sequence-hold");
     const controls = root.createDiv({cls:"tempvs-controls tempvs-primary-controls"});
     const pauseButton = button(controls,"Pausa",()=>plugin.togglePause());
@@ -333,7 +335,7 @@ class TempvsView extends ItemView {
     const upcoming=next?getPhase(next,nextBounds.start):null;
     root.querySelector(".tempvs-timer").dataset.state=active?.paused?"paused":phase?.kind||"idle";
     root.querySelector(".tempvs-phase").textContent=active?.paused?"Conteggio focus sospeso":phase?phase.label:next?"Prossima sessione":"Pronto per concentrarti";
-    root.querySelector(".tempvs-clock").textContent=phase?mmss(phase.remaining):upcoming?mmss(upcoming.remaining):String(plugin.state.defaults.workMinutes).padStart(2,"0")+":00";
+    root.querySelector(".tempvs-clock").textContent=phase?plugin.taskClock(active,phase):upcoming?mmss(upcoming.remaining):String(plugin.state.defaults.workMinutes).padStart(2,"0")+":00";
     root.querySelector(".tempvs-area").textContent=active?(active.area||active.title):next?(next.area||next.title):"Scegli un’area e inizia una sessione";
     const progress=root.querySelector(".tempvs-progress");
     const timer=root.querySelector(".tempvs-timer");
@@ -341,10 +343,12 @@ class TempvsView extends ItemView {
     timer.style.setProperty("--tempvs-area-color",area?.color||"var(--interactive-accent)");
     timer.dataset.style=plugin.eink?"digits":plugin.timerStyle;
     timer.dataset.size=plugin.clockSize;
-    timer.style.setProperty("--tempvs-progress-angle",(phase?.progress||0)*3.6+"deg");
+    const taskInfo=active?.continuous&&phase?.kind==='work'?sequenceView(active):null;
+    const taskProgress=taskInfo?.current?100*Math.min(1,1-taskInfo.remaining/Math.max(1,taskInfo.current.seconds||0)):phase?.progress||0;
+    timer.style.setProperty("--tempvs-progress-angle",taskProgress*3.6+"deg");
     progress.hidden=plugin.eink||!phase||plugin.timerStyle==="digits";
-    progress.setAttribute("aria-valuenow",String(Math.round(phase?.progress||0)));
-    progress.firstElementChild.style.width=(phase?.progress||0)+"%";
+    progress.setAttribute("aria-valuenow",String(Math.round(taskProgress)));
+    progress.firstElementChild.style.width=taskProgress+"%";
     root.querySelector(".tempvs-timer-hint").textContent=phase
       ? "Fine sessione alle "+preciseClock(phase.sessionEnd)+(active.paused?" · L’orario continua a scorrere":"")
       : next?"Inizio alle "+preciseClock(nextBounds.start)+(next.date!==today()?" · "+next.date:"")+" · fine alle "+preciseClock(nextBounds.end):"Il tuo prossimo passo: Nuova sessione";
@@ -359,6 +363,7 @@ class TempvsView extends ItemView {
         sequence.querySelector(".tempvs-sequence-current").textContent=pending(info.current)?label(info.current)+" · "+mmss(Math.ceil(info.remaining))+" residui / "+mmss(info.current.seconds||0)+" previsti":"Tempo residuo della sessione";
         sequence.querySelector(".tempvs-sequence-next").textContent=upcomingTasks.length?"Successive: "+upcomingTasks.map(m=>label(m)+" ("+mmss(m.seconds||0)+")").join(" · "):"";
         const buttons=sequence.querySelectorAll("button");for(const b of buttons)b.disabled=!info.current||active.paused;
+        sequence.querySelector(".tempvs-sequence-complete").disabled=!info.current||!liveTask(plugin,info.current)||Boolean(liveTask(plugin,info.current)?.done)||active.paused;
         sequence.querySelector(".tempvs-sequence-hold").textContent=info.hold?"Ripristina avanzamento":"Continua task";
       }
     }
@@ -895,6 +900,7 @@ export default class TempvsPlugin extends Plugin {
         const views=this.visibleTimers(),session=this.active();
         this.syncBreak(session);
         if((!views.length&&!this.breakOverlay?.visible)||!session||session.paused){this.updateClock();return;}
+        if(session.continuous){this.record();this.refresh();return;}
         const digits=mmss(getPhase(session).remaining);
         for(const view of views){
           const clock=view.containerEl.querySelector(".tempvs-clock");
@@ -1000,8 +1006,34 @@ export default class TempvsPlugin extends Plugin {
     this.ambient.setVolume(this.audioVolume/100);
   }
   active() {
-    const session = getActiveSession(this.state.sessions.filter(s => !s.finished));
+    const pending=this.elasticWrite&&this.state.sessions.find(s=>s.id===this.elasticId&&!s.finished);
+    const session = pending||getActiveSession(this.state.sessions.filter(s => !s.finished));
     return session || null;
+  }
+  taskClock(s,phase){
+    const info=s?.continuous&&phase.kind==='work'?sequenceView(s):null;
+    return info?.current?(info.overrun>0?'+'+mmss(Math.floor(info.overrun)):mmss(Math.ceil(info.remaining))):mmss(phase.remaining);
+  }
+  taskDone(member){return Boolean(this.taskSync&&liveTask(this,member)?.done);}
+  taskCompletionChanged(){
+    const s=this.active();
+    if(s&&skipCompletedSequence(s,m=>this.taskDone(m))){this.dirty=true;this.persist().catch(e=>new Notice(e.message));}
+    this.refresh(true);
+  }
+  async completeCurrentTask(){
+    this.record();const s=this.active(),info=s?.continuous&&sequenceView(s);
+    const task=info?.current&&liveTask(this,info.current);
+    if(!task||task.done||s.paused||this.breakOverlay?.visible||getPhase(s).kind!=='work')throw Error('Nessuna task in corso da completare.');
+    await this.taskSync.complete(task);
+  }
+  maybeExtend(s,now){
+    if(this.elasticWrite||this.daily?.indexing||this.daily?.applying||this.changing||!this.daily||this.clockStopped)return;
+    if(!extensionNeeded(s,now,m=>this.taskDone(m)))return;
+    if(this.elasticFailedAt===+sessionBounds(s).end)return;
+    this.elasticId=s.id;
+    this.elasticWrite=extendTaskSession(this.daily,s.id).catch(e=>{
+      this.elasticFailedAt=+sessionBounds(s).end;new Notice('TEMPVS: '+e.message);
+    }).finally(()=>{this.elasticWrite=null;this.elasticId=null;this.refresh(true);});
   }
   async openView(forceLayout = false) {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
@@ -1025,7 +1057,7 @@ export default class TempvsPlugin extends Plugin {
     const session = this.active();
     const phase = session ? getPhase(session) : null;
     if (this.status) {
-      this.status.textContent = this.eink ? "TEMPVS" : phase ? "TEMPVS · " + mmss(phase.remaining) + " · " + (session.area || session.title) : "TEMPVS · pronto";
+      this.status.textContent = this.eink ? "TEMPVS" : phase ? "TEMPVS · " + this.taskClock(session,phase) + " · " + (session.area || session.title) : "TEMPVS · pronto";
       this.status.setAttribute("aria-label", "Apri TEMPVS");
     }
     const views=this.eink?this.visibleTimers():this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf=>leaf.view);
@@ -1036,16 +1068,22 @@ export default class TempvsPlugin extends Plugin {
     const now = Date.now();
     if ((this.eink && this.einkHidden) || now <= this.lastTick) { this.lastTick = now; return; }
     const completed=new Map();
+    const pending=this.elasticWrite&&this.state.sessions.find(s=>s.id===this.elasticId);
+    const until=pending?Math.min(now,+sessionBounds(pending).end):now;
     for (const s of this.state.sessions) {
-      const elapsed = observeCycleWork(s, this.lastTick, now, this.eink ? Infinity : 15000);
+      if(pending&&s.id!==pending.id&&+sessionBounds(s).start>=+sessionBounds(pending).end)continue;
+      if(s.continuous&&skipCompletedSequence(s,m=>this.taskDone(m)))this.dirty=true;
+      const elapsed = observeCycleWork(s, this.lastTick, until, this.eink ? Infinity : 15000,m=>this.taskDone(m));
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
       const bounds=sessionBounds(s);
+      if(pending&&s.id===pending.id)continue;
       const row=DAILY_AUTHORITY&&s.registerPlanned&&now>=+bounds.end&&!this.pendingCompletions?.has(s.id)?
         this.state.history.find(r=>r.sessionId===s.id&&r.planned&&r.canonical&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined):null;
       if(row||s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
-    this.lastTick = now;
+    this.lastTick = until;
     if(completed.size)this.queueCompleted(completed);
+    if(!pending)this.maybeExtend(this.active(),now);
   }
   queueCompleted(completed){
     this.pendingCompletions??=new Map();for(const [id,seconds] of completed)this.pendingCompletions.set(id,seconds);
@@ -1214,7 +1252,7 @@ export default class TempvsPlugin extends Plugin {
     this.record();
     const s=this.active();
     if(!s?.continuous||s.paused||getPhase(s).kind!=='work')throw Error("Nessuna task in corso.");
-    await this.change(()=>{if(hold)sequenceHold(s);else sequenceNext(s);});
+    await this.change(()=>{if(hold)sequenceHold(s);else sequenceNext(s);skipCompletedSequence(s,m=>this.taskDone(m));});
     this.refresh(true);
   }
   async togglePause() {
@@ -1247,6 +1285,7 @@ export default class TempvsPlugin extends Plugin {
     if(this.calendarInterval)window.clearInterval(this.calendarInterval);
     if(this.clockHandle!=null)window.clearInterval(this.clockHandle);
     window.clearTimeout(this.boundaryHandle);
+    await this.elasticWrite?.catch(()=>{});
     await this.completionWrite?.catch(()=>{});
     this.taskSync?.destroy();
     this.daily?.destroy();
