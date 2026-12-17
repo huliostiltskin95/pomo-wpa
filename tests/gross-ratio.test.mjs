@@ -2,17 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseQuick,planSessions,normalizeArchive,measuredFocus} from '../core/tempo-simple.js';
 import {getPhase,sessionBounds} from '../core/tempo-core.js';
-import {rowRequest} from '../planner-table.js';
 import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
 const date='2099-11-15',now=new Date('2099-11-15T09:00:00'),areas=[{name:'Personale'}];
 const defaults={workMinutes:17,breakEnabled:false,customBreakMinutes:1};
 let id=0;
-for(const minutes of [1,3,7,30,45,60,90,300,1439])test(`range ${minutes} minutes has exact 5:1 through table, timer and backup`,()=>{
+for(const minutes of [1,3,7,30,45,60,90,300,1439])test(`range ${minutes} minutes has exact 5:1 through shared planner, timer and archive normalization`,()=>{
  const source=minutes<=60?`Personale +15:00-16:00 -${minutes}m`:`Personale +00:00-23:59 -${minutes}m`;
  const requests=parseQuick(source,areas);
- // PWA imports a cycle row; changing defaults cannot replace its explicit ratio.
- const rows=requests.map(r=>rowRequest({area:r.area,minutes:r.minutes,placement:'fixed',start:r.start,mode:'cycle',cycle:r.cycleMinutes},areas,17));
- const plan=planSessions(rows,[],[],defaults,new Date('2099-11-14'),()=>String(++id),date);
+ // An explicit cycle ratio survives planner defaults without the retired PWA table.
+ const plan=planSessions(requests,[],[],defaults,new Date('2099-11-14'),()=>String(++id),date);
  assert.equal(plan.sessions.length,Math.floor((minutes<=60?60:1439)/minutes));
  for(const s of plan.sessions){
   assert.equal(s.breakEnabled,true);assert.equal(s.customBreakMinutes,undefined);
