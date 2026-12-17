@@ -1,4 +1,5 @@
 import {PILOT_PROFILE,DAILY_AUTHORITY} from './pilot-profile.js';
+import {continuousIntervals,continuousDateTime} from './continuous-intervals.js';
 import {registerSummary} from './daily-summary.js';
 import {taskTarget} from './task-syntax.js';
 import {materializeHeadings} from './heading-associations.js';
@@ -1071,6 +1072,12 @@ class DailyBlock extends MarkdownRenderChild {
    const binding=saved?.source===this.source?saved:null;
    const error=this.controller.errors.get(this.ctx.sourcePath);
    const openLink=(target,newLeaf)=>this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message));
+   const continuous=continuousIntervals(this.source,context.date);
+   if(continuous.intervals.length||continuous.errors.length){
+    const summary=el.createDiv({cls:'tempvs-continuous-summary'});
+    for(const interval of continuous.intervals)summary.createEl('p',{text:interval.label+' · Fine prevista: '+continuousDateTime(interval.end)});
+    for(const error of continuous.errors)summary.createEl('p',{cls:'tempvs-daily-error',text:'Timer continuo, riga '+error.line+': '+error.message});
+   }
    let sourceRoot=el;
    if(register){
     const diagnostics=(!binding||error)&&isCanonicalDaily(this.source)?
