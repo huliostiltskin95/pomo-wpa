@@ -1,8 +1,8 @@
-## TEMPVS 1.3.1 — Sessioni daily senza pause
+## TEMPVS 1.3.2-beta.1 — Agenda per task e ricorrenze
 
-- Suffisso `!` dopo la durata canonica: `+10:55 15m!`, `+08:00 1h! (1h)`, `+08:00 2h!`. Disattiva le pause automatiche senza cambiare durata lorda, orario o suddivisione.
-- Scrittura coerente dalla scelta Pause: disattivate in Gestisci task, preservazione nei consuntivi e nelle sessioni derivate. Le vecchie righe e i metadati storici rimangono leggibili.
-- Guida interna, evidenziazione della sintassi e test di regressione aggiornati.
-- Nessuna modifica al modello delle task, nessuna migrazione del vault, nessuna PWA o Dropbox.
+- Nel pannello giornaliero le task aperte sostituiscono la riga generica della sessione: orari individuali nell’ordine delle quote già assegnate, con le pause rispettate nelle sequenze di lavoro. I controlli della sessione rimangono accessibili.
+- Completamento manuale tramite checkbox e API ufficiale di Obsidian Tasks. La ricorrenza successiva conserva stima e regola di ripetizione, ma non eredita il riferimento TEMPVS, i suoi orari o il suo marcatore di pianificazione. La daily e il consuntivo rimangono invariati.
+- Quando non restano task aperte, riappare la sessione ordinaria. Nessun arresto del timer o completamento implicito. Nessuna nuova grammatica o migrazione.
+- Richiede Obsidian Tasks attivo e compatibile con apiV1.executeToggleTaskDoneCommand; una transizione di stato non riconosciuta viene rifiutata senza salvare. I riferimenti storici rimangono consultabili nel dettaglio.
 
-**Aggiornamento coordinato:** aggiornare tutti i lettori del vault via BRAT prima di introdurre `!` nelle righe daily; 1.3.0 e precedenti non riconoscono questa forma. Conservare un backup. Il collaudo automatico non sostituisce la verifica sul dispositivo reale.
+**Prerelease BRAT per il collaudo personale.** La stabile 1.3.1 resta invariata. Provare una sessione singola, più task in una sessione, una ricorrenza e la riapertura del vault; controllare che le ore e i consuntivi non cambino. Backup consigliato.
