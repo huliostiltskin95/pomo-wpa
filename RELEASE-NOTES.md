@@ -1,10 +1,8 @@
-## TEMPVS 1.3.0 — Parser semplificato, daily autorevole e timer informativi
+## TEMPVS 1.3.1 — Sessioni daily senza pause
 
-- Profilo definitivo collaudato nella beta.5: cicli lordi indipendenti dai riferimenti, stime brevi (`⌚️40m` → 30 + 10 minuti), orari distinti, pause esplicite e quote legacy preservate.
-- Diagnostica strutturata, completamento editor, anteprima senza scritture e suggerimenti copiabili.
-- Programmazione e avvio delle task, residui esatti al secondo, riprogrammazione e split protetti; il completamento delle task resta manuale.
-- La daily fa fede per piano, tempo lordo e attribuzioni. Modificare o cancellare una riga rettifica il credito; il focus misurato è separato. Nessun archivio shadow attivo o migrazione massiva.
-- Timer informativi indipendenti, ad esempio `~20:00 16h Digiuno`, oltre mezzanotte, senza credito di lavoro, budget o allarme automatico.
-- Collaudo beta.5 positivo riferito dall'utente per editor, task, iPad, Boox/e-ink, Syncthing, rettifiche, timer, PWA esistente e ripristino.
+- Suffisso `!` dopo la durata canonica: `+10:55 15m!`, `+08:00 1h! (1h)`, `+08:00 2h!`. Disattiva le pause automatiche senza cambiare durata lorda, orario o suddivisione.
+- Scrittura coerente dalla scelta Pause: disattivate in Gestisci task, preservazione nei consuntivi e nelle sessioni derivate. Le vecchie righe e i metadati storici rimangono leggibili.
+- Guida interna, evidenziazione della sintassi e test di regressione aggiornati.
+- Nessuna modifica al modello delle task, nessuna migrazione del vault, nessuna PWA o Dropbox.
 
-**Aggiornamento coordinato:** conserva un backup e aggiorna tutti i lettori del vault prima di usare nuove forme non leggibili da 1.2.0. Il ramo di release Obsidian non pubblica la PWA. Le vecchie cartelle e i backup shadow non vengono cancellati.
+**Aggiornamento coordinato:** aggiornare tutti i lettori del vault via BRAT prima di introdurre `!` nelle righe daily; 1.3.0 e precedenti non riconoscono questa forma. Conservare un backup. Il collaudo automatico non sostituisce la verifica sul dispositivo reale.

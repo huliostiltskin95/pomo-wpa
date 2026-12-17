@@ -4,15 +4,15 @@ TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e task nelle
 
 ## Installazione
 
-In BRAT aggiungere `huliostiltskin95/pomo-wpa`. Usare la release stabile 1.3.0 già pubblicata e aggiornare tutti i lettori del vault in modo coordinato. Nessuna nuova release viene pubblicata da questa pulizia.
+In BRAT aggiungere `huliostiltskin95/pomo-wpa`. Aggiornare alla release stabile 1.3.1 su tutti i lettori del vault in modo coordinato.
 
-## TEMPVS 1.3.0 · Guida del parser
+## TEMPVS 1.3.1 · Guida del parser
 
 La grammatica semplificata è attiva nella build stabile. In una daily, il budget `@Studio = 5h` non crea sessioni; `+09:00 2h` crea quattro cicli lordi da 30 minuti. Con `+09:00 1h [[Nota#Heading|Titolo]]` crea due cicli da 30 minuti: il collegamento non cambia la suddivisione. Per un ciclo personalizzato senza riferimenti: `+11:00 1h30m (40m)` → 40 + 40 + 10 minuti. `+ 1h` lascia l'orario libero; `+25:30` indica le 01:30 del giorno successivo.
 
 Nelle task Markdown puoi usare `⌚️40m` (30 + 10 minuti), `⌚️3x30m`, oppure `⌚️1x30m=5m @Studio` per una quota esplicita, e `!` per una task senza pausa. La stima non crea sessioni da sola; il completamento della task resta manuale.
 
-### Sessioni senza pause automatiche (estensione successiva a 1.3.0)
+### Sessioni senza pause automatiche (1.3.1)
 
 `+10:55 15m!` crea una sessione di 15 minuti senza pausa; `+08:00 1h! (1h) [[Nota]]` crea un’ora indivisa, `+08:00 2h!` quattro mezz’ore senza pausa. Il suffisso appartiene alla durata totale, non al ciclo o al budget. La scelta Pause: disattivate in Gestisci task lo scrive nella daily; tornando ad automatiche lo rimuove. I vecchi metadati delle pause restano leggibili. La 1.3.0 pubblicata non legge il nuovo suffisso: aggiornare tutti i dispositivi prima dell’uso.
 
