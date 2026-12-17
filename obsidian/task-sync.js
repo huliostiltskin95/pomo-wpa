@@ -1,4 +1,5 @@
 import {PILOT_PROFILE} from './pilot-profile.js';
+import {completedOccurrence} from './task-agenda.js';
 import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
@@ -62,6 +63,25 @@ export class TaskSync {
   const updated=this.index(task.path,text).find(t=>t.index===current.task.index);
   if(!updated||'error' in updated)throw Error('Parametro non valido dopo la modifica.');
   return updated;
+ }
+ async complete(task){
+  return this.enqueue(async()=>{
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   const current=await this.refreshTask(task);
+   if(current.task.line!==task.line||current.task.done)throw Error('La task è cambiata. Riapri la sessione.');
+   const api=this.plugin.app.plugins?.getPlugin?.('obsidian-tasks-plugin')?.apiV1||
+    this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;
+   if(typeof api?.executeToggleTaskDoneCommand!=='function')throw Error('Attiva o aggiorna Obsidian Tasks per completare la task da TEMPVS.');
+   const output=api.executeToggleTaskDoneCommand(current.task.line,current.file.path);
+   const replacement=completedOccurrence(current.task,output,this.candidateTaskGrammar);
+   const lines=current.text.split(/\r?\n/);
+   lines.splice(current.task.index,1,...replacement);
+   const after=lines.join(current.text.includes('\r\n')?'\r\n':'\n');
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   await this.daily.replaceAllocationText(current.file,current.text,after);
+   this.index(current.file.path,after);
+   this.plugin.refresh?.(true);this.daily.refresh(current.file.path);
+  });
  }
  async identify(task){
   const current=(await this.refreshTask(task)).task;
@@ -144,8 +164,9 @@ export class TaskSync {
   for(const task of tasks){
    try{
     if('error' in task)throw Error(task.error);
+    if(task.done)continue;
     if(task.id)await this.daily.syncMemberEstimate?.(task);
-    if(task.done||task.unestimated)continue;
+    if(task.unestimated)continue;
     if(task.token===task.signature){await this.reflect(task);continue;}
     if(task.times.length||task.day&&task.signature?.includes(','))await this.apply(task);
     else if(task.day){
@@ -156,7 +177,7 @@ export class TaskSync {
    }catch(e){issue=e.message;}
   }
   if(issue)this.notify(path,issue);else this.errors.delete(path);
-  this.daily.refresh(path);
+  this.daily.refresh(path);this.plugin.refresh?.(true);
  }
  // The task-specific transform is the only route that appends ordinary
  // task links; writeAllocations keeps its generic area-only guard.

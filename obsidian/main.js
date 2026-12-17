@@ -6,10 +6,12 @@ import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-seq
 import {TaskSync} from './task-sync.js';
 import {openTaskAtCursor} from './task-ui.js';
 import {sessionTasks} from './shared-ui.js';
+import {taskWindows} from './task-agenda.js';
+import {membersOf} from './shared-sessions.js';
 import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
-import {dayRecords,memberEdit,editable,replanSession} from './session-edit.js';
+import {dayRecords,memberEdit,editable,replanSession,liveTask} from './session-edit.js';
 import {orderControls} from './order-ui.js';
 import {ParserGuide} from './parser-guide.js';
 import {SplitSessionModal} from './split-modal.js';
@@ -437,7 +439,10 @@ class TempvsView extends ItemView {
       start:record.start ? new Date((record.date||this.day)+'T'+record.start).getTime() : Infinity
     }));
     for(const group of groupSessions(sessions)){
-      timeline.push({group,start:+sessionBounds(group.sessions[0]).start});
+      // Task allocations are chronological individual rows, even in a legacy group.
+      if(group.sessions.some(s=>membersOf(rows.get(s.id)||s).length)){
+        for(const s of group.sessions)timeline.push({group:{...group,sessions:[s]},start:+sessionBounds(s).start});
+      }else timeline.push({group,start:+sessionBounds(group.sessions[0]).start});
     }
     timeline.sort((a,b)=>a.start-b.start);
     const columns=events.length||timeline.length?list.createDiv({cls:"tempvs-agenda-columns"}):null;
@@ -473,15 +478,41 @@ class TempvsView extends ItemView {
       const first=group.sessions[0],last=group.sessions.at(-1),ids=group.sessions.map(s=>s.id);
       const item=tempvs.createDiv({cls:"tempvs-session tempvs-session-group"});
       const info=item.createDiv({cls:"tempvs-session-info"});
-      const heading=info.createDiv({cls:"tempvs-session-heading"});
       const start=sessionBounds(first).start,end=sessionBounds(last).end;
-      heading.createEl("strong",{text:preciseClock(start)+"–"+preciseClock(end)});
       tint(item,first.areaId,first.area);
-      heading.createSpan({text:first.area||first.title});
       const current=group.sessions.find(s=>s.id===active?.id);
       item.toggleClass("is-current",Boolean(current));
-      const done=group.sessions.filter(s=>s.finished).length;
-      info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
+      const record=rows.get(first.id);
+      let tasks=[];
+      if(ids.length===1&&record&&plugin.taskSync){
+        try{
+          tasks=taskWindows(record,first,plugin.state.defaults).map(member=>({member,task:liveTask(plugin,member)})).filter(({task})=>task&&!task.done);
+        }catch{/* An invalid allocation remains accessible through the original session controls. */}
+      }
+      if(tasks.length){
+        info.createEl("small",{cls:"tempvs-muted",text:(first.area||first.title)+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
+        for(const {member,task} of tasks){
+          const line=info.createDiv({cls:"tempvs-agenda-task"});
+          const times=member.intervals.map(t=>preciseClock(new Date(t.start))+"–"+preciseClock(new Date(t.end))).join(" / ");
+          line.createEl("span",{cls:"tempvs-agenda-task-time",text:times||"—"});
+          const label=line.createEl("label",{cls:"tempvs-agenda-task-label"});
+          const check=label.createEl("input",{attr:{type:"checkbox","aria-label":"Completa "+task.title}});
+          label.createSpan({text:task.title});
+          check.onchange=async()=>{
+            if(!check.checked)return;
+            check.disabled=true;
+            try{await plugin.taskSync.complete(task);}
+            catch(error){check.checked=false;new Notice(error.message);}
+            finally{check.disabled=false;}
+          };
+        }
+      }else{
+        const heading=info.createDiv({cls:"tempvs-session-heading"});
+        heading.createEl("strong",{text:preciseClock(start)+"–"+preciseClock(end)});
+        heading.createSpan({text:first.area||first.title});
+        const done=group.sessions.filter(s=>s.finished).length;
+        info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
+      }
       if(ids.length===1)this.renderSessionControls(item,rows.get(first.id),first,block);
       if(ids.length>1){
         const detail=info.createEl("details",{cls:"tempvs-session-cycles"});
