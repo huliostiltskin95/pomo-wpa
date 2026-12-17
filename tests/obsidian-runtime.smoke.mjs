@@ -1280,3 +1280,22 @@ test('pilot opens beta.3 daily without shadow archive, removes only old markers,
   await p.onunload();
  }
 });
+
+test('R008 pilot: timer-only daily and edits coexist with canonical work, with no writes to the source',{skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ for(const mobile of [false,true]){
+  const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
+  const vault=dailyVault(p,'~20:00 16h Digiuno\n@Studio = 8h\n+20:00 1h (30m) [[A]]');
+  vault.file.path='Daily/2000-01-02.md';vault.file.basename='2000-01-02';
+  await p.onload();await p.daily.syncFile(vault.file.path,{force:true});
+  assert.equal(p.state.history.length,2);assert.equal(p.state.history.reduce((n,r)=>n+r.completedSeconds,0),3600);
+  assert.ok(vault.text().includes('~20:00 16h Digiuno'));
+  const corrected=vault.text().replace('~20:00 16h Digiuno','~21:00 18h Digiuno');
+  vault.edit(corrected);await p.daily.syncFile(vault.file.path,{force:true});assert.equal(vault.text(),corrected);
+  assert.equal(p.state.history.reduce((n,r)=>n+r.completedSeconds,0),3600);
+  const only=corrected.replace('@Studio = 8h\n+20:00 1h (30m) [[A]]\n','');
+  vault.edit(only);await p.daily.syncFile(vault.file.path,{force:true});assert.equal(vault.text(),only);
+  assert.equal(p.state.history.length,0);assert.equal(p.state.sessions.length,0);
+  assert.ok(Object.values(p.dailyNotes).some(b=>b.source.includes('~21:00 18h Digiuno')));
+  await p.onunload();
+ }
+});
