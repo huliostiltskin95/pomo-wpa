@@ -3,7 +3,7 @@
 import {shadowDayStore,canonicalShadowJSON as canonical} from './shadow-day-store.js';
 import {inspectShadowInventory,reconcileShadowInventory} from './shadow-global-reconciliation.js';
 import {inspectGroupRows} from './group-identity.js';
-import {proposeShadowCompletion} from './shadow-completion.js';
+import {proposeShadowCompletion,captureShadowTimer} from './shadow-completion.js';
 import {isCalendarDate} from '../core/tempo-core.js';
 
 const fail=m=>{throw Error('R011 transaction: '+m);};
@@ -146,7 +146,8 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
    if(!day)fail('unknown completion day');
    const source=await readSource(day.date);
    if(typeof source!=='string'||await sum(source)!==s.sources.find(x=>x.date===day.date).digest)fail('daily changed');
-   const p=proposeShadowCompletion({...completion,body:day.body,source,defaults});
+   const body=completion.live?captureShadowTimer(day.body,{...completion,now}):day.body;
+   const p=proposeShadowCompletion({...completion,body,source,defaults});
    if(p.already)return {already:true,head:expectedHead};
    result={days:days.map(d=>d===day?{...d,body:p.body}:d),retiredIds:m.retiredIds};
   }else{
