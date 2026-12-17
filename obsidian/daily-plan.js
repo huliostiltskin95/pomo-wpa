@@ -273,7 +273,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
       +now<+original.start||+now-+original.start>15000||+now>=+original.end||live.paused||live.actualSeconds>0||
       !r.continuous||r.pauseMode!=='off'||next.breakEnabled!==false||!members.length||
       members.some(m=>m.noBreak!==true||!Number.isSafeInteger(m.seconds)||m.seconds<=0)||
-      replayKey(r)!==replayKey({...old,members,continuous:true,pauseMode:'off'}))
+      replayKey(r)!==replayKey({...old,members,locked:Boolean(old.locked),continuous:true,pauseMode:'off'}))
     throw Error('Avvio della routine non verificabile: la fascia o le task sono cambiate.');
   }else if(edit.kind!=='split'||parts.length<2)throw Error('Operazione esplicita non valida.');
   else if(old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||(old.members||[]).some(m=>m.actualSeconds!==undefined))
