@@ -6,6 +6,7 @@ import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
 import {inspectGroupRows} from '../obsidian/group-identity.js';
 import {shadowDayStore} from '../obsidian/shadow-day-store.js';
 import {shadowGlobalStore} from '../obsidian/shadow-global-store.js';
+import {materializeNewShadowSlots} from '../obsidian/shadow-materialization.js';
 import {createShadowRuntime,projectShadowDay,guardLegacyShadowWrite} from '../obsidian/shadow-runtime.js';
 import {retrospectiveTotals} from '../obsidian/retrospective.js';
 import {registerSummary} from '../obsidian/daily-summary.js';
@@ -146,4 +147,38 @@ test('R011 recovery: a committed orphan still needs explicit confirmation',async
  await assert.rejects(runtime.recover(),/conferma esplicita/);
  assert.equal(await runtime.recover(pending),pending);
  assert.equal(totals(project(f,await runtime.readDay(date)).state).get('A.md').get('Studio'),600);
+});
+
+test('R011 materialization: extended row retains completed facts and produces real future timers in one transaction',async()=>{
+ const f=await fixture(),s=f.state.sessions[0];
+ Object.assign(s,{actualSeconds:1300.75,finished:true,paused:false});
+ const runtime=f.open(),completed=await runtime.complete({date,source:text,blockId,state:f.state,sessionId:s.id,seconds:1799,now});
+ const original=completed.body.groups[0].entries.map(e=>({record:e.record,session:e.session}));
+ const extension=text.replace('1h (30m)','2h (30m)');
+ f.setSource(extension);let next=2;
+ const p=await f.store.prepare({expectedHead:f.checkpoint().head,now,makeId:()=> 'cycle-'+(++next),materializeNew:true});
+ assert.equal(p.already,false);
+ const {head}=await f.store.resume(p.revision),day=(await f.store.read(head)).days[0],entries=day.body.groups[0].entries;
+ assert.equal(entries.length,4);
+ assert.deepEqual(entries.slice(0,2).map(e=>({record:e.record,session:e.session})),original);
+ assert.deepEqual(entries.map(e=>e.id),['cycle-1','cycle-2','cycle-3','cycle-4']);
+ assert.deepEqual(entries.slice(2).map(e=>[e.record.start,e.record.minutes]),[['10:00',30],['10:30',30]]);
+ for(const e of entries.slice(2)){
+  assert.equal(e.record.planned,true);assert.ok(!e.record.completed);assert.ok(!e.record.completedSeconds);
+  assert.equal(e.session.actualSeconds,0);assert.ok(!e.session.completed);
+ }
+ const restored=project(f,day,normalizeArchive({sessions:[],defaults:f.defaults}),extension).state;
+ assert.equal(restored.sessions.length,4);assert.equal(totals(restored).get('A.md').get('Studio'),1799);
+ assert.equal(restored.sessions[0].actualSeconds,1300.75);assert.equal(f.getSource(),extension);
+ assert.deepEqual(materializeNewShadowSlots({day,source:extension,defaults:f.defaults}),day);
+ assert.equal((await f.store.prepare({expectedHead:head,now,materializeNew:true})).already,true);
+});
+test('R011 materialization: invalid source, missing block identity or mixed legacy rows never stage a transaction',async()=>{
+ const f=await fixture(),head=f.checkpoint().head,before=[...f.adapter.files];
+ const extension=text.replace('1h (30m)','2h (30m)');
+ for(const source of [extension.replace('<!-- tempvs-block:'+blockId+' -->\n',''),extension+'\n+12:00 30m']){
+  f.setSource(source);let n=2;
+  await assert.rejects(f.store.prepare({expectedHead:head,now,makeId:()=> 'cycle-'+(++n),materializeNew:true}),/missing verified block identity|mixed or unmatched register/);
+  assert.deepEqual([...f.adapter.files],before);
+ }
 });
