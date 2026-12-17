@@ -55,6 +55,31 @@ function attributionFact(r,s,seconds){
  recordedShares({...r,...fields,completed:true,completedSeconds:seconds},seconds);
  return fields;
 }
+// Runtime observations may advance after the last confirmed archive snapshot.
+const observationFields=new Set(['actualSeconds','actualSource','noteWork','observedCycles','phaseSchedule','sequenceState','finished','paused']);
+const without=(x,keys)=>Object.fromEntries(Object.entries(x).filter(([k,v])=>!keys.has(k)&&v!==undefined));
+const recordPosition=new Set(['sourceRow','slotIndex']);
+export function sameShadowRecord(a,b){return !!a&&!!b&&stable(without(a,recordPosition))===stable(without(b,recordPosition));}
+export function sameShadowTimer(a,b){return !!a&&!!b&&stable(without(a,observationFields))===stable(without(b,observationFields));}
+export function captureShadowTimer(body,{groupId,sessionId,seconds,live,now}){
+ const entry=body.groups.find(g=>g.id===groupId)?.entries.find(e=>e.id===sessionId);
+ if(!entry?.record||!entry.session)fail('missing archived timer');
+ if(entry.record.completed)return body; // existing immutable fact is checked by proposal
+ if(!live||!sameShadowRecord(entry.record,live.record)||!sameShadowTimer(entry.session,live.session))fail('runtime binding differs from archive');
+ const s=live.session,b=entry.session;
+ const actual=s.actualSeconds??0,previous=b.actualSeconds??0;
+ if(!Number.isFinite(actual)||actual<previous||actual<0||s.paused)fail('invalid or regressed runtime observation');
+ if(b.finished&&!s.finished)fail('finished timer regressed');
+ if(!s.finished){
+  const end=+sessionBounds(s).end;
+  if(!(now instanceof Date)||!Number.isFinite(+now)||+now<end||actual<=0||seconds!==Math.round((end-+sessionBounds(s).start)/1000))fail('no explicit eligible timer completion');
+ }
+ const next=clone(body),target=next.groups.find(g=>g.id===groupId).entries.find(e=>e.id===sessionId);
+ // The runtime uses undefined optional fields; persistent JSON must be exact.
+ // No clock-derived credit; seconds are the caller's explicit completion event.
+ target.session=JSON.parse(JSON.stringify({...s,finished:true,paused:false}));
+ return next;
+}
 export function proposeShadowCompletion({body,source,defaults,groupId,sessionId,seconds}){
  if(body?.schema!==1||typeof source!=='string'||!Number.isSafeInteger(seconds)||seconds<0)fail('invalid completion request');
  const parsed=checkSource(source,body,defaults);
