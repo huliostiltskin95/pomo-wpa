@@ -1,4 +1,4 @@
-import {PILOT_PROFILE} from './pilot-profile.js';
+import {PILOT_PROFILE,DAILY_AUTHORITY} from './pilot-profile.js';
 import {registerSummary} from './daily-summary.js';
 import {taskTarget} from './task-syntax.js';
 import {materializeHeadings} from './heading-associations.js';
@@ -37,6 +37,9 @@ function newDailyPlanIds(plan, state) {
 }
 
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+// Beta.3 group and block markers have no authority. Remove only their exact
+// recognized forms inside a daily; never touch other Markdown or task metadata.
+const withoutShadowMarkers=source=>source.replace(/^\s*<!-- tempvs-block:[A-Za-z0-9-]{1,100} -->[ \t]*(?:\r?\n|$)/gm,'').replace(/ <!-- tempvs-group:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12} -->[ \t]*(?=\r?$)/gm,'');
 const plain=source=>source.split(/\r?\n/).filter(line=>!/^\s*<!-- tempvs-block:/.test(line)).map(line=>line.replace(/\s*<!-- tempvs-session:[^>]+-->\s*$/,'')).join('\n');
 // Restore row identities behind the editor, so the visible form stays ordinary text.
 export function restoreRowIds(original,edited){
@@ -470,7 +473,20 @@ export class DailyBlocks {
     const records=this.plugin.state.history.filter(r=>r.registerBlock===id),selected=new Map([...completed].filter(([key])=>records.some(r=>r.sessionId===key&&r.planned)));
     if(!selected.size)continue;
     const context=await this.context(binding.path);
-    if(context?.block.source!==binding.source)throw Error('La daily è cambiata; sincronizza prima di registrare.');
+    if(context?.block.source!==binding.source){
+     // The text wins, not a queued completion against obsolete text.
+     if(DAILY_AUTHORITY){this.schedule(binding.path);continue;}
+     throw Error('La daily è cambiata; sincronizza prima di registrare.');
+    }
+    const now=new Date();
+    if(DAILY_AUTHORITY&&[...selected].every(([key,seconds])=>{
+     const r=records.find(r=>r.sessionId===key),s=this.plugin.state.sessions.find(s=>s.id===key);
+     return r?.canonical&&s&&seconds===Math.round(r.minutes*60)&&+sessionBounds(s).end<=+now&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined;
+    })){
+     const plan=prepareDailyPlan({source:binding.source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),sourceAuthority:true,now});
+     await this.commit({...context,...plan,originalSource:binding.source,keepSource:true,preserveSource:true});
+     continue;
+    }
     const source=expandCompletedRows(binding,records,this.plugin.state.sessions,selected);
     const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,registerCompletions:[...selected]});
     if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante la registrazione.');
@@ -482,7 +498,7 @@ export class DailyBlocks {
  removeMissingBinding(id){
   const state=this.plugin.state;
   const removal={blockId:id,sessions:[],records:[],removeIds:state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)};
-  assertRegisterReplaySafe(state,removal);
+  if(!DAILY_AUTHORITY)assertRegisterReplaySafe(state,removal);
   applyRegister(state,removal);
   delete this.bindings[id];
  }
@@ -643,11 +659,12 @@ export class DailyBlocks {
   await this.syncEstimate(null,path);
   const blockId=this.bindingId(path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,path,context.date);
+  const authoritativeSource=DAILY_AUTHORITY?withoutShadowMarkers(context.block.source):context.block.source;
   const binding=this.bindings[blockId];
   if(!force&&!candidateGrammar&&!this.unreadDays?.has(path)&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
   let plan;
   try{
-   plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,state:this.plugin.state});
+   plan=prepareDailyPlan({source:authoritativeSource,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,sourceAuthority:DAILY_AUTHORITY,state:this.plugin.state});
   }catch(error){
    if(!binding){
     if(candidateGrammar)this.partialDays.delete(path);
@@ -659,7 +676,7 @@ export class DailyBlocks {
   }
   const headingWarnings=[];
   const resolved=await materializeHeadings(this,plan,context,message=>headingWarnings.push(message));
-  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,state:this.plugin.state});
+  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,sourceAuthority:DAILY_AUTHORITY,state:this.plugin.state});
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:resolved===context.block.source,preserveSource:true});
   if(headingWarnings.length)new Notice('TEMPVS: '+headingWarnings.join('\n'));
   this.errors.delete(path);
@@ -676,10 +693,11 @@ export class DailyBlocks {
   const context=await this.locate(child),id=this.bindingId(context.file.path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(id,context.file.path,context.date);
   if(edited!==undefined&&context.block.source!==child.source)throw Error('La nota è cambiata mentre modificavi le righe. Riapri il blocco prima di riprovare.');
-  const source=edited===undefined?context.block.source:restoreRowIds(context.block.source,edited);
+  const input=edited===undefined?context.block.source:restoreRowIds(context.block.source,edited);
+  const source=DAILY_AUTHORITY?withoutShadowMarkers(input):input;
   const date=explicitDay(source)||context.date;
   if(date!==context.date)throw Error('Per cambiare giorno usa una daily note diversa.');
-  const plan=prepareDailyPlan({source,date,blockId:id,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,state:this.plugin.state});
+  const plan=prepareDailyPlan({source,date,blockId:id,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,sourceAuthority:DAILY_AUTHORITY,state:this.plugin.state});
   return {...context,...plan,originalSource:context.block.source};
  }
  async writeSource(file,id,original,replacement,lineStart){
@@ -699,7 +717,7 @@ export class DailyBlocks {
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
-  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,candidateGrammar:prepared.candidateGrammar,state:this.plugin.state,id:()=>newIds.shift()||uid()});
+  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,candidateGrammar:prepared.candidateGrammar,dailyAuthority:prepared.dailyAuthority,sourceAuthority:prepared.sourceAuthority,now:prepared.authorityNow,state:this.plugin.state,id:()=>newIds.shift()||uid()});
   const body=prepared.keepSource||prepared.preserveSource||fresh.records?plain(prepared.source):serializeDailyPlan(fresh.sessions,prepared.date,prepared.source);
   const canonical=explicitDay(prepared.originalSource)&&!explicitDay(body)?'date: '+prepared.date+'\n'+body:body;
   const previousBinding=this.bindings[prepared.blockId];
@@ -715,7 +733,7 @@ export class DailyBlocks {
     if(archivePlanningKey(this.plugin.state)!==fresh.planningKey)throw Error('Le sessioni sono cambiate durante il salvataggio. Prepara nuovamente le modifiche.');
     await this.plugin.change(()=>{
      const available=newDailyPlanIds(fresh, this.plugin.state);
-     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,candidateGrammar:prepared.candidateGrammar,state:this.plugin.state,id:()=>available.shift()||uid()});
+     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,candidateGrammar:prepared.candidateGrammar,dailyAuthority:prepared.dailyAuthority,sourceAuthority:prepared.sourceAuthority,now:prepared.authorityNow,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
      const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
