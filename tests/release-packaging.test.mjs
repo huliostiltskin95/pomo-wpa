@@ -12,13 +12,10 @@ test("plugin manifests and BRAT version index share same identity and current ve
   assert.equal(a.minAppVersion,b.minAppVersion);
   assert.equal(v[a.version],a.minAppVersion);
 });
-test("PWA packaging includes offline shell but excludes plugin and private build files",()=>{
-  execFileSync(process.execPath,["scripts/build-pwa.mjs"],{stdio:"pipe"});
-  const base="dist/pwa/";
-  for(const p of ["index.html","simple.js","sw.js","core/tempo-core.js","core/tempo-dropbox.js","core/tempo-archive-store.js"])
-    assert.ok(existsSync(base+p),p+" missing");
-  for(const p of ["obsidian","tests","scripts",".github","manifest.json","package.json","docs"])
-    assert.equal(existsSync(base+p),false,p+" must not be deployed");
+test("retired web entry points and PWA build are absent",()=>{
+  for(const name of ["index.html","sw.js","manifest.webmanifest","scripts/build-pwa.mjs","core/tempo-dropbox.js"])
+    assert.equal(existsSync(name),false,name+" must not remain in the active source tree");
+  assert.equal(read("package.json").scripts["build:pwa"],undefined);
 });
 
 test("every Obsidian build entry point preserves source and packages the current plugin",()=>{

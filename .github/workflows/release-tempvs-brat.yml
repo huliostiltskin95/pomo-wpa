@@ -1,117 +1,20 @@
 name: Publish TEMPVS for Obsidian
 on:
-  push:
-    branches: ['release-candidate/tempvs-1.3.0', 'obsidian-release/**']
   workflow_dispatch:
+    inputs:
+      version:
+        description: Explicitly approved new stable version
+        required: true
+        type: string
 permissions:
   contents: read
-concurrency:
-  group: tempvs-obsidian-release-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
-  ordinary-regression:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: aa38384a46fd198d1752a2747d870e3fee306cb9
-          path: .baseline-1.2.0
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-package-lock
-      - run: npm test
-      - run: npm run typecheck
-      - name: Historical regression bundle and staged PWA (no deploy)
-        env:
-          TEMPVS_HISTORICAL_BUILD: '1'
-        run: npm run build:all
-      - run: node --test --test-timeout=20000 tests/obsidian-runtime.smoke.mjs
-      - name: Actual baseline and candidate writers
-        env:
-          TEMPVS_BASELINE_ROOT: .baseline-1.2.0
-          TZ: Europe/Rome
-        run: |
-          test "$(git -C .baseline-1.2.0 rev-parse HEAD)" = aa38384a46fd198d1752a2747d870e3fee306cb9
-          node --test tests/parser-writer-interop.mjs
-      - run: npm install --no-save --no-package-lock playwright@1.56.1
-      - run: npx playwright install --with-deps chromium
-      - run: node tests/obsidian-ui.e2e.mjs
-      - run: node tests/immersive-break.e2e.mjs
-      - name: Serve staged PWA (no deploy)
-        run: |
-          nohup python3 -m http.server 8123 --bind 127.0.0.1 --directory dist/pwa >/tmp/tempvs-http.log 2>&1 &
-          sleep 2
-      - run: node tests/simple.e2e.mjs
-  stable:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm install --no-package-lock
-      - name: Build exact stable production profile
-        run: npm run build:obsidian
-      - name: Verify identical JavaScript and CSS with the promoted pilot profile
-        run: |
-          cp obsidian/dist/main.js /tmp/stable-main.js
-          cp obsidian/dist/styles.css /tmp/stable-styles.css
-          node obsidian/build.mjs --pilot
-          cmp /tmp/stable-main.js obsidian/dist/main.js
-          cmp /tmp/stable-styles.css obsidian/dist/styles.css
-          npm run build:obsidian
-          cmp /tmp/stable-main.js obsidian/dist/main.js
-      - name: Verify stable profile in actual bundle including R008 and exact writers
-        env:
-          TEMPVS_PILOT_TEST: '1'
-          TZ: Europe/Rome
-        run: node --test --test-timeout=20000 --test-name-pattern='pilot (opens|activates)|R008 pilot:|manual task scheduling|Q07 abbreviated|Q08 candidate partial|Q08 exact manual|Q08 one-second|Q09 exact|Q09 split|Q10 historical' tests/obsidian-runtime.smoke.mjs
-      - run: npm install --no-save --no-package-lock playwright@1.56.1
-      - run: npx playwright install --with-deps chromium
-      - name: Stable profile UI
-        env:
-          TEMPVS_PILOT_TEST: '1'
-        run: node tests/obsidian-ui.e2e.mjs
-      - name: Validate stable manifest and assets
-        id: version
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          import assert from 'node:assert/strict';
-          const read=p=>JSON.parse(fs.readFileSync(p,'utf8'));
-          const root=read('manifest.json'), plugin=read('obsidian/manifest.json'), dist=read('obsidian/dist/manifest.json');
-          assert.deepEqual(root,plugin);assert.deepEqual(dist,plugin);
-          assert.equal(plugin.id,'tempo-pomodoro');assert.equal(plugin.isDesktopOnly,false);
-          assert.match(plugin.version,/^\d+\.\d+\.\d+$/);
-          assert.equal(read('package.json').version,plugin.version);
-          assert.equal(read('versions.json')[plugin.version],plugin.minAppVersion);
-          assert.ok(['release-candidate/tempvs-'+plugin.version,'obsidian-release/'+plugin.version].includes(process.env.GITHUB_REF_NAME));
-          for(const f of ['main.js','manifest.json','styles.css'])assert.ok(fs.statSync('obsidian/dist/'+f).size>0);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+plugin.version+'\n');
-          NODE
-          sha256sum obsidian/dist/main.js obsidian/dist/manifest.json obsidian/dist/styles.css
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tempvs-stable-plugin
-          path: |
-            obsidian/dist/main.js
-            obsidian/dist/manifest.json
-            obsidian/dist/styles.css
-          if-no-files-found: error
-  publish-plugin:
-    if: startsWith(github.ref, 'refs/heads/obsidian-release/')
-    needs: [ordinary-regression, stable]
+  verify:
+    if: github.ref_name == format('obsidian-release/{0}', inputs.version)
+    uses: ./.github/workflows/verify-obsidian.yml
+  publish:
+    needs: verify
+    if: needs.verify.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -121,16 +24,18 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: tempvs-stable-plugin
+          name: tempvs-obsidian-verified
           path: release
-      - name: Publish only validated stable BRAT assets
+      - name: Publish explicitly authorized BRAT release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.stable.outputs.version }}
+          VERSION: ${{ inputs.version }}
         run: |
+          test "$GITHUB_REF_NAME" = "obsidian-release/$VERSION"
+          test "$(node -p "require('./manifest.json').version")" = "$VERSION"
+          test "$(node -p "require('./release/manifest.json').version")" = "$VERSION"
           if gh release view "$VERSION" >/dev/null 2>&1; then
-            echo "Release $VERSION exists; refusing to overwrite."
+            echo "Release already exists; refusing to overwrite."
             exit 1
           fi
-          gh release create "$VERSION" release/main.js release/manifest.json release/styles.css \
-            --target "$GITHUB_SHA" --latest --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
+          gh release create "$VERSION" release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --latest --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
