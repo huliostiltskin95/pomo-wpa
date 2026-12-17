@@ -38,6 +38,9 @@ export class ParserGuide extends Modal {
    root.createEl('p',{text:'L’archivio sperimentale beta.3 non viene più utilizzato. Non riattivarlo: le vecchie cartelle e i backup rimangono intatti. I marker R011 eventualmente presenti vengono rimossi dal solo blocco TEMPVS dopo una lettura valida.'});
    root.createEl('p',{text:'Le attribuzioni avanzate di task e le precisioni storiche continuano a usare i relativi metadati compatibili. Il focus misurato è distinto dal lordo dedotto dalla daily.'});
   }
+  root.createEl('h3',{text:'Timer continui · indipendenti dalle sessioni'});
+  root.createEl('pre').createEl('code',{text:'~20:00 16h Digiuno'});
+  root.createEl('p',{text:'Orario di inizio nella data della daily, durata in d/h/m ed etichetta libera. Puoi usare 1d2h30m o 90m; limite tecnico 365 giorni. Non occupano budget o aree, non creano pomodori e possono sovrapporsi a qualsiasi attività. La fine si calcola sulla durata realmente trascorsa, anche durante il cambio dell’ora legale. Modifica o cancella la riga per aggiornare il timer. Nessun allarme automatico.'});
   section('Precisione · aggiornamento coordinato necessario',dailyGuideExamples.filter(e=>e.coordinated));
   section('Forme secondarie e stime nelle note',secondary.map(([title,source,effect])=>({title,source,effect})));
   root.createEl('p',{text:'Non riscrivere automaticamente le vecchie daily. Riordina o alterna le sessioni per area soltanto con i comandi espliciti.'});
