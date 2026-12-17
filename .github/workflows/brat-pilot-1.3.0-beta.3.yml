@@ -1,0 +1,108 @@
+name: TEMPVS BRAT pilot 1.3.0-beta.3
+on:
+  push:
+    branches: ['brat-pilot/1.3.0-beta.3']
+permissions:
+  contents: read
+concurrency:
+  group: tempvs-brat-pilot-1-3-0-beta-3
+  cancel-in-progress: false
+jobs:
+  ordinary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: aa38384a46fd198d1752a2747d870e3fee306cb9
+          path: .baseline-1.2.0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build:all
+      - run: node --test --test-timeout=20000 tests/obsidian-runtime.smoke.mjs
+      - name: Replay D009 actual baseline and candidate writers
+        env:
+          TEMPVS_BASELINE_ROOT: .baseline-1.2.0
+          TZ: Europe/Rome
+        run: |
+          test "$(git -C .baseline-1.2.0 rev-parse HEAD)" = aa38384a46fd198d1752a2747d870e3fee306cb9
+          node --test tests/parser-writer-interop.mjs
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/obsidian-ui.e2e.mjs
+      - run: node tests/immersive-break.e2e.mjs
+      - name: Serve staged PWA (no deploy)
+        run: |
+          nohup python3 -m http.server 8123 --bind 127.0.0.1 --directory dist/pwa >/tmp/tempvs-http.log 2>&1 &
+          sleep 2
+      - run: node tests/simple.e2e.mjs
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: node obsidian/build.mjs --pilot
+      - name: Test actual pilot bundle and ordinary vault upgrade
+        env:
+          TEMPVS_PILOT_TEST: '1'
+        run: node --test --test-timeout=20000 --test-name-pattern='pilot (opens|activates)' tests/obsidian-runtime.smoke.mjs
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Test pilot ordinary UI entry points in browser shim
+        env:
+          TEMPVS_PILOT_TEST: '1'
+        run: node tests/obsidian-ui.e2e.mjs
+      - name: Validate BRAT package
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const manifest=JSON.parse(fs.readFileSync('obsidian/dist/manifest.json','utf8'));
+          if(manifest.version!=='1.3.0-beta.3'||manifest.id!=='tempo-pomodoro'||manifest.isDesktopOnly!==false)throw Error('Pilot manifest mismatch');
+          for(const f of ['main.js','manifest.json','styles.css'])if(!fs.statSync('obsidian/dist/'+f).size)throw Error('Missing asset '+f);
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tempvs-brat-pilot-1.3.0-beta.3
+          path: |
+            obsidian/dist/main.js
+            obsidian/dist/manifest.json
+            obsidian/dist/styles.css
+          if-no-files-found: error
+  publish-prerelease:
+    if: github.ref == 'refs/heads/brat-pilot/1.3.0-beta.3'
+    needs: [ordinary, pilot]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tempvs-brat-pilot-1.3.0-beta.3
+          path: release
+      - name: Publish only the validated pilot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view 1.3.0-beta.3 >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing prerelease.'
+            exit 1
+          fi
+          gh release create 1.3.0-beta.3 release/main.js release/manifest.json release/styles.css \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'TEMPVS 1.3.0-beta.3 — collaudo archivio R011 ed editor R010' \
+            --notes 'Prerelease BRAT per il vault personale. R011 disattivato per impostazione predefinita. Dopo un backup completo, aggiorna tutti i lettori a beta.3, chiudi TEMPVS sugli altri dispositivi e attiva esplicitamente una sola daily canonica con sessioni future non avviate. Backup integrale della daily prima dei marker e delle modifiche R010. Editor limitato alle estensioni che preservano i cicli esistenti. Recupero esplicito dello stato; non ancora multi-dispositivo, nessuna migrazione automatica. Le capacità reali del filesystem mobile vanno collaudate. Per tornare alla beta.2 occorre prima ripristinare la daily compatibile, conservando una copia dei consuntivi R011. Nessun deploy PWA; build riproducibile con node obsidian/build.mjs --pilot.'
