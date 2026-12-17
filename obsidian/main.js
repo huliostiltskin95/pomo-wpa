@@ -1077,7 +1077,7 @@ export default class TempvsPlugin extends Plugin {
     const until=pending?Math.min(now,+sessionBounds(pending).end):now;
     for (const s of this.state.sessions) {
       if(pending&&s.id!==pending.id&&+sessionBounds(s).start>=+sessionBounds(pending).end)continue;
-      if(s.continuous&&skipCompletedSequence(s,m=>this.taskDone(m)))this.dirty=true;
+      if(s.continuous&&!s.finished&&+sessionBounds(s).start<until&&+sessionBounds(s).end>this.lastTick&&skipCompletedSequence(s,m=>this.taskDone(m)))this.dirty=true;
       const elapsed = observeCycleWork(s, this.lastTick, until, hidden?0:this.eink ? Infinity : 15000,m=>this.taskDone(m));
       if(s.continuous&&!s.paused&&!s.finished&&+sessionBounds(s).start<until&&+sessionBounds(s).end>this.lastTick)this.dirty=true;
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
@@ -1123,7 +1123,7 @@ export default class TempvsPlugin extends Plugin {
       const flags=this.timerFlags[this.timerKey(s)];
       if(flags && flags.until>Date.now()){
         Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:Math.max(s.actualSeconds||0,flags.actualSeconds||0),phaseSchedule:flags.phaseSchedule,sequenceState:flags.sequenceState,observedCycles:flags.observedCycles});
-        if(s.continuous&&Number.isFinite(flags.observedAt))observeCycleWork(s,flags.observedAt,Date.now(),0,m=>this.taskDone(m));
+        if(s.continuous&&Number.isFinite(flags.observedAt))observeCycleWork(s,flags.observedAt,this.lastTick,0,m=>this.taskDone(m));
       }
     }
   }

@@ -1299,3 +1299,21 @@ test('R008 pilot: timer-only daily and edits coexist with canonical work, with n
   await p.onunload();
  }
 });
+
+// Actual bundled writer, not a pure preview: extend focus before the break and
+// shift the next canonical slot while preserving live observations.
+test('elastic task timer commits an extension and cascade in the actual daily writer',async()=>{
+ const {p,vault,live}=await sequenceSplitFixture('09:49:58');
+ vault.edit(vault.text().replace('\n```','\n+10:00 30m (30m)\n```'));
+ await p.daily.syncFile(vault.file.path);
+ const s=p.state.sessions.find(s=>s.id===live.id),next=p.state.sessions.find(s=>s.start==='10:00');
+ assert.ok(next);assert.equal(p.taskClock(s,{kind:'work',remaining:2}),'08:20');
+ const snapshot=JSON.parse(JSON.stringify(s.sequenceState));
+ p.maybeExtend(s,+new Date('2099-11-06T09:49:58'));assert.ok(p.elasticWrite);
+ await p.elasticWrite;
+ const extended=p.state.sessions.find(s=>s.id===s.id&&s.id===live.id),shifted=p.state.sessions.find(s=>s.id===next.id);
+ assert.equal(extended.end,'10:01');assert.equal(shifted.start,'10:01');assert.equal(shifted.end,'10:31');
+ assert.equal(extended.actualSeconds,700);assert.deepEqual(JSON.parse(JSON.stringify(extended.sequenceState)),snapshot);
+ assert.match(vault.text(),/\+09:00 1h1m/);assert.match(vault.text(),/\+10:01 30m/);
+ await p.onunload();
+});
