@@ -18,7 +18,7 @@ export async function buildPlugin({watch=false,pilot=false}={}) {
         if(pilot){
           const path=resolve(source,'dist/manifest.json');
           const manifest=JSON.parse(await readFile(path,'utf8'));
-          manifest.version='1.3.0-beta.4';
+          manifest.version='1.3.0-beta.5';
           await writeFile(path,JSON.stringify(manifest,null,2)+'\n');
         }
       });
