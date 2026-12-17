@@ -1313,3 +1313,27 @@ test('R011 bundled Obsidian: injected reader and real completion queue keep aggr
  assert.equal(vault.text(),before);
  await p.onunload();
 });
+
+test('R011 bundled Obsidian: manual aggregate extension synchronizes new timers without rewriting source or prior facts',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,r011Text);
+ await p.onload();const f=await r011RuntimeFixture(p,vault);p.daily.shadowRuntime=f.runtime;
+ await p.daily.syncFile(vault.file.path);
+ const s=p.state.sessions[0],other=p.state.sessions[1];
+ Object.assign(s,{finished:true,paused:false,actualSeconds:1300.75,actualSource:'timer'});
+ await p.queueCompleted(new Map([[s.id,1799]]));
+ const live=p.state.sessions.find(x=>x.id===other.id);live.actualSeconds=120;
+ const changed=vault.text().replace('1h (30m)','2h (30m)');vault.edit(changed);
+ await p.daily.syncFile(vault.file.path,{force:true});
+ assert.equal(vault.text(),changed);assert.equal(p.state.sessions.length,4);
+ assert.equal(p.state.sessions.find(x=>x.id===s.id).actualSeconds,1300.75);
+ assert.equal(p.state.sessions.find(x=>x.id===other.id).actualSeconds,120);
+ assert.equal(p.state.history.find(x=>x.sessionId===s.id).completedSeconds,1799);
+ assert.equal(p.state.history.filter(x=>x.completed).length,1);
+ const ids=p.state.sessions.map(x=>x.id);
+ await p.daily.syncFile(vault.file.path,{force:true});assert.deepEqual(p.state.sessions.map(x=>x.id),ids);
+ vault.edit(changed.replace('2h (30m)','30m (30m)'));
+ await assert.rejects(p.daily.syncFile(vault.file.path,{force:true}),/non append-only/);
+ assert.deepEqual(p.state.sessions.map(x=>x.id),ids);
+ assert.equal(p.state.history.filter(x=>x.completed).length,1);
+ vault.edit(changed);await p.daily.syncFile(vault.file.path,{force:true});await p.onunload();
+});
