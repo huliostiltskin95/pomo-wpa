@@ -48,7 +48,7 @@ export function parseRegister(source,areas){
  });
 }
 
-export function registerPlan({source,date,blockId,state,id,planningKey,candidateGrammar=false}){
+export function registerPlan({source,date,blockId,state,id,planningKey,candidateGrammar=false,dailyAuthority=false,sourceAuthority=false,now=new Date()}){
  const areas=state.defaults.simple.areas;
  const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults,{candidate:candidateGrammar}):{slots:parseRegister(source,areas),budgets:[]};
  let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
@@ -61,13 +61,27 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   marked.set(slot,key);reserved.add(key);
  }
  const previous=state.history.filter(h=>h.registerBlock===blockId);
- for(const [index,slot] of slots.entries()){
+ for(const [index,rawSlot] of slots.entries()){
+  let slot=rawSlot;
   const day=new Date(date+'T12:00:00');day.setDate(day.getDate()+(slot.dayOffset||0));
   const start=slot.start?new Date(+dateTime(localDateString(day),slot.start)+(slot.offset||0)*1000):null;
   const dayText=localDateString(start||day),startTime=start&&preciseClock(start);
+  // A plain elapsed timed row is itself the gross credit, even if Obsidian
+  // was closed. Explicit done= remains the user's optional precise correction.
+  // Task/cycle attribution with an explicit observed-work contract retains
+  // its legacy finalization path; never fabricate measured focus.
+  const elapsedFromDaily=Boolean(dailyAuthority&&slot.canonical&&slot.planned&&start&&
+   +start+Math.round(slot.minutes*60000)<=+now&&!slot.continuous&&slot.actualWorkSeconds===undefined&&slot.cycleAttributions===undefined);
+  if(elapsedFromDaily)slot={...slot,planned:false,completed:true,completedSeconds:Math.round(slot.minutes*60)};
   const exact=s=>s.date===dayText&&+sessionBounds(s).start===+start&&s.areaId===slot.areaId&&
    (sessionBounds(s).end-sessionBounds(s).start)===Math.round(slot.minutes*60000);
-  const match=slot.start&&state.sessions.find(s=>!s.manualSuperseded&&!s.dailyRetired&&!claimed.has(s.id)&&!reserved.has(s.id)&&
+  const semantic=h=>h&&h.areaId===slot.areaId&&h.date===dayText&&h.start===startTime&&h.minutes===slot.minutes&&
+   JSON.stringify(h.linkedNotes||[])===JSON.stringify(slot.linkedNotes||[])&&JSON.stringify(h.members||null)===JSON.stringify(slot.members||null)&&
+   Boolean(h.locked)===Boolean(slot.locked)&&Boolean(h.continuous)===Boolean(slot.continuous)&&
+   (h.pauseMode??null)===(slot.pauseMode??null)&&JSON.stringify(h.cycleAttributions??null)===JSON.stringify(slot.cycleAttributions??null)&&
+   (h.cycleMinutes??null)===(slot.singleCycle?slot.minutes:slot.cycleMinutes??null)&&
+   (h.focusMinutes??null)===(slot.focusMinutes??null)&&(h.customBreakMinutes??null)===(slot.customBreakMinutes??null);
+  const match=slot.start&&state.sessions.find(s=>(!sourceAuthority||semantic(previous.find(h=>h.sessionId===s.id)))&&!s.manualSuperseded&&!s.dailyRetired&&!claimed.has(s.id)&&!reserved.has(s.id)&&
    (!s.noteBlockId||s.noteBlockId===blockId)&&exact(s));
   const sameNote=h=>h.area===slot.area&&(h.linkedNotes?.[0]?.path||'')===(slot.linkedNotes?.[0]?.path||'');
   // During insertion, a neighboring row can have the same area and note.
@@ -76,7 +90,8 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   const old=slot.planned?
    previous.find(h=>h.slotIndex===index&&available(h))||previous.find(available):
    previous.find(h=>h.slotIndex===index&&!h.planned);
-  const sessionId=marked.get(slot)||match?.id||(old&&!reserved.has(old.sessionId)&&!claimed.has(old.sessionId)?old.sessionId:id());
+  const unchanged=sourceAuthority?previous.find(h=>!claimed.has(h.sessionId)&&!reserved.has(h.sessionId)&&semantic(h)):old;
+  const sessionId=marked.get(rawSlot)||match?.id||(unchanged&&!reserved.has(unchanged.sessionId)&&!claimed.has(unchanged.sessionId)?unchanged.sessionId:id());
   claimed.add(sessionId);
   const record={sessionId,registerBlock:blockId,noteBlockId:blockId,slotIndex:index,date:dayText,registerDay:date,sourceRow:slot.sourceRow,
    title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
@@ -84,6 +99,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   if(slot.singleCycle)record.cycleMinutes=slot.minutes;
   if(slot.canonical)record.canonical=true;
   if(slot.completed)Object.assign(record,{completed:true,completedSeconds:slot.completedSeconds,end:start?preciseClock(new Date(+start+slot.completedSeconds*1000)):null});
+  if(elapsedFromDaily)Object.assign(record,{elapsedFromDaily:true,measured:false});
   if(slot.members)Object.assign(record,{members:slot.members,locked:slot.locked,...(slot.continuous?{continuous:true}:{}),...(slot.pauseMode?{pauseMode:slot.pauseMode}:{}),...(slot.actualWorkSeconds!==undefined?{actualWorkSeconds:slot.actualWorkSeconds}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{})});
   if(slot.cycleAttributions!==undefined)validateCycles(slot.cycleAttributions,slot.completed?slot.completedSeconds:Math.round(slot.minutes*60));
   if((slot.continuous||slot.actualWorkSeconds!==undefined)&&!slot.completed)validateSequence(slot,Math.round(slot.minutes*60),state.defaults);
@@ -103,7 +119,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
     {workMinutes:slot.focusMinutes??state.defaults.workMinutes,breakEnabled:state.defaults.breakEnabled,
      ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})}):null;
    sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime.slice(0,5),end:preciseClock(end).slice(0,5),
-    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {}),...(slot.continuous?{continuous:true}:{}),...(pausePolicy(slot)===false?{breakEnabled:false,customBreakMinutes:undefined}:pausePolicy(slot)===true?{breakEnabled:true,...(slot.customBreakMinutes===0?{customBreakMinutes:undefined}:{})}: {})});
+    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {}),...(elapsedFromDaily?{elapsedFromDaily:true}:{}),...(slot.continuous?{continuous:true}:{}),...(pausePolicy(slot)===false?{breakEnabled:false,customBreakMinutes:undefined}:pausePolicy(slot)===true?{breakEnabled:true,...(slot.customBreakMinutes===0?{customBreakMinutes:undefined}:{})}: {})});
   }
  }
  const other=state.sessions.filter(s=>!claimed.has(s.id)&&s.noteBlockId!==blockId&&!s.dailyRetired&&!s.manualSuperseded);
@@ -120,7 +136,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
  const acceptedIds=new Set(accepted.map(s=>s.id));
  sessions=sessions.filter(s=>acceptedIds.has(s.id));
  const removeIds=state.sessions.filter(s=>s.noteBlockId===blockId&&!sessions.some(t=>t.id===s.id)).map(s=>s.id);
- return {source,date,blockId,planningKey,sessions,records,budgets,warnings,removeIds,retainedIds:[],unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
+ return {source,date,blockId,planningKey,sessions,records,budgets,warnings,removeIds,retainedIds:[],sourceAuthority,dailyAuthority,unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
 }
 
 export function applyRegister(state,plan,preserved=new Set()){
