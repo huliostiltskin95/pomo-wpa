@@ -1240,6 +1240,8 @@ test('pilot opens an existing ordinary vault on desktop and mobile', {skip:proce
   await p.onload();
   await p.daily.syncFile(vault.file.path);
   assert.equal(p.taskSync.candidateTaskGrammar,true);
+  assert.equal(p.daily.shadowRuntime,null);
+  for(const id of ['r011-activate','r010-edit','r011-status'])assert.ok(p.commands.some(c=>c.id===id),'missing pilot command '+id);
   assert.equal(p.calendar.since,'2026-01-01');
   assert.equal(p.compact,true);
   assert.equal(p.state.history.length,2);
