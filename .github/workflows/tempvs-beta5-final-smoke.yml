@@ -1,4 +1,4 @@
-name: TEMPVS beta.5 final R008 smoke (no publish)
+name: TEMPVS beta.5 final advanced writer smoke (no publish)
 on:
   push:
     branches: ['test/tempvs-beta5-final-smoke']
@@ -19,8 +19,8 @@ jobs:
           node-version: '22'
       - run: npm install --no-package-lock
       - run: node obsidian/build.mjs --pilot
-      - name: Execute excluded R008 smoke against exact beta.5 sources
+      - name: Verify advanced tasks and precise writers against exact beta.5 sources
         env:
           TEMPVS_PILOT_TEST: '1'
           TZ: Europe/Rome
-        run: node --test --test-timeout=20000 --test-name-pattern='R008 pilot:' tests/obsidian-runtime.smoke.mjs
+        run: node --test --test-timeout=20000 --test-name-pattern='manual task scheduling|Q07 abbreviated|Q08 candidate partial|Q08 exact manual|Q08 one-second|Q09 exact|Q09 split|Q10 historical' tests/obsidian-runtime.smoke.mjs
