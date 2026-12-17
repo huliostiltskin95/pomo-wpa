@@ -487,8 +487,8 @@ export class DailyBlocks {
      await this.commit({...context,...plan,originalSource:binding.source,keepSource:true,preserveSource:true});
      continue;
     }
-    const source=expandCompletedRows(binding,records,this.plugin.state.sessions,selected);
-    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,registerCompletions:[...selected]});
+    const source=expandCompletedRows(binding,records,this.plugin.state.sessions,selected,{dailyAuthority:DAILY_AUTHORITY});
+    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,registerCompletions:[...selected],sourceAuthority:DAILY_AUTHORITY,now});
     if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante la registrazione.');
     await this.commit({...context,...plan,originalSource:binding.source,preserveSource:true});
    }
