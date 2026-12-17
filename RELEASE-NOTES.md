@@ -1,8 +1,10 @@
-## TEMPVS 1.3.2-beta.1 — Agenda per task e ricorrenze
+## TEMPVS 1.3.2-beta.2 — Timer individuale e sessioni elastiche
 
-- Nel pannello giornaliero le task aperte sostituiscono la riga generica della sessione: orari individuali nell’ordine delle quote già assegnate, con le pause rispettate nelle sequenze di lavoro. I controlli della sessione rimangono accessibili.
-- Completamento manuale tramite checkbox e API ufficiale di Obsidian Tasks. La ricorrenza successiva conserva stima e regola di ripetizione, ma non eredita il riferimento TEMPVS, i suoi orari o il suo marcatore di pianificazione. La daily e il consuntivo rimangono invariati.
-- Quando non restano task aperte, riappare la sessione ordinaria. Nessun arresto del timer o completamento implicito. Nessuna nuova grammatica o migrazione.
-- Richiede Obsidian Tasks attivo e compatibile con apiV1.executeToggleTaskDoneCommand; una transizione di stato non riconosciuta viene rifiutata senza salvare. I riferimenti storici rimangono consultabili nel dettaglio.
+- Mantiene le novità della beta.1: agenda per task, checkbox Tasks e nuova occorrenza senza associazione temporanea ereditata.
+- Nelle sequenze continue il quadrante mostra il countdown della task corrente. Scadenza e Skip fanno avanzare senza completare; Completa delega a Obsidian Tasks e avanza; il completamento tardivo di una task precedente non salta quella corrente. Continua task mantiene volontariamente la task oltre la stima e mostra il tempo eccedente. Rimane il timer della sessione quando la sequenza termina.
+- Il countdown distingue tempo trascorso da focus osservato: un intervallo non osservato non crea crediti di lavoro. Le pause automatiche previste rimangono in vigore.
+- Estensione automatica nelle sequenze canoniche compatibili, prima della fine della fase di lavoro: riserva incrementale di 60 secondi, scrittura protetta della daily e posticipo delle sole sessioni future che si sovrappongono nella stessa daily. Gli intervalli liberi assorbono il ritardo. Stime, ordine e associazioni invariati; nessuna modifica a Google Calendar, sovrapposizioni orarie segnalate.
+- Limiti della prova: l'estensione non attraversa altre daily né sposta righe bloccate, storiche, non canoniche o fasce già divise/attribuite; in tali casi mostra un errore invece di riscriverle. Le sessioni ordinarie non continue conservano il motore precedente. La riserva di un minuto può precedere di pochi secondi lo sforamento effettivo e rimanere come tempo libero finale. Nessuna estensione garantita a plugin chiuso.
+- Nessuna nuova grammatica, migrazione o archivio; il completamento rimane esplicito. Obsidian Tasks attivo e compatibile necessario per Completa.
 
-**Prerelease BRAT per il collaudo personale.** La stabile 1.3.1 resta invariata. Provare una sessione singola, più task in una sessione, una ricorrenza e la riapertura del vault; controllare che le ore e i consuntivi non cambino. Backup consigliato.
+**Prerelease BRAT per il collaudo personale.** Stabile 1.3.1 invariata. Backup prima dell'uso su una daily reale; verificare Skip, completamento anticipato/tardivo, sforamento con e senza pausa, consuntivi, riprogrammazione, riapertura, e-ink e sincronizzazione. Non è un'autorizzazione alla pubblicazione stabile.
