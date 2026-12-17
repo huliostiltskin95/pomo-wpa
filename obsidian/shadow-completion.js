@@ -1,11 +1,15 @@
 // R011 isolated completion experiment. Never writes the daily or runtime state.
 // A trusted caller supplies the exact source, parser configuration and head.
-// Only ordinary finished, individually bound cycles are supported here.
+// Finished individually bound cycles, including existing task/sequence/cycle attribution.
+// Derived credit comes from the established writer and is never inferred from elapsed time.
 import {inspectGroupRows} from './group-identity.js';
 import {registerPlan} from './daily-register.js';
 import {expandCompletedRows} from './retrospective.js';
 import {shadowDayStore} from './shadow-day-store.js';
 import {sessionBounds} from '../core/tempo-core.js';
+import {recordedShares} from './shared-sessions.js';
+import {finalizeCycles} from './cycle-attribution.js';
+import {sequenceSnapshot} from './task-sequence.js';
 
 const fail=m=>{throw Error('R011 completion: '+m);};
 const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -22,6 +26,35 @@ function checkSource(source,body,defaults){
  }
  return parsed;
 }
+// An archive entry must bind the same assignment snapshot as its timer.
+// If the live state has changed since the record was captured, do not guess.
+function checkAttribution(r,s){
+ for(const k of ['members','cycleAttributions','linkedNotes'])
+  if(stable(r[k])!==stable(s[k]))fail('record/timer attribution differs: '+k);
+ for(const k of ['continuous','locked'])
+  if(Boolean(r[k])!==Boolean(s[k]))fail('record/timer attribution differs: '+k);
+ if(s.sequenceState!==undefined&&!r.continuous)fail('unexpected sequence state');
+ if((r.continuous||r.actualWorkSeconds!==undefined||r.pauseMode!==undefined)&&r.members===undefined&&r.cycleAttributions===undefined&&!r.locked)fail('unrepresentable attribution metadata');
+}
+function attributionFact(r,s,seconds){
+ const carries=r.members!==undefined||r.locked||r.cycleAttributions!==undefined;
+ if(!carries)return {};
+ let members=clone(r.members||[]),work=r.actualWorkSeconds,cycles;
+ if(r.cycleAttributions!==undefined){
+  const final=finalizeCycles(r,s,seconds);
+  work=final.work;cycles=final.cycles;
+ }else if(r.continuous&&work===undefined){
+  work=Math.min(seconds,Math.max(0,Math.floor(s.actualSeconds||0)));
+  members=sequenceSnapshot(s,members,work);
+ }
+ const fields={members,locked:Boolean(r.locked),...(r.continuous?{continuous:true}:{}),
+  ...(r.pauseMode?{pauseMode:r.pauseMode}:{}),...(work!==undefined?{actualWorkSeconds:work}:{}),
+  ...(cycles!==undefined?{cycleAttributions:cycles}:{})};
+ // Check explicit/automatic task shares and observed residual with the same
+ // integer accounting function as the existing retrospective reader.
+ recordedShares({...r,...fields,completed:true,completedSeconds:seconds},seconds);
+ return fields;
+}
 export function proposeShadowCompletion({body,source,defaults,groupId,sessionId,seconds}){
  if(body?.schema!==1||typeof source!=='string'||!Number.isSafeInteger(seconds)||seconds<0)fail('invalid completion request');
  const parsed=checkSource(source,body,defaults);
@@ -33,8 +66,8 @@ export function proposeShadowCompletion({body,source,defaults,groupId,sessionId,
   return {body:clone(body),already:true};
  }
  if(!r.planned||r.conflict||!s.finished||s.paused||s.completed||s.dailyRetired||s.manualSuperseded||seconds>Math.round(r.minutes*60))fail('session is not an eligible finished timer');
- // Complex attribution needs an explicit representation and parity tests.
- if(r.members!==undefined||r.cycleAttributions!==undefined||r.actualWorkSeconds!==undefined||r.locked||r.continuous||s.members!==undefined||s.cycleAttributions!==undefined||s.continuous||s.sequenceState!==undefined||s.locked)fail('complex attribution requires separate completion path');
+ checkAttribution(r,s);
+ const attribution=attributionFact(r,s,seconds);
  const row=parsed.rows.find(x=>x.id===groupId);
  const selected=row.slots[g.entries.indexOf(e)];
  if(!selected.start||r.areaId!==selected.areaId||r.minutes!==selected.minutes||s.id!==r.sessionId||s.areaId!==r.areaId)fail('invalid selected slot binding');
@@ -53,11 +86,16 @@ export function proposeShadowCompletion({body,source,defaults,groupId,sessionId,
  const legacy=registerPlan({source:written,date:body.date,blockId,state:{defaults,history:records,sessions},id:()=>fail('unexpected legacy ID allocation'),candidateGrammar:true});
  const fact=legacy.records.find(x=>x.sessionId===sessionId),completed=legacy.sessions.find(x=>x.id===sessionId);
  if(!fact?.completed||fact.completedSeconds!==seconds||!completed||stable(fact.linkedNotes)!==stable(r.linkedNotes))fail('legacy completion parity failed');
+ for(const k of ['members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions'])
+  if(stable(fact[k])!==stable(attribution[k]))fail('legacy attribution parity failed: '+k);
  const a=sessionBounds(s),b=sessionBounds(completed);
  if(+a.start!==+b.start||+a.end!==+b.end)fail('legacy completion bounds differ');
  const next=clone(body),target=next.groups.find(x=>x.id===groupId).entries.find(x=>x.id===sessionId);
- target.record={...clone(r),planned:false,completed:true,completedSeconds:seconds,measured:true,end:fact.end};
+ target.record={...clone(r),planned:false,completed:true,completedSeconds:seconds,measured:true,end:fact.end,...clone(attribution)};
  target.session={...clone(s),completed:true,completedSeconds:seconds,finished:true,paused:false};
+ // Keep raw observed timer fields; attach the finalized attribution snapshot.
+ for(const k of ['members','locked','continuous','cycleAttributions'])
+  if(Object.hasOwn(attribution,k))target.session[k]=clone(attribution[k]);
  delete target.session.registerPlanned;
  target.session.registerMinutes=r.minutes;
  return {body:next,already:false};
