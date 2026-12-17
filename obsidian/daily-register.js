@@ -51,7 +51,7 @@ export function parseRegister(source,areas){
 export function registerPlan({source,date,blockId,state,id,planningKey,candidateGrammar=false,dailyAuthority=false,sourceAuthority=false,now=new Date()}){
  const areas=state.defaults.simple.areas;
  const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults,{candidate:candidateGrammar}):{slots:parseRegister(source,areas),budgets:[]};
- let sessions=[];const records=[],claimed=new Set(),numbered=new Set();
+ let sessions=[];const records=[],claimed=new Set(),numbered=new Set(),retainObservationIds=[];
  const lines=source.split(/\r?\n/);
  const marked=new Map(),reserved=new Set();
  for(const slot of slots){
@@ -93,6 +93,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   const unchanged=sourceAuthority?previous.find(h=>!claimed.has(h.sessionId)&&!reserved.has(h.sessionId)&&semantic(h)):old;
   const sessionId=marked.get(rawSlot)||match?.id||(unchanged&&!reserved.has(unchanged.sessionId)&&!claimed.has(unchanged.sessionId)?unchanged.sessionId:id());
   claimed.add(sessionId);
+  if(semantic(previous.find(h=>h.sessionId===sessionId)))retainObservationIds.push(sessionId);
   const record={sessionId,registerBlock:blockId,noteBlockId:blockId,slotIndex:index,date:dayText,registerDay:date,sourceRow:slot.sourceRow,
    title:slot.area,area:slot.area,areaId:slot.areaId,start:startTime,minutes:slot.minutes,measured:!slot.planned,linkedNotes:slot.linkedNotes,...(slot.planned?{planned:true,sourceRow:slot.sourceRow}:{})};
   if(slot.planned||slot.completed)for(const key of ['focusMinutes','customBreakMinutes','cycleMinutes'])if(slot[key]!=null)record[key]=slot[key];
@@ -136,7 +137,7 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
  const acceptedIds=new Set(accepted.map(s=>s.id));
  sessions=sessions.filter(s=>acceptedIds.has(s.id));
  const removeIds=state.sessions.filter(s=>s.noteBlockId===blockId&&!sessions.some(t=>t.id===s.id)).map(s=>s.id);
- return {source,date,blockId,planningKey,sessions,records,budgets,warnings,removeIds,retainedIds:[],sourceAuthority,dailyAuthority,unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
+ return {source,date,blockId,planningKey,sessions,records,budgets,warnings,removeIds,retainedIds:[],sourceAuthority,dailyAuthority,retainObservationIds,unusedMinutes:slots.reduce((sum,slot)=>sum+(slot.unusedMinutes||0),0)};
 }
 
 export function applyRegister(state,plan,preserved=new Set()){
@@ -144,11 +145,11 @@ export function applyRegister(state,plan,preserved=new Set()){
  const existing=new Map(state.sessions.map(s=>[s.id,s]));
  const completions=new Map(plan.registerCompletions||[]);
  state.sessions=state.sessions.filter(s=>!replaced.has(s.id)).concat(plan.sessions.map(s=>{
-  const old=existing.get(s.id);
+  const old=plan.sourceAuthority&&!plan.retainObservationIds?.includes(s.id)?undefined:existing.get(s.id);
   if(old&&preserved.has(s.id))return old;
   const sameTime=old&&+sessionBounds(old).start===+sessionBounds(s).start&&+sessionBounds(old).end===+sessionBounds(s).end;
   if(s.completed){
-   const measured=old&&completions.has(s.id)?Object.fromEntries(['actualSource','noteWork','observedCycles','phaseSchedule','sequenceState'].filter(key=>old[key]!==undefined).map(key=>[key,old[key]])):{};
+   const measured=old&&(completions.has(s.id)||s.elapsedFromDaily)?Object.fromEntries(['actualSource','noteWork','observedCycles','phaseSchedule','sequenceState'].filter(key=>old[key]!==undefined).map(key=>[key,old[key]])):{};
    return {...s,...measured,actualSeconds:plan.records.find(r=>r.sessionId===s.id)?.actualWorkSeconds??old?.actualSeconds??0,finished:true,paused:false};
   }
   const confirmed=s.cycleAttributions?.reduce((n,c)=>n+c.work,0)||0;
