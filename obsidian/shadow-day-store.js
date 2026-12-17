@@ -21,13 +21,13 @@ function canonical(x){
  fail('invalid','value cannot be preserved as JSON');
 }
 function exactKeys(x,keys){
- return object(x)&&Object.keys(x).sort().join(',')===keys.slice().sort().join(',');
+ return object(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 }
 function recordCheck(record,session,sessionId,seen){
  if(!id(sessionId)||seen.has(sessionId))fail('invalid','duplicate or invalid session ID');
  seen.add(sessionId);
  if(record!==null){
-  if(!object(record)||record.sessionId!==sessionId||!Number.isSafeInteger(record.minutes*60)||record.minutes<=0)fail('invalid','invalid record binding');
+  if(!object(record)||record.sessionId!==sessionId||typeof record.minutes!=='number'||!Number.isSafeInteger(record.minutes*60)||record.minutes<=0)fail('invalid','invalid record binding');
   if(record.completed&&(record.planned||!Number.isSafeInteger(record.completedSeconds)||record.completedSeconds<0||record.completedSeconds>record.minutes*60))fail('invalid','invalid completed fact');
   if(!record.completed&&record.completedSeconds!==undefined&&record.completedSeconds!==0)fail('invalid','uncompleted record with completion credit');
  }
@@ -47,6 +47,7 @@ function validateBody(body,date){
   groups.add(group.id);
   for(const entry of group.entries){
    if(!exactKeys(entry,['id','groupId','slot','record','session'])||entry.groupId!==group.id||!object(entry.slot)||!entry.slot.planned||entry.slot.completed)fail('invalid','invalid slot inventory');
+   if(entry.record!==null&&(entry.record?.areaId!==entry.slot.areaId||entry.record?.minutes!==entry.slot.minutes))fail('invalid','record differs from slot binding');
    recordCheck(entry.record,entry.session,entry.id,sessions);
   }
  }
@@ -55,6 +56,15 @@ function validateBody(body,date){
   recordCheck(fact.record,fact.session,fact.record.sessionId,sessions);
  }
  canonical(body);
+}
+function facts(body){
+ const entries=[...body.groups.flatMap(g=>g.entries),...body.detachedFacts];
+ return new Map(entries.filter(e=>e.record?.completed).map(e=>[e.record.sessionId,canonical({record:e.record,session:e.session})]));
+}
+function preserveFacts(previous,next){
+ if(!previous)return;
+ const after=facts(next);
+ for(const [id,value] of facts(previous))if(after.get(id)!==value)fail('conflict','completed fact would change or disappear: '+id);
 }
 export function shadowDayStore(adapter,digest,date){
  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!isCalendarDate(date))fail('invalid','invalid date');
@@ -88,6 +98,7 @@ export function shadowDayStore(adapter,digest,date){
   }
   for(const h of committed)if(!revisions.has(h))fail('missing','committed revision not synchronized');
   for(const b of revisions.values())if(b.parent!==null&&!committed.has(b.parent))fail('missing','parent revision not synchronized');
+  for(const b of revisions.values())if(b.parent!==null)preserveFacts(revisions.get(b.parent),b);
   if(expectedHead!==null&&!committed.has(expectedHead))fail('missing','expected revision not synchronized');
   const parentIds=new Set([...committed].map(h=>revisions.get(h).parent));
   const roots=[...committed].filter(h=>revisions.get(h).parent===null);
@@ -111,6 +122,7 @@ export function shadowDayStore(adapter,digest,date){
   validateBody(body,date);
   const raw=canonical(body),revision=await sum(raw);
   const state=await inspect({expectedHead,allowCreate});
+  preserveFacts(state.body,body);
   if(state.pending&&state.pending!==revision)fail('conflict','another pending revision');
   if(!state.pending)await adapter.create(path('r',revision),raw);
   const after=await inspect({expectedHead,allowCreate});
