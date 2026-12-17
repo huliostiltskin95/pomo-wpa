@@ -1,3 +1,4 @@
+import {renderResourcePanel} from './resource-task-ui.js';
 import {Modal,Notice} from 'obsidian';
 import {formatTime,localDateString} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
@@ -106,6 +107,7 @@ function chooseTasks(p,id,row,expected){
 export function sessionTasks(parent,p,row,id,session,view){
  if(!row||!id)return;
  const b=p.daily.bindings[id];if(!b)return;
+ if(renderResourcePanel(parent,p,row,id,session,view))return;
  const canEdit=editable(row,session);
  const members=membersOf(row),{shares,residual}=validateSequence(row,Math.round(row.minutes*60),p.state.defaults);
  if(!canEdit&&!shares.length)return;

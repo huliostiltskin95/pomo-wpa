@@ -1,3 +1,4 @@
+import {isResourceSession} from './resource-task-ui.js';
 import {DAILY_AUTHORITY} from './pilot-profile.js';
 import {intervalsForDay,continuousDuration,continuousDateTime} from './continuous-intervals.js';
 import {observeCycleWork} from './cycle-attribution.js';
@@ -311,7 +312,7 @@ class TempvsView extends ItemView {
   }
   renderSessionControls(parent,row,session,block){
     if(row&&block&&this.plugin.taskSync)sessionTasks(parent,this.plugin,row,block,session,this);
-    if(row?.planned&&!row.locked&&session&&!session.continuous&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
+    if(!isResourceSession(row)&&row?.planned&&!row.locked&&session&&!session.continuous&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
       const {start,end}=sessionBounds(session),now=Date.now();
       const cut=+start+(Math.ceil((now-+start)/60000)+1)*60000;
       if(cut<+end)button(parent,'Modifica task rimanenti',()=>{
@@ -519,6 +520,11 @@ class TempvsView extends ItemView {
         const heading=info.createDiv({cls:"tempvs-session-heading"});
         heading.createEl("strong",{text:preciseClock(start)+"–"+preciseClock(end)});
         heading.createSpan({text:first.area||first.title});
+        if(isResourceSession(taskRecord))for(const note of taskRecord.linkedNotes||[]){
+          const resource=plugin.taskSync.resourceTasks(note,plugin.daily.bindings[block]?.path||'');
+          const scope=note.path.split('#').slice(1).join('#');
+          info.createEl('small',{text:(resource?.title||note.label||note.path)+(scope?' · '+scope:'')});
+        }
         const done=group.sessions.filter(s=>s.finished).length;
         info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
       }

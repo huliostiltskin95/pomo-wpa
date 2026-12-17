@@ -117,6 +117,25 @@ try {
     assert.doesNotMatch(await page.evaluate(()=>pilotNote.text.split('\n').find(l=>l.includes('[ ]'))),/tempvs:|\+\d\d:\d\d|\^pilot-task/);
     assert.deepEqual(await page.evaluate(()=>({daily:pilotDaily.text,history:JSON.stringify(plugin.state.history)})),beforeTaskDone);
     assert.deepEqual(errors,[]);
+    await page.evaluate(async()=>{
+      const v=plugin.app.vault;
+      window.resourceNote=await v.create('Risorsa.md','- [ ] Lettura ⌚️30m\n- [ ] Plain');
+      plugin.taskSync.index(resourceNote.path,resourceNote.text);
+      plugin.app.plugins.plugins['obsidian-tasks-plugin'].apiV1.queryTasks=query=>{
+        const entry={path:resourceNote.path,lineNumber:0,originalMarkdown:resourceNote.text.split('\n')[0],status:{type:'TODO'},id:'',dependsOn:[]};
+        return query.endsWith('sort by priority')||query.endsWith('not done')?[entry]:[];
+      };
+      window.resourceDaily=await v.create('2099-11-07.md','~~~TEMPVS\n@Studio = 1h\n+18:00 30m [[Risorsa]]\n~~~');
+      await plugin.daily.syncFile(resourceDaily.path);view.selectDay('2099-11-07');plugin.refresh(true);
+    });
+    const panel=page.locator('.tempvs-resource-task-panel');
+    await panel.waitFor();await panel.locator('summary').first().click();
+    await panel.getByText('Lettura',{exact:true}).waitFor();
+    assert.equal(await panel.getByText('Plain',{exact:true}).count(),0);
+    assert.equal(await page.locator('.tempvs-agenda-task').count(),0);
+    assert.match(await panel.textContent(),/Stima residua/);
+    assert.doesNotMatch(await page.evaluate(()=>resourceDaily.text),/tempvs-tasks:|#\^/);
+    assert.deepEqual(errors,[]);
     console.log('Pilot bundle: default daily sync, D004 text preview, D005/Q07 task command passed.');
   }else{
   await page.getByRole('button',{name:'+ Nuova sessione',exact:true}).click();

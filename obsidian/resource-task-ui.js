@@ -1,0 +1,129 @@
+import {Modal,Notice} from 'obsidian';
+import {localDateString} from '../core/tempo-core.js';
+import {readableDuration} from './area-register.js';
+import {membersOf} from './shared-sessions.js';
+import {taskTarget} from './task-syntax.js';
+import {editable,memberEdit} from './session-edit.js';
+
+export function isResourceSession(row){
+ return Boolean(row?.canonical&&!row.continuous&&!membersOf(row).length&&
+  row.cycleAttributions===undefined&&row.actualWorkSeconds===undefined&&
+  !(row.linkedNotes||[]).some(taskTarget));
+}
+function action(el,label,fn){
+ const b=el.createEl('button',{text:label,attr:{type:'button'}});
+ b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){new Notice(e.message);}finally{b.disabled=false;}};
+ return b;
+}
+const allowed=p=>{if(p.breakOverlay?.visible)throw Error('Durante la pausa immersiva usa soltanto il selettore protetto.');};
+function resourceModal(p,id,row,expected){
+ allowed(p);
+ const modal=new Modal(p.app);
+ modal.onClose=()=>modal.contentEl.empty();
+ modal.onOpen=()=>{
+  const el=modal.contentEl;
+  el.createEl('h3',{text:'Associa risorsa'});
+  const search=el.createEl('input',{attr:{type:'search',placeholder:'Cerca una nota','aria-label':'Cerca nota'}});
+  const list=el.createDiv(),selected=el.createDiv();
+  let file=null;
+  const title=f=>String(p.app.metadataCache?.getFileCache?.(f)?.frontmatter?.title||f.basename||f.path);
+  function choose(f){
+   file=f;selected.empty();selected.createEl('strong',{text:title(f)});
+   const scope=selected.createEl('select',{attr:{'aria-label':'Sezione della risorsa'}});
+   scope.createEl('option',{text:'Intero file',attr:{value:''}});
+   const headings=p.app.metadataCache?.getFileCache?.(f)?.headings||[];
+   for(const h of headings){
+    if(headings.filter(x=>x.heading===h.heading).length!==1)continue;
+    scope.createEl('option',{text:h.heading,attr:{value:h.heading}});
+   }
+   action(selected,'Conferma risorsa',async()=>{
+    allowed(p);
+    if(p.app.vault.getAbstractFileByPath(file.path)!==file)throw Error('La nota è stata spostata.');
+    const heading=scope.value,path=file.path+(heading?'#'+heading:'');
+    if(/[\[\]|\r\n]/.test(path))throw Error('Risorsa non rappresentabile in un wikilink.');
+    if(heading&&!(p.app.metadataCache?.getFileCache?.(file)?.headings||[]).some(h=>h.heading===heading))throw Error('La sezione è cambiata.');
+    const label=(title(file)+(heading?' · '+heading:'')).replace(/[\[\]|\r\n]/g,' ');
+    await memberEdit(p.daily,id,expected,update=>update(row.sessionId,draft=>{
+     if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile per l’associazione.');
+     draft.linkedNotes=[{path,label}];
+    }),()=>allowed(p));
+    modal.close();
+   });
+  }
+  function show(){
+   list.empty();const query=search.value.toLowerCase();
+   const files=(p.app.vault.getMarkdownFiles?.()||[]).filter(f=>(title(f)+' '+f.path).toLowerCase().includes(query));
+   for(const f of files.slice(0,100))action(list,title(f)+' · '+f.path,()=>choose(f));
+   if(files.length>100)list.createEl('small',{text:'Affina la ricerca per visualizzare le altre note.'});
+  }
+  search.oninput=show;show();
+  if(row.linkedNotes?.length)action(el,'Rimuovi associazione',async()=>{
+   await memberEdit(p.daily,id,expected,update=>update(row.sessionId,draft=>{
+    if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile.');
+    draft.linkedNotes=[];
+   }),()=>allowed(p));modal.close();
+  });
+ };
+ modal.open();
+}
+export function renderResourcePanel(parent,p,row,id,session,view){
+ if(!isResourceSession(row))return false;
+ const binding=p.daily.bindings[id];if(!binding)return false;
+ const canEdit=editable(row,session);
+ if(canEdit&&!row.locked)action(parent,'Associa risorsa',()=>resourceModal(p,id,row,binding.source));
+ if(canEdit){
+  const settings=parent.createEl('details');settings.createEl('summary',{text:'Opzioni sessione'});
+  const change=fn=>memberEdit(p.daily,id,binding.source,update=>update(row.sessionId,fn),()=>allowed(p));
+  const mode=settings.createEl('select',{attr:{'aria-label':'Pause della sessione'}});
+  for(const [value,text] of [['auto','Pause: automatiche'],['on','Pause: attive'],['off','Pause: disattivate']])mode.createEl('option',{text,attr:{value}});
+  mode.value=row.pauseMode||(row.visibleNoBreak?'off':'auto');
+  mode.onchange=async()=>{try{await change(d=>{d.pauseMode=mode.value==='auto'?undefined:mode.value;if(mode.value==='off')d.visibleNoBreak=true;else delete d.visibleNoBreak;});}catch(e){mode.value=row.pauseMode||(row.visibleNoBreak?'off':'auto');new Notice(e.message);}};
+  action(settings,row.locked?'Sblocca sessione':'Blocca sessione',()=>change(d=>{d.locked=!d.locked;}));
+ }
+ if(!row.planned||!row.linkedNotes?.length)return true;
+ const key='resource:'+row.sessionId,opened=view.memberPanels??=new Set();
+ const details=parent.createEl('details',{cls:'tempvs-resource-task-panel'});
+ details.createEl('summary',{text:'Task'});details.open=opened.has(key);
+ let content=null,showUnavailable=false;
+ function draw(){
+  if(!details.open){content?.remove();content=null;return;}
+  if(content)return;
+  content=details.createDiv({cls:'tempvs-member-list'});
+  const day=row.date||binding.date,seen=new Set();
+  const toggle=content.createEl('label',{text:'Mostra task non disponibili '}).createEl('input',{attr:{type:'checkbox'}});
+  toggle.checked=showUnavailable;toggle.onchange=()=>{showUnavailable=toggle.checked;content.remove();content=null;draw();};
+  for(const note of row.linkedNotes){
+   const model=p.taskSync.resourceTasks(note,binding.path,day);
+   const group=content.createDiv();
+   group.createEl('strong',{text:model?.title||note.label||note.path});
+   if(!model){group.createEl('small',{text:'Risorsa non trovata.'});continue;}
+   const suffix=note.path.split('#').slice(1).join('#');if(suffix)group.createEl('small',{text:suffix});
+   group.createEl('small',{text:'Stima residua · '+readableDuration(model.remainingSeconds)});
+   if(model.mode==='routine')group.createEl('small',{text:'Routine rilevata; la scansione automatica non è ancora attiva in questo ramo di sviluppo.'});
+   for(const issue of model.issues)group.createEl('small',{text:typeof issue==='string'?issue:issue.message,attr:{role:'alert'}});
+   const visible=n=>!n.task.done&&(n.task.availability!=='future'||showUnavailable||n.task.overdue)||n.children.some(visible);
+   const order=nodes=>model.mode==='routine'?nodes:[...nodes].sort((a,b)=>(a.task.priorityRank??Infinity)-(b.task.priorityRank??Infinity)||a.task.index-b.task.index);
+   function render(nodes,host){
+    for(const n of order(nodes)){
+     const task=n.task,k=task.path+'\0'+task.index;
+     if(!visible(n))continue;
+     if(seen.has(k)){render(n.children,host);continue;}
+     seen.add(k);
+     const line=host.createDiv(),label=line.createEl('label');
+     const check=label.createEl('input',{attr:{type:'checkbox','aria-label':'Completa '+task.title}});
+     check.checked=task.done;
+     check.disabled=task.done||task.availability!=='ready'||day!==localDateString()||Boolean(p.breakOverlay?.visible);
+     label.createSpan({text:task.title+(task.done?' · completata':task.availability==='blocked'?' · bloccata':task.availability==='future'?' · futura':task.availability==='unknown'?' · stato non verificato':'')+(task.overdue?' · scaduta':'')});
+     if(n.seconds!=null)line.createEl('small',{text:readableDuration(n.workUnit?n.seconds:n.remainingSeconds)});
+     check.onchange=async()=>{if(!check.checked)return;check.disabled=true;try{await p.taskSync.completeResource(task,day);}catch(e){check.checked=false;check.disabled=false;new Notice(e.message);}};
+     if(n.children.some(visible)){
+      const child=line.createEl('details');child.createEl('summary',{text:'Sottotask'});child.open=true;render(n.children,child);
+     }
+    }
+   }
+   render(model.roots,group);
+  }
+ }
+ details.ontoggle=()=>{if(!details.isConnected)return;if(details.open)opened.add(key);else opened.delete(key);draw();};draw();
+ return true;
+}
