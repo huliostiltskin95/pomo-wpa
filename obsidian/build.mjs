@@ -10,7 +10,7 @@ export async function buildPlugin({watch=false,pilot=false}={}) {
     entryPoints:[resolve(source,'main.js')],bundle:true,platform:'browser',format:'cjs',target:'es2020',
     external:['obsidian','electron','@codemirror/*','@lezer/*'],outfile:resolve(source,'dist/main.js'),logLevel:'info',
     plugins:[...(pilot?[{name:'pilot-profile',setup(builder){
-      builder.onLoad({filter:/pilot-profile\.js$/},()=>({contents:'export const PILOT_PROFILE = true;',loader:'js'}));
+      builder.onLoad({filter:/pilot-profile\.js$/},()=>({contents:'export const PILOT_PROFILE = true; export const DAILY_AUTHORITY = true;',loader:'js'}));
     }}]:[]),{name:'package-obsidian',setup(builder){
       builder.onEnd(async result=>{
         if(result.errors.length)return;
@@ -18,7 +18,7 @@ export async function buildPlugin({watch=false,pilot=false}={}) {
         if(pilot){
           const path=resolve(source,'dist/manifest.json');
           const manifest=JSON.parse(await readFile(path,'utf8'));
-          manifest.version='1.3.0-beta.2';
+          manifest.version='1.3.0-beta.4';
           await writeFile(path,JSON.stringify(manifest,null,2)+'\n');
         }
       });
