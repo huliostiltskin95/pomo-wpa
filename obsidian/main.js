@@ -1,3 +1,5 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
+import {activateShadowPilot,restoreShadowPilot,shadowPilotStatus} from './shadow-pilot.js';
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
@@ -751,7 +753,45 @@ export default class TempvsPlugin extends Plugin {
     this.estimates=new NoteEstimates(this);
     this.registerEditorExtension?.(syntaxExtension(()=>this.config.areas));
     this.taskSync=new TaskSync(this);
-    this.daily=new DailyBlocks(this);this.daily.start();installAlternate(this);
+    this.daily=new DailyBlocks(this);
+    if(PILOT_PROFILE){
+      try{this.daily.shadowRuntime=restoreShadowPilot(this);}
+      catch(e){new Notice(e.message,10000);}
+      this.addCommand({id:'r011-activate',name:'Beta: attiva archivio sperimentale nella daily corrente',callback:()=>{
+        const file=this.app.workspace.getActiveFile?.();
+        if(!file){new Notice('Apri una daily con sole sessioni future.');return;}
+        const modal=new Modal(this.app);
+        modal.contentEl.createEl('h2',{text:'Attiva R011 per questa daily'});
+        modal.contentEl.createEl('p',{text:'Una sola giornata, su un solo dispositivo. Chiudi TEMPVS sugli altri dispositivi e conserva un backup del vault. Nessuna migrazione delle altre note. Il plugin salverà una copia integrale della daily prima di aggiungere i marker.'});
+        modal.contentEl.createEl('p',{text:'Non usare la beta.2 o lettori precedenti su una daily con marker R011. L’archivio non è ancora una soluzione multi-dispositivo.'});
+        button(modal.contentEl,'Attiva per questa daily',async()=>{
+          modal.close();const r=await activateShadowPilot(this,file);
+          new Notice('R011 attivo. Backup: '+r.backupPath,15000);
+        });
+        modal.open();
+      }});
+      this.addCommand({id:'r011-status',name:'Beta: stato archivio sperimentale',callback:()=>{
+        const modal=new Modal(this.app),r=shadowPilotStatus(this);
+        modal.contentEl.createEl('h2',{text:'Archivio R011'});
+        if(!r)modal.contentEl.createEl('p',{text:'Non attivato su questo dispositivo.'});
+        else{
+          modal.contentEl.createEl('p',{text:r.path});
+          modal.contentEl.createEl('p',{text:'Backup: '+r.backupPath});
+          modal.contentEl.createEl('pre',{text:'Head: '+r.head+'\nPending: '+(r.pending||'nessuno')});
+          if(this.daily.shadowRuntime)button(modal.contentEl,'Verifica recupero',async()=>{
+            const candidate=await this.daily.shadowRuntime.inspectRecovery();
+            if(!candidate){new Notice('Nessuna transazione pendente.');return;}
+            modal.contentEl.createEl('p',{text:'Revisione: '+candidate.revision+' ('+candidate.status+')'});
+            button(modal.contentEl,'Conferma recupero di questa revisione',async()=>{
+              await this.daily.shadowRuntime.recover(candidate.revision);modal.close();
+              await this.daily.syncFile(r.path,{force:true});new Notice('Recupero R011 completato.');
+            });
+          });
+        }
+        modal.open();
+      }});
+    }
+    this.daily.start();installAlternate(this);
     this.calendarImport=new CalendarImport(this,async url=>(await requestUrl({url,method:"GET"})).text);
     const syncCalendars=()=>{if(this.calendar.urls.length)this.calendarImport.sync().catch(e=>new Notice(e.message));};
     this.app.workspace.onLayoutReady?.(async()=>{await this.daily.ready;await this.persist();syncCalendars();});
