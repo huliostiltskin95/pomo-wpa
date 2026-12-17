@@ -681,7 +681,9 @@ export class DailyBlocks {
   if(hasShadowGroups(context.block.source)||hasShadowGroups(binding?.source)){
    try{
     if(!this.shadowRuntime||!hasShadowGroups(context.block.source))throw Error('TEMPVS R011: archivio non attivo o identità mancanti.');
-    const day=await this.shadowRuntime.readDay(context.date);
+    const day=binding&&binding.source!==context.block.source&&this.shadowRuntime.reconcileExtension?
+     await this.shadowRuntime.reconcileExtension({date:context.date,previousSource:binding.source,source:context.block.source,blockId,state:this.plugin.state,makeId:()=>uid()}):
+     await this.shadowRuntime.readDay(context.date);
     await this.applyShadowDay(context,blockId,day);this.selectDay(path,context.date);return;
    }catch(error){(this.unreadDays??=new Set()).add(path);this.errors.set(path,error.message);throw error;}
   }
