@@ -33,7 +33,7 @@ async function fixture(){
  const store=shadowGlobalStore({adapter,digest,defaults,readSource:async()=>source});
  const root=await store.bootstrap({heads:[{date,head}],retiredIds:[],reservedIds:[]});
  let checkpoint={head:root.head,pending:null};
- const open=()=>createShadowRuntime({store,readCheckpoint:async()=>checkpoint,writeCheckpoint:async c=>{checkpoint=c;}});
+ const open=(beforeWrite=async()=>{})=>createShadowRuntime({store,readCheckpoint:async()=>checkpoint,writeCheckpoint:async c=>{await beforeWrite(c);checkpoint=c;}});
  return {state,defaults,adapter,store,open,checkpoint:()=>checkpoint,getSource:()=>source,setSource:s=>{source=s;}};
 }
 const project=(f,day,state=f.state,source=text)=>projectShadowDay({day,source,blockId,state});
@@ -91,4 +91,59 @@ test('R011 runtime: interruption retains explicit checkpoint and recovers before
  const p=project(f,await f.open().readDay(date));
  assert.equal(totals(p.state).get('A.md').get('Studio'),600);
  assert.equal(p.state.sessions[0].actualSeconds,500.5);assert.equal(f.getSource(),text);
+});
+
+test('R011 recovery: orphan after manifest staging requires exact confirmation and preserves source and credits',async()=>{
+ const f=await fixture(),s=f.state.sessions[0],root=f.checkpoint().head;
+ Object.assign(s,{actualSeconds:500.5,finished:true,paused:false});
+ const args={date,source:text,blockId,state:f.state,sessionId:s.id,seconds:600,now};
+ await assert.rejects(f.open(async()=>{throw Error('checkpoint unavailable');}).complete(args),/checkpoint unavailable/);
+ assert.deepEqual(f.checkpoint(),{head:root,pending:null});
+ const runtime=f.open(),before=[...f.adapter.files];
+ await assert.rejects(runtime.readDay(date),/pending intent changed/);
+ const candidate=await runtime.inspectRecovery();
+ assert.equal(candidate.status,'pending');assert.equal(candidate.orphan,true);
+ await assert.rejects(runtime.recover(),/conferma esplicita/);
+ await assert.rejects(runtime.recover('0'.repeat(64)),/identità del recupero/);
+ assert.deepEqual([...f.adapter.files],before);
+ f.setSource(text.replace('1h (30m)','2h (30m)'));
+ await assert.rejects(runtime.recover(candidate.revision),/daily changed/);
+ assert.deepEqual([...f.adapter.files],before);
+ f.setSource(text);
+ assert.equal(await runtime.recover(candidate.revision),candidate.revision);
+ assert.deepEqual(f.checkpoint(),{head:candidate.revision,pending:null});
+ assert.equal(await runtime.inspectRecovery(),null);
+ const p=project(f,await runtime.readDay(date));
+ assert.equal(totals(p.state).get('A.md').get('Studio'),600);
+ assert.equal(p.state.sessions[0].actualSeconds,500.5);
+ assert.equal(f.getSource(),text);
+});
+test('R011 recovery: committed successor with lost final checkpoint is adopted exactly once',async()=>{
+ const f=await fixture(),s=f.state.sessions[0],root=f.checkpoint().head;
+ Object.assign(s,{actualSeconds:500.5,finished:true,paused:false});
+ const args={date,source:text,blockId,state:f.state,sessionId:s.id,seconds:600,now};
+ await assert.rejects(f.open(async c=>{if(c.pending===null)throw Error('final checkpoint unavailable');}).complete(args),/final checkpoint unavailable/);
+ const pending=f.checkpoint().pending;
+ assert.ok(pending);assert.equal(f.checkpoint().head,root);
+ const runtime=f.open(),before=[...f.adapter.files];
+ assert.deepEqual(await runtime.inspectRecovery(),{revision:pending,status:'committed',orphan:false});
+ assert.equal(await runtime.recover(),pending);
+ assert.deepEqual([...f.adapter.files],before);
+ await assert.rejects(runtime.recover(),/nessuna transazione/);
+ const p=project(f,await runtime.readDay(date));
+ assert.equal(totals(p.state).get('A.md').get('Studio'),600);
+});
+test('R011 recovery: a committed orphan still needs explicit confirmation',async()=>{
+ const f=await fixture(),s=f.state.sessions[0],root=f.checkpoint().head;
+ Object.assign(s,{actualSeconds:500.5,finished:true,paused:false});
+ const args={date,source:text,blockId,state:f.state,sessionId:s.id,seconds:600,now};
+ await assert.rejects(f.open(async()=>{throw Error('checkpoint unavailable');}).complete(args),/checkpoint unavailable/);
+ const runtime=f.open(),pending=(await runtime.inspectRecovery()).revision;
+ // Simulate another host finishing the exact intent; local checkpoint stays old.
+ await f.store.resume(pending);
+ assert.deepEqual(f.checkpoint(),{head:root,pending:null});
+ assert.deepEqual(await runtime.inspectRecovery(),{revision:pending,status:'committed',orphan:true});
+ await assert.rejects(runtime.recover(),/conferma esplicita/);
+ assert.equal(await runtime.recover(pending),pending);
+ assert.equal(totals(project(f,await runtime.readDay(date)).state).get('A.md').get('Studio'),600);
 });
