@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeArchive} from '../core/tempo-simple.js';
 import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
-import {retrospectiveTotals} from '../obsidian/retrospective.js';
+import {retrospectiveTotals,expandCompletedRows} from '../obsidian/retrospective.js';
 import {registerSummary} from '../obsidian/daily-summary.js';
 const date='2026-12-17',blockId='daily-authority',state=()=>normalizeArchive({sessions:[]});
 function replay(s,source,time,previousSource){
@@ -48,4 +48,17 @@ test('daily authority: only fully elapsed cycles count, explicit precise done an
  assert.equal(credit(s,'A'),0);assert.equal(credit(s,'D'),1800);assert.equal(credit(s,'B'),1234);
  assert.equal(s.sessions.find(x=>x.start==='08:30').actualSeconds,0);
  assert.ok(!s.sessions.some(x=>x.id===id));
+});
+
+test('daily authority: early finish of simple canonical cycle writes no slot IDs and preserves adjacent cycles',()=>{
+ const s=state(),before='@Studio = 3h\n+08:00 2h (40m) [[A]]';
+ replay(s,before,'08:05:00');
+ const first=s.sessions[0];first.actualSeconds=200;first.finished=true;
+ const selected=new Map([[first.id,300]]);
+ const after=expandCompletedRows({source:before,date},s.history,s.sessions,selected,{dailyAuthority:true});
+ assert.ok(!after.includes('tempvs-allocation:'));assert.ok(after.includes('done=300s'));
+ const plan=prepareDailyPlan({source:after,date,blockId,state:s,previousSource:before,candidateGrammar:true,dailyAuthority:true,now:new Date(date+'T08:05:00'),registerCompletions:[...selected],id:()=>{throw Error('unexpected new ID');}});
+ applyDailyPlan(s,plan);
+ assert.equal(credit(s,'A'),300);assert.equal(s.sessions.length,3);assert.equal(s.sessions.find(x=>x.id===first.id).actualSeconds,200);
+ assert.equal(s.history[1].minutes,40);assert.equal(s.history[1].linkedNotes[0].path,'A');
 });
