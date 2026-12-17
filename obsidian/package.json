@@ -1,6 +1,6 @@
 {
   "name": "tempo-obsidian",
-  "version": "1.3.2-beta.1",
+  "version": "1.3.2-beta.3",
   "private": true,
   "description": "Tempo Pomodoro Obsidian plugin build",
   "scripts": {

@@ -1,8 +1,19 @@
-## TEMPVS 1.3.2-beta.1 — Agenda per task e ricorrenze
+## TEMPVS 1.3.2-beta.3 — Modello risorsa-first e routine (prerelease di collaudo)
 
-- Nel pannello giornaliero le task aperte sostituiscono la riga generica della sessione: orari individuali nell’ordine delle quote già assegnate, con le pause rispettate nelle sequenze di lavoro. I controlli della sessione rimangono accessibili.
-- Completamento manuale tramite checkbox e API ufficiale di Obsidian Tasks. La ricorrenza successiva conserva stima e regola di ripetizione, ma non eredita il riferimento TEMPVS, i suoi orari o il suo marcatore di pianificazione. La daily e il consuntivo rimangono invariati.
-- Quando non restano task aperte, riappare la sessione ordinaria. Nessun arresto del timer o completamento implicito. Nessuna nuova grammatica o migrazione.
-- Richiede Obsidian Tasks attivo e compatibile con apiV1.executeToggleTaskDoneCommand; una transizione di stato non riconosciuta viene rifiutata senza salvare. I riferimenti storici rimangono consultabili nel dettaglio.
+### Funzionalità disponibili
+- Associazione primaria di una sessione a file o heading; più risorse ordinarie facoltative. Pannello Task contestuale con gerarchia e stima residua, priorità, idoneità e completamento manuale tramite API Obsidian Tasks.
+- Stime ordinarie indipendenti dal consuntivo. Ripartizione del tempo tra risorse senza duplicare secondi o alias. La daily resta la fonte autorevole.
+- Riordinamento temporaneo delle task nelle sessioni future e ripristino dell'ordine; nessuna modifica dell'ordine nel file sorgente.
+- Routine con `!`: acquisizione delle occorrenze all'avvio, sequenza di timer individuali senza pause; stime non ridimensionate quando la fascia è più breve. Il motore elastico esistente gestisce lo sforamento nei casi supportati. Le nuove task non entrano nello snapshot attivo.
+- Pausa immersiva: selettore circoscritto di file/heading per una futura sessione della daily; niente apertura del vault o attribuzione retrospettiva alle singole task ordinarie.
+- Guida integrata aggiornata.
 
-**Prerelease BRAT per il collaudo personale.** La stabile 1.3.1 resta invariata. Provare una sessione singola, più task in una sessione, una ricorrenza e la riapertura del vault; controllare che le ore e i consuntivi non cambino. Backup consigliato.
+### Limiti noti, non ancora coperti dal contratto finale UI-I007
+- La durata della routine va ancora specificata nella daily; derivazione automatica e aggiornamento della fascia prima dell'avvio non completati.
+- Se lo snapshot contiene task bloccate o non verificabili, l'acquisizione automatica è rifiutata con avviso. Il riesame dinamico delle task bloccate e il riordinamento della coda durante l'esecuzione sono ancora da implementare. L'acquisizione iniziale richiede un avvio osservabile; non viene ricostruita a posteriori.
+- La sequenza usa i riferimenti di blocco Obsidian necessari al motore esistente, anche quando deve assegnarne uno. Non sono nuove associazioni permanenti di singole task ordinarie.
+- La ripartizione tra risorse è automatica; rettifica manuale a posteriori e completa eliminazione dei percorsi task-first storici non incluse. Le associazioni storiche possono conservare i metadati precedenti. Il selettore pausa non riprogramma gli orari: usare la daily o il pannello ordinario.
+- La beta è destinata al collaudo personale, non è una stabile né la chiusura dell'intera tranche UI-I007.
+
+### Collaudo
+Richiede Obsidian Tasks attivo e compatibile con apiV1.queryTasks e apiV1.executeToggleTaskDoneCommand. Effettuare un backup della daily e delle note con task prima della prova; verificare sessioni ordinarie, heading, routine senza dipendenze bloccanti, riapertura di una routine attiva, pausa immersiva e assenza di doppio credito. La stabile 1.3.1 e main non vengono modificati. Installazione BRAT selezionando 1.3.2-beta.3.
