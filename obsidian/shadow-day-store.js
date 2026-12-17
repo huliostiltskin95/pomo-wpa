@@ -20,6 +20,8 @@ function canonical(x){
   return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
  fail('invalid','value cannot be preserved as JSON');
 }
+// Shared by the global transaction ledger: identical bytes imply identical revision IDs.
+export {canonical as canonicalShadowJSON};
 function exactKeys(x,keys){
  return object(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 }
