@@ -267,6 +267,7 @@ export class DailyBlocks {
   });
  }
  async replaceAllocationText(file,before,after,validate){
+  guardLegacyShadowWrite(...findDailyBlocks(before).map(b=>b.source),...findDailyBlocks(after).map(b=>b.source),this.bindings[this.bindingId(file.path)]?.source);
   const {vault,workspace}=this.plugin.app;
   await vault.process(file,current=>{
    if(current!==before||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>
@@ -371,6 +372,7 @@ export class DailyBlocks {
    }
    const next=appendAreaRow(markdown,context?.block,area,row,areas);
    const merged=findDailyBlocks(next)[0];
+   guardLegacyShadowWrite(original,merged?.source,this.bindings[this.bindingId(file.path)]?.source);
    if(!merged||!row.split('\n').every(line=>merged.source.split(/\r?\n/).includes(line)))throw Error('Chiudi il blocco di codice aperto nella nota.');
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
    const id=this.bindingId(file.path)||blockIdentity(original)||uid();
@@ -402,6 +404,10 @@ export class DailyBlocks {
   const notes=(plugin.estimates?.notes||[]).filter(n=>relocated(n.path)!==n.path);
   const bindings=Object.values(this.bindings).filter(b=>relocated(b.path)!==b.path);
   const changed=Object.entries(this.bindings).filter(([,b])=>moveBlockLinks(b.source,target=>movedTarget(target,oldPath,newPath,b.path,(p,s)=>plugin.app.metadataCache?.getFirstLinkpathDest?.(p,s)))!==b.source);
+  for(const b of [...bindings,...changed.map(([,b])=>b)])if(hasShadowGroups(b.source)){
+   (this.unreadDays??=new Set()).add(b.path);
+   throw Error('TEMPVS R011: rinomina da riconciliare esplicitamente.');
+  }
   if(this.ledgerVersions.has(oldPath)){this.ledgerVersions.delete(oldPath);this.ledgerVersions.set(newPath,null);}
   if(!notes.length&&!bindings.length&&!changed.length){await this.syncLedgers();return;}
   this.applying=true;
@@ -711,6 +717,7 @@ export class DailyBlocks {
   const context=await this.locate(child),id=this.bindingId(context.file.path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(id,context.file.path,context.date);
   if(edited!==undefined&&context.block.source!==child.source)throw Error('La nota è cambiata mentre modificavi le righe. Riapri il blocco prima di riprovare.');
+  guardLegacyShadowWrite(context.block.source,edited,this.bindings[id]?.source);
   const source=edited===undefined?context.block.source:restoreRowIds(context.block.source,edited);
   const date=explicitDay(source)||context.date;
   if(date!==context.date)throw Error('Per cambiare giorno usa una daily note diversa.');
