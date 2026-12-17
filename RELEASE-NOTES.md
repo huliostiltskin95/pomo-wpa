@@ -1,13 +1,10 @@
-## TEMPVS 1.2.0 — Sessioni flessibili e attribuzione per ciclo
+## TEMPVS 1.3.0 — Parser semplificato, daily autorevole e timer informativi
 
-- Riferimenti preventivi facoltativi nella daily: `+ 1h [[Nota#Heading]]` crea una sola sessione; `+ 30m +09:30 [[Nota]]` indica anche l'orario. Le righe ordinarie conservano la precedente suddivisione.
-- Associazione iniziale delle task TEMPVS idonee dell'heading e delle sottosezioni, con durate individuali e controlli di date e dipendenze.
-- Suffisso facoltativo `!` (es. `⌚️1x3m!`): esenzione esplicita dalle pause automatiche. Una sessione mista mantiene le pause; override manuale Auto / Attive / Disattivate.
-- Timer unico per le sequenze di task; nessuna pausa aggiuntiva al passaggio tra task. Le stime non vengono ridotte per forzare l'inserimento.
-- PAVSA: selezione e riprogrammazione delle sessioni future o senza orario; comando Avvia adesso nel pannello ordinario.
-- Attribuzione retrospettiva durante la pausa finale e le pause interne di fasce esplicite: note, heading, task anche completate e quote effettive per ciclo. Le correzioni sostituiscono le quote precedenti; nessuna duplicazione del tempo o modifica delle checkbox.
-- Daily come fonte autorevole, distinzione tra durata lorda e lavoro osservato, guida interna aggiornata.
+- Profilo definitivo collaudato nella beta.5: cicli lordi indipendenti dai riferimenti, stime brevi (`⌚️40m` → 30 + 10 minuti), orari distinti, pause esplicite e quote legacy preservate.
+- Diagnostica strutturata, completamento editor, anteprima senza scritture e suggerimenti copiabili.
+- Programmazione e avvio delle task, residui esatti al secondo, riprogrammazione e split protetti; il completamento delle task resta manuale.
+- La daily fa fede per piano, tempo lordo e attribuzioni. Modificare o cancellare una riga rettifica il credito; il focus misurato è separato. Nessun archivio shadow attivo o migrazione massiva.
+- Timer informativi indipendenti, ad esempio `~20:00 16h Digiuno`, oltre mezzanotte, senza credito di lavoro, budget o allarme automatico.
+- Collaudo beta.5 positivo riferito dall'utente per editor, task, iPad, Boox/e-ink, Syncthing, rettifiche, timer, PWA esistente e ripristino.
 
-Attiva il selettore in Impostazioni → Pausa immersiva per accedere ai pannelli di PAVSA.
-
-**Limiti:** l'associazione da heading è iniziale, non dinamica; PAVSA riprogramma sessioni esistenti, non crea nuove righe. Alcune sintassi storiche prive di una riga di registro individuale non supportano l'attribuzione per ciclo. La divisione manuale di fasce già dotate di consuntivi per ciclo è bloccata. Collaudo su dispositivi reali ancora da eseguire; i test automatici costituiscono il gate di pubblicazione.
+**Aggiornamento coordinato:** conserva un backup e aggiorna tutti i lettori del vault prima di usare nuove forme non leggibili da 1.2.0. Il ramo di release Obsidian non pubblica la PWA. Le vecchie cartelle e i backup shadow non vengono cancellati.

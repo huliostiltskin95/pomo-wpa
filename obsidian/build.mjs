@@ -4,12 +4,12 @@ import {resolve} from 'node:path';
 import {build, context} from 'esbuild';
 
 const source=fileURLToPath(new URL('./',import.meta.url));
-export async function buildPlugin({watch=false,pilot=false}={}) {
+export async function buildPlugin({watch=false,pilot=false,historical=process.env.TEMPVS_HISTORICAL_BUILD==='1'}={}) {
   const options={
     absWorkingDir:resolve(source,'..'),
     entryPoints:[resolve(source,'main.js')],bundle:true,platform:'browser',format:'cjs',target:'es2020',
     external:['obsidian','electron','@codemirror/*','@lezer/*'],outfile:resolve(source,'dist/main.js'),logLevel:'info',
-    plugins:[...(pilot?[{name:'pilot-profile',setup(builder){
+    plugins:[...((pilot||!historical)?[{name:'pilot-profile',setup(builder){
       builder.onLoad({filter:/pilot-profile\.js$/},()=>({contents:'export const PILOT_PROFILE = true; export const DAILY_AUTHORITY = true;',loader:'js'}));
     }}]:[]),{name:'package-obsidian',setup(builder){
       builder.onEnd(async result=>{
