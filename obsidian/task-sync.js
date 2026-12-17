@@ -72,7 +72,7 @@ export class TaskSync {
    const api=this.plugin.app.plugins?.getPlugin?.('obsidian-tasks-plugin')?.apiV1||
     this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;
    if(typeof api?.executeToggleTaskDoneCommand!=='function')throw Error('Attiva o aggiorna Obsidian Tasks per completare la task da TEMPVS.');
-   this.plugin.record?.();
+   this.plugin.record?.(false);
    const output=api.executeToggleTaskDoneCommand(current.task.line,current.file.path);
    const replacement=completedOccurrence(current.task,output,this.candidateTaskGrammar);
    const lines=current.text.split(/\r?\n/);

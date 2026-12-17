@@ -51,3 +51,14 @@ export function expectedElasticRow(row,change){
  const start=new Date(change.start);
  return {...row,date:localDateString(start),start:preciseClock(start),minutes:change.minutes,cycleMinutes:change.minutes};
 }
+
+// Calendar is read-only. Timed entries, including end-of-day, may overlap.
+export function calendarConflict(event,day,sessions){
+ const match=/^(\d\d):(\d\d)–(\d\d):(\d\d)$/.exec(event.time);
+ if(!match)return false;
+ const midnight=new Date(day+'T00:00:00');
+ const instant=(h,m)=>{const d=new Date(midnight);d.setHours(Number(h),Number(m),0,0);return +d;};
+ const start=instant(match[1],match[2]),end=instant(match[3],match[4]);
+ if(end<=start)return false;
+ return sessions.some(s=>{const b=sessionBounds(s);return +b.start<end&&+b.end>start;});
+}

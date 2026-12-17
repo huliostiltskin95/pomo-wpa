@@ -4,13 +4,16 @@ import {advanceSequence} from './task-sequence.js';
 // Observation is scoped to the focus phase, not inferred from the planned
 // duration. The key is its end (the following break's start).
 export function observeCycleWork(s,from,to,maxGap=15000,isDone=()=>false){
- if(to<=from||to-from>maxGap||s.paused||s.finished)return 0;
+ if(to<=from||s.paused||s.finished)return 0;
+ const measured=to-from<=maxGap;
+ if(!measured&&!s.continuous)return 0;
  const b=sessionBounds(s);let cursor=Math.max(from,+b.start),end=Math.min(to,+b.end),total=0;
  while(cursor<end){
   const phase=getPhase(s,new Date(cursor)),next=Math.min(end,+phase.end);
   if(next<=cursor)break;
   if(phase.kind==='work'){
    const seconds=(next-cursor)/1000,key=String(+phase.end);
+   if(!measured){advanceSequence(s,seconds,isDone,false);cursor=next;continue;}
    const observed=s.observedCycles??={};
    const cycle=observed[key]??={work:0,tasks:{}};
    cycle.work+=seconds;total+=seconds;

@@ -52,3 +52,23 @@ test('locked next session rejects cascade without mutations',()=>{
  assert.throws(()=>elasticChanges(state,blockId,s.id,60,at),/impedisce/);
  assert.equal(JSON.stringify(state),snapshot);
 });
+
+import {observeCycleWork} from '../obsidian/cycle-attribution.js';
+import {calendarConflict} from '../obsidian/elastic-timer.js';
+test('unobserved work advances the countdown without fabricating credits',()=>{
+ const s={continuous:true,members:structuredClone(members),date:'2099-01-01',start:'08:00',end:'08:20',workMinutes:20,breakEnabled:false};
+ const start=+sessionBounds(s).start;
+ assert.equal(observeCycleWork(s,start,start+660000,15000),0);
+ assert.equal(sequenceView(s).current.path,members[1].path);
+ assert.equal(sequenceView(s).remaining,540);
+ assert.deepEqual(s.sequenceState.credited,[0,0]);assert.deepEqual(s.sequenceState.elapsed,[600,60]);
+ assert.equal(observeCycleWork(s,start+660000,start+670000,15000),10);
+ assert.deepEqual(s.sequenceState.credited,[0,10]);
+});
+test('calendar conflict is visual only, detects timed overlap and not adjacent or all-day events',()=>{
+ const {state,date}=fixture(),snapshot=JSON.stringify(state);
+ assert.equal(calendarConflict({time:'08:10–08:15'},date,state.sessions),true);
+ assert.equal(calendarConflict({time:'08:30–08:32'},date,state.sessions),false);
+ assert.equal(calendarConflict({time:'Tutto il giorno'},date,state.sessions),false);
+ assert.equal(JSON.stringify(state),snapshot);
+});

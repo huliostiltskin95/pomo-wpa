@@ -3,7 +3,7 @@ import {intervalsForDay,continuousDuration,continuousDateTime} from './continuou
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext,skipCompletedSequence} from './task-sequence.js';
-import {extensionNeeded} from './elastic-timer.js';
+import {extensionNeeded,calendarConflict} from './elastic-timer.js';
 import {TaskSync} from './task-sync.js';
 import {openTaskAtCursor} from './task-ui.js';
 import {sessionTasks} from './shared-ui.js';
@@ -109,9 +109,9 @@ class TempvsView extends ItemView {
     sequence.createDiv({cls:"tempvs-sequence-current"});
     sequence.createDiv({cls:"tempvs-sequence-next"});
     const sequenceActions=sequence.createDiv({cls:"tempvs-controls"});
-    button(sequenceActions,"Completa",()=>plugin.completeCurrentTask()).addClass("tempvs-sequence-complete");
-    button(sequenceActions,"Skip",()=>plugin.stepSequence(false));
-    button(sequenceActions,"Continua task",()=>plugin.stepSequence(true)).addClass("tempvs-sequence-hold");
+    button(sequenceActions,"Completa",()=>plugin.completeCurrentTask(sequence.dataset.current)).addClass("tempvs-sequence-complete");
+    button(sequenceActions,"Skip",()=>plugin.stepSequence(false,sequence.dataset.current));
+    button(sequenceActions,"Continua task",()=>plugin.stepSequence(true,sequence.dataset.current)).addClass("tempvs-sequence-hold");
     const controls = root.createDiv({cls:"tempvs-controls tempvs-primary-controls"});
     const pauseButton = button(controls,"Pausa",()=>plugin.togglePause());
     pauseButton.addClass("mod-cta","tempvs-pause-button");
@@ -356,11 +356,12 @@ class TempvsView extends ItemView {
     if(sequence){
       const info=active?.continuous&&phase?.kind==='work'?sequenceView(active):null;
       sequence.hidden=!info;
+      sequence.dataset.current=info?.current?.path||'';
       if(info){
         const pending=m=>m&&!liveTask(plugin,m)?.done;
         const label=m=>m.label.replace(/^⌚ /,'');
         const upcomingTasks=info.next.filter(pending);
-        sequence.querySelector(".tempvs-sequence-current").textContent=pending(info.current)?label(info.current)+" · "+mmss(Math.ceil(info.remaining))+" residui / "+mmss(info.current.seconds||0)+" previsti":"Tempo residuo della sessione";
+        sequence.querySelector(".tempvs-sequence-current").textContent=pending(info.current)?label(info.current)+" · "+(info.overrun>0?'+'+mmss(Math.floor(info.overrun))+' oltre stima':mmss(Math.ceil(info.remaining))+" residui")+" / "+mmss(info.current.seconds||0)+" previsti":"Tempo residuo della sessione";
         sequence.querySelector(".tempvs-sequence-next").textContent=upcomingTasks.length?"Successive: "+upcomingTasks.map(m=>label(m)+" ("+mmss(m.seconds||0)+")").join(" · "):"";
         const buttons=sequence.querySelectorAll("button");for(const b of buttons)b.disabled=!info.current||active.paused;
         sequence.querySelector(".tempvs-sequence-complete").disabled=!info.current||!liveTask(plugin,info.current)||Boolean(liveTask(plugin,info.current)?.done)||active.paused;
@@ -462,6 +463,7 @@ class TempvsView extends ItemView {
       for(const event of ordered){
         const item=calendar.createDiv({cls:"tempvs-session tempvs-calendar-event"});
         item.createEl("strong",{text:event.time+" · "+event.title});
+        if(calendarConflict(event,this.day,sessions))item.createEl("small",{cls:"tempvs-daily-warning",text:"Sovrapposizione con TEMPVS · evento invariato"});
       }
     }
     let body;
@@ -1020,9 +1022,11 @@ export default class TempvsPlugin extends Plugin {
     if(s&&skipCompletedSequence(s,m=>this.taskDone(m))){this.dirty=true;this.persist().catch(e=>new Notice(e.message));}
     this.refresh(true);
   }
-  async completeCurrentTask(){
-    this.record();const s=this.active(),info=s?.continuous&&sequenceView(s);
+  async completeCurrentTask(expected){
+    await this.elasticWrite;
+    this.record(false);const s=this.active(),info=s?.continuous&&sequenceView(s);
     const task=info?.current&&liveTask(this,info.current);
+    if(expected&&info?.current?.path!==expected)throw Error('La task corrente è cambiata; usa la checkbox nell’agenda per completare quella precedente.');
     if(!task||task.done||s.paused||this.breakOverlay?.visible||getPhase(s).kind!=='work')throw Error('Nessuna task in corso da completare.');
     await this.taskSync.complete(task);
   }
@@ -1064,26 +1068,28 @@ export default class TempvsPlugin extends Plugin {
     for(const view of views)view?.update?.(full);
     if(full)this.daily?.refresh();
   }
-  record() {
+  record(allowExtend=true) {
     const now = Date.now();
-    if ((this.eink && this.einkHidden) || now <= this.lastTick) { this.lastTick = now; return; }
+    if (now <= this.lastTick) { this.lastTick = now; return; }
+    const hidden=Boolean(this.eink&&this.einkHidden);
     const completed=new Map();
     const pending=this.elasticWrite&&this.state.sessions.find(s=>s.id===this.elasticId);
     const until=pending?Math.min(now,+sessionBounds(pending).end):now;
     for (const s of this.state.sessions) {
       if(pending&&s.id!==pending.id&&+sessionBounds(s).start>=+sessionBounds(pending).end)continue;
       if(s.continuous&&skipCompletedSequence(s,m=>this.taskDone(m)))this.dirty=true;
-      const elapsed = observeCycleWork(s, this.lastTick, until, this.eink ? Infinity : 15000,m=>this.taskDone(m));
+      const elapsed = observeCycleWork(s, this.lastTick, until, hidden?0:this.eink ? Infinity : 15000,m=>this.taskDone(m));
+      if(s.continuous&&!s.paused&&!s.finished&&+sessionBounds(s).start<until&&+sessionBounds(s).end>this.lastTick)this.dirty=true;
       if (elapsed > 0) { s.actualSeconds = (s.actualSeconds || 0) + elapsed; this.dirty = true; }
       const bounds=sessionBounds(s);
       if(pending&&s.id===pending.id)continue;
       const row=DAILY_AUTHORITY&&s.registerPlanned&&now>=+bounds.end&&!this.pendingCompletions?.has(s.id)?
         this.state.history.find(r=>r.sessionId===s.id&&r.planned&&r.canonical&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined):null;
-      if(row||s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
+      if(!hidden&&(row||s.registerPlanned&&!s.finished&&s.actualSeconds>0&&this.lastTick<+bounds.end&&now>=+bounds.end&&(this.eink||now-this.lastTick<=15000)))completed.set(s.id,Math.round((bounds.end-bounds.start)/1000));
     }
     this.lastTick = until;
     if(completed.size)this.queueCompleted(completed);
-    if(!pending)this.maybeExtend(this.active(),now);
+    if(allowExtend&&!hidden&&!pending)this.maybeExtend(this.active(),now);
   }
   queueCompleted(completed){
     this.pendingCompletions??=new Map();for(const [id,seconds] of completed)this.pendingCompletions.set(id,seconds);
@@ -1115,7 +1121,10 @@ export default class TempvsPlugin extends Plugin {
     for(const s of sessions){
       if(existing.has(s.id)||s.completed)continue;
       const flags=this.timerFlags[this.timerKey(s)];
-      if(flags && flags.until>Date.now())Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:Math.max(s.actualSeconds||0,flags.actualSeconds||0),phaseSchedule:flags.phaseSchedule,sequenceState:flags.sequenceState,observedCycles:flags.observedCycles});
+      if(flags && flags.until>Date.now()){
+        Object.assign(s,{paused:flags.paused,finished:flags.finished,actualSeconds:Math.max(s.actualSeconds||0,flags.actualSeconds||0),phaseSchedule:flags.phaseSchedule,sequenceState:flags.sequenceState,observedCycles:flags.observedCycles});
+        if(s.continuous&&Number.isFinite(flags.observedAt))observeCycleWork(s,flags.observedAt,Date.now(),0,m=>this.taskDone(m));
+      }
     }
   }
   async persist() {
@@ -1130,7 +1139,7 @@ export default class TempvsPlugin extends Plugin {
       if(session.completed){delete this.timerFlags[this.timerKey(session)];continue;}
       if(+bounds.end<=now || +bounds.start>now&&!session.phaseSchedule)continue;
       const key=this.timerKey(session);
-      this.timerFlags[key]={until:+bounds.end,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule,sequenceState:session.sequenceState,observedCycles:session.observedCycles};
+      this.timerFlags[key]={until:+bounds.end,observedAt:this.lastTick,paused:!!session.paused,finished:!!session.finished,actualSeconds:session.actualSeconds||0,phaseSchedule:session.phaseSchedule,sequenceState:session.sequenceState,observedCycles:session.observedCycles};
     }
     for(const note of this.estimates?.notes||[]){
       if(note.completed)this.noteFlags[note.path]={completed:true};
@@ -1248,14 +1257,17 @@ export default class TempvsPlugin extends Plugin {
     await this.daily.syncFile(allocation.file.path);
     throw Error('La daily usa ora il blocco unificato. Scegli la riga aggiornata per impostare l’orario.');
   }
-  async stepSequence(hold) {
-    this.record();
+  async stepSequence(hold,expected) {
+    await this.elasticWrite;
+    this.record(false);
     const s=this.active();
     if(!s?.continuous||s.paused||getPhase(s).kind!=='work')throw Error("Nessuna task in corso.");
+    if(expected&&sequenceView(s).current?.path!==expected)throw Error('La task corrente è già cambiata.');
     await this.change(()=>{if(hold)sequenceHold(s);else sequenceNext(s);skipCompletedSequence(s,m=>this.taskDone(m));});
     this.refresh(true);
   }
   async togglePause() {
+    await this.elasticWrite;
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
     await this.change(() => { s.paused = !s.paused; });
@@ -1263,9 +1275,10 @@ export default class TempvsPlugin extends Plugin {
     this.lastNotifiedPhase = this.currentNoticePhase(new Date(this.lastNoticeCheck));
   }
   async finish() {
+    await this.elasticWrite;
     const s = this.active();
     if (!s) throw Error("Nessuna sessione attiva.");
-    this.record();
+    this.record(false);
     const bounds=sessionBounds(s);
     let seconds=0;
     await this.change(() => { seconds=Math.max(0,Math.min(Math.round((bounds.end-bounds.start)/1000),Math.round((Date.now()-bounds.start)/1000)));s.finished = true; s.paused = false; });

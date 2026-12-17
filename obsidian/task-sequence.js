@@ -1,18 +1,21 @@
-// The single session clock supplies observed work seconds. A sequence does
-// not start, pause or own a second timer. Nothing changes task completion.
+// The session clock supplies work-phase time. The task countdown advances
+// even across unobserved gaps, while credited work remains measured only.
 function state(s){
  const m=s.members||[];
  const x=s.sequenceState;
  const paths=m.map(t=>t.path);
  if(x&&Array.isArray(x.credited)&&x.credited.length===m.length&&x.credited.every(n=>Number.isFinite(n)&&n>=0)&&
-    JSON.stringify(x.paths)===JSON.stringify(paths)&&Number.isInteger(x.index)&&x.index>=0&&x.index<=m.length)return x;
- return s.sequenceState={index:0,credited:m.map(()=>0),paths,hold:false};
+    JSON.stringify(x.paths)===JSON.stringify(paths)&&Number.isInteger(x.index)&&x.index>=0&&x.index<=m.length){
+  if(!Array.isArray(x.elapsed)||x.elapsed.length!==m.length||x.elapsed.some((n,i)=>!Number.isFinite(n)||n<x.credited[i]))x.elapsed=x.credited.slice();
+  return x;
+ }
+ return s.sequenceState={index:0,credited:m.map(()=>0),elapsed:m.map(()=>0),paths,hold:false};
 }
 function settle(s,x,isDone=()=>false){
  const m=s.members||[];
  while(x.index<m.length){
   if(isDone(m[x.index])){x.index++;x.hold=false;continue;}
-  if(x.hold||x.credited[x.index]<(m[x.index].seconds??0))break;
+  if(x.hold||x.elapsed[x.index]<(m[x.index].seconds??0))break;
   x.index++;
  }
 }
@@ -22,15 +25,15 @@ export function skipCompletedSequence(s,isDone){
 }
 export function remainingSequenceWork(s,isDone=()=>false){
  const x=state(s);
- return (s.members||[]).slice(x.index).reduce((sum,m,i)=>sum+(isDone(m)?0:Math.max(0,(m.seconds??0)-(x.credited[x.index+i]||0))),0);
+ return (s.members||[]).slice(x.index).reduce((sum,m,i)=>sum+(isDone(m)?0:Math.max(0,(m.seconds??0)-(x.elapsed[x.index+i]||0))),0);
 }
-export function advanceSequence(s,seconds,isDone=()=>false){
+export function advanceSequence(s,seconds,isDone=()=>false,credit=true){
  if(!s.continuous||!Number.isFinite(seconds)||seconds<=0)return;
  const x=state(s),m=s.members||[];
  settle(s,x,isDone);
  while(seconds>0&&x.index<m.length){
-  const n=x.hold?seconds:Math.min(seconds,Math.max(0,(m[x.index].seconds??0)-x.credited[x.index]));
-  x.credited[x.index]+=n;seconds-=n;
+  const n=x.hold?seconds:Math.min(seconds,Math.max(0,(m[x.index].seconds??0)-x.elapsed[x.index]));
+  x.elapsed[x.index]+=n;if(credit)x.credited[x.index]+=n;seconds-=n;
   if(x.hold)break;
   settle(s,x,isDone);
  }
@@ -38,7 +41,7 @@ export function advanceSequence(s,seconds,isDone=()=>false){
 export function sequenceView(s){
  const x=state(s),m=s.members||[];
  settle(s,x);
- return {current:m[x.index],next:m.slice(x.index+1),hold:x.hold,remaining:Math.max(0,(m[x.index]?.seconds??0)-(x.credited[x.index]??0)),overrun:Math.max(0,(x.credited[x.index]??0)-(m[x.index]?.seconds??0))};
+ return {current:m[x.index],next:m.slice(x.index+1),hold:x.hold,remaining:Math.max(0,(m[x.index]?.seconds??0)-(x.elapsed[x.index]??0)),overrun:Math.max(0,(x.elapsed[x.index]??0)-(m[x.index]?.seconds??0))};
 }
 export function sequenceNext(s){
  const x=state(s);x.index=Math.min((s.members||[]).length,x.index+1);x.hold=false;settle(s,x);
