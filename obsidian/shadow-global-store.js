@@ -4,6 +4,7 @@ import {shadowDayStore,canonicalShadowJSON as canonical} from './shadow-day-stor
 import {inspectShadowInventory,reconcileShadowInventory} from './shadow-global-reconciliation.js';
 import {inspectGroupRows} from './group-identity.js';
 import {proposeShadowCompletion,captureShadowTimer} from './shadow-completion.js';
+import {materializeNewShadowSlots} from './shadow-materialization.js';
 import {isCalendarDate} from '../core/tempo-core.js';
 
 const fail=m=>{throw Error('R011 transaction: '+m);};
@@ -137,7 +138,7 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
   const revision=await stageManifest(m);
   return finish(revision);
  }
- async function prepare({expectedHead,now,makeId,completion}){
+ async function prepare({expectedHead,now,makeId,completion,materializeNew=false}){
   const {m,days}=await ready(expectedHead);
   const s=await sources(days,{allowEdits:!completion});
   let result;
@@ -153,6 +154,18 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
   }else{
    if(!s.changes.length)return {already:true,head:expectedHead};
    result=reconcileShadowInventory({days,expectedHeads:m.heads,changes:s.changes,reservedIds:m.reservedIds,retiredIds:m.retiredIds,now,makeId});
+   // Opt-in experimental host only. Materialize before staging, not as a
+   // second transaction that could leave new requests without a timer.
+   if(materializeNew){
+    const materialized=[];
+    for(const day of result.days){
+     if(!day.body.groups.some(g=>g.entries.some(e=>e.record===null))){materialized.push(day);continue;}
+     const source=await readSource(day.date);
+     if(typeof source!=='string'||await sum(source)!==s.sources.find(x=>x.date===day.date).digest)fail('daily changed before materialization');
+     materialized.push(materializeNewShadowSlots({day,source,defaults}));
+    }
+    result={...result,days:materialized};
+   }
   }
   checkReserved(result.days,m.reservedIds,result.retiredIds);
   const writes=[],heads=[];
