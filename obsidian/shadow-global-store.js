@@ -221,7 +221,28 @@ export function shadowGlobalStore({adapter,digest,readSource,defaults}){
   await checkSources(m.sources);
   return {head:revision,replayed:false};
  }
+ // Discover only the unique transaction directly descended from the trusted
+ // checkpoint. Discovery never writes or silently advances a local checkpoint.
+ async function recoveryCandidate(expectedHead){
+  if(!hash(expectedHead))fail('trusted global head required');
+  const l=await ledger();
+  if(!l.revisions.has(expectedHead))fail('trusted checkpoint not synchronized');
+  let revision,status;
+  if(l.head===expectedHead){
+   if(!l.pending)return null;
+   revision=l.pending;status='pending';
+  }else if(!l.pending&&l.head&&l.revisions.get(l.head).parent===expectedHead){
+   revision=l.head;status='committed';
+  }else fail('global recovery is not a unique direct successor');
+  const m=l.revisions.get(revision);
+  if(m.parent!==expectedHead)fail('recovery parent mismatch');
+  await checkSources(m.sources);
+  if(status==='committed')await ready(revision);
+  else await requireLedger(expectedHead,revision);
+  return {revision,status};
+ }
  return {
+  recoveryCandidate:expectedHead=>exclusive(adapter,()=>recoveryCandidate(expectedHead)),
   bootstrap:args=>exclusive(adapter,()=>bootstrap(args)),
   prepare:args=>exclusive(adapter,()=>prepare(args)),
   resume:revision=>exclusive(adapter,()=>finish(revision)),
