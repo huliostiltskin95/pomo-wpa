@@ -8,6 +8,7 @@ import {createShadowRuntime,projectShadowDay,hasShadowGroups} from './shadow-run
 import {inspectGroupRows,proposeGroupIdentities} from './group-identity.js';
 import {blockIdentity,findDailyBlocks,replaceDailyBlock} from './daily-plan.js';
 import {sessionBounds} from '../core/tempo-core.js';
+import {proposeShadowRowEdit} from './shadow-row-edit.js';
 
 const key='tempo-pomodoro:r011-pilot-v1';
 const fail=m=>{throw Error('TEMPVS beta R011: '+m);};
@@ -57,6 +58,14 @@ export function restoreShadowPilot(plugin){
  if(typeof binding.path!=='string'||typeof binding.date!=='string'||typeof binding.blockId!=='string'||typeof binding.checkpoint!=='string')fail('configurazione locale non valida');
  return host(plugin,binding).runtime;
 }
+async function backupDaily(vault,context){
+ const dir='.tempvs-pilot-backup',path=dir+'/'+context.date+'-'+await digest(context.markdown)+'.md';
+ if(!await vault.adapter.stat(dir))await vault.adapter.mkdir(dir);
+ const existing=await vault.adapter.stat(path);
+ if(!existing)await vault.create(path,context.markdown);
+ if(await vault.adapter.read(path)!==context.markdown)fail('backup non verificato');
+ return path;
+}
 export async function activateShadowPilot(plugin,file,{now=new Date()}={}){
  if(!file?.path)fail('apri una daily note');
  const local=storage(plugin.app);
@@ -90,11 +99,7 @@ export async function activateShadowPilot(plugin,file,{now=new Date()}={}){
   projectShadowDay({day:{date:context.date,body},source:marked,blockId,state});
   const config={path:file.path,date:context.date,blockId},h=host(plugin,config),vault=plugin.app.vault;
   for(const dir of ['.tempvs','.tempvs-global','.tempvs-intents'])if((await h.adapter.list(dir)).length)fail('archivio già presente: nessuna sovrascrittura');
-  const backupDir='.tempvs-pilot-backup',backupPath=backupDir+'/'+context.date+'-'+await digest(context.markdown)+'.md';
-  if(!await vault.adapter.stat(backupDir))await vault.adapter.mkdir(backupDir);
-  if(await vault.adapter.stat(backupPath))fail('backup già presente: controlla il tentativo precedente');
-  await vault.create(backupPath,context.markdown);
-  if(await vault.adapter.read(backupPath)!==context.markdown)fail('backup non verificato');
+  const backupPath=await backupDaily(vault,context);
   // Stage before marking the live note. A failure before vault.process
   // leaves the original daily intact and the partial archive visible.
   h.setBootstrap(marked);
@@ -128,4 +133,47 @@ export function shadowPilotStatus(plugin){
  const c=JSON.parse(b.checkpoint);
  if(!hash(c.head))fail('checkpoint non valido');
  return {...b,...c};
+}
+
+async function pilotContext(plugin){
+ const b=shadowPilotStatus(plugin);
+ if(!b||!plugin.daily.shadowRuntime)fail('attiva prima l’archivio della giornata');
+ await plugin.daily.ready;
+ const context=await plugin.daily.context(b.path);
+ if(!context||context.kind||context.date!==b.date||blockIdentity(context.block.source)!==b.blockId)fail('daily del collaudo non disponibile');
+ return {b,context,day:await plugin.daily.shadowRuntime.readDay(b.date)};
+}
+export async function shadowPilotRows(plugin){
+ const {context}=await pilotContext(plugin);
+ const rows=inspectGroupRows(context.block.source,plugin.state.defaults.simple.areas,plugin.state.defaults).rows.filter(r=>r.id);
+ return {source:context.block.source,rows:rows.map(r=>({id:r.id,raw:r.raw}))};
+}
+export async function previewShadowPilotRow(plugin,{source,groupId,replacement}){
+ const {b,context,day}=await pilotContext(plugin);
+ return proposeShadowRowEdit({source:context.block.source,expectedSource:source,groupId,replacement,day,state:plugin.state,blockId:b.blockId,now:new Date()});
+}
+export async function applyShadowPilotRow(plugin,args){
+ const result=await plugin.daily.queue(async()=>{
+  const {b,context,day}=await pilotContext(plugin),state=plugin.state;
+  const p=proposeShadowRowEdit({source:context.block.source,expectedSource:args.source,groupId:args.groupId,replacement:args.replacement,day,state,blockId:b.blockId,now:new Date()});
+  const old=inspectGroupRows(context.block.source,state.defaults.simple.areas,state.defaults).rows.find(r=>r.id===args.groupId);
+  const next=inspectGroupRows(p.source,state.defaults.simple.areas,state.defaults).rows.find(r=>r.id===args.groupId);
+  const keys=slots=>canonicalShadowJSON(json(slots.map(s=>Object.fromEntries(Object.entries(s).filter(([k])=>k!=='sourceRow')))));
+  if(p.removed||!p.created||next.slots.length<=old.slots.length||keys(old.slots)!==keys(next.slots.slice(0,old.slots.length)))fail('beta: sono ammesse soltanto estensioni della durata senza modificare i cicli precedenti');
+  const vault=plugin.app.vault,backupPath=await backupDaily(vault,context);
+  await vault.process(context.file,current=>{
+   if(current!==context.markdown||plugin.state!==state)fail('daily o stato cambiato durante il salvataggio');
+   for(const leaf of plugin.app.workspace.getLeavesOfType?.('markdown')||[]){
+    if(leaf.view?.file?.path===b.path&&leaf.view.editor&&leaf.view.editor.getValue()!==current)fail('salva la nota prima di applicare');
+   }
+   const blocks=findDailyBlocks(current);
+   if(blocks.length!==1||blocks[0].source!==args.source)fail('blocco modificato');
+   return replaceDailyBlock(current,blocks[0],p.source);
+  });
+  return {path:b.path,backupPath};
+ });
+ // Never restore Markdown blindly if an intent might already exist.
+ // On failure preserve the edited source, backup and explicit recovery.
+ await plugin.daily.syncFile(result.path,{force:true});
+ return result;
 }
