@@ -59,7 +59,7 @@ export function restoreShadowPilot(plugin){
  return host(plugin,binding).runtime;
 }
 async function backupDaily(vault,context){
- const dir='.tempvs-pilot-backup',path=dir+'/'+context.date+'-'+await digest(context.markdown)+'.md';
+ const dir='.tempvs-pilot-backup',path=dir+'/'+context.date+'-'+await digest(context.markdown)+'.txt';
  if(!await vault.adapter.stat(dir))await vault.adapter.mkdir(dir);
  const existing=await vault.adapter.stat(path);
  if(!existing)await vault.create(path,context.markdown);
