@@ -1,0 +1,26 @@
+name: TEMPVS beta.5 final R008 smoke (no publish)
+on:
+  push:
+    branches: ['test/tempvs-beta5-final-smoke']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 06683c9b315a5a9d771c5932a9abea6981ca19f9
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 06683c9b315a5a9d771c5932a9abea6981ca19f9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-package-lock
+      - run: node obsidian/build.mjs --pilot
+      - name: Execute excluded R008 smoke against exact beta.5 sources
+        env:
+          TEMPVS_PILOT_TEST: '1'
+          TZ: Europe/Rome
+        run: node --test --test-timeout=20000 --test-name-pattern='R008 pilot:' tests/obsidian-runtime.smoke.mjs
