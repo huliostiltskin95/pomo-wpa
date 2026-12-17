@@ -1,5 +1,5 @@
 import {PILOT_PROFILE} from './pilot-profile.js';
-import {activateShadowPilot,restoreShadowPilot,shadowPilotStatus} from './shadow-pilot.js';
+import {activateShadowPilot,restoreShadowPilot,shadowPilotStatus,shadowPilotRows,previewShadowPilotRow,applyShadowPilotRow} from './shadow-pilot.js';
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
@@ -769,6 +769,36 @@ export default class TempvsPlugin extends Plugin {
           new Notice('R011 attivo. Backup: '+r.backupPath,15000);
         });
         modal.open();
+      }});
+      this.addCommand({id:'r010-edit',name:'Beta: modifica riga aggregata TEMPVS',callback:async()=>{
+        try{
+          const data=await shadowPilotRows(this),modal=new Modal(this.app),root=modal.contentEl;
+          root.createEl('h2',{text:'Modifica riga aggregata'});
+          root.createEl('p',{text:'In questa beta puoi estendere la durata, lasciando intatte le sessioni già pianificate o registrate.'});
+          const select=root.createEl('select'),editor=root.createEl('textarea');
+          for(const row of data.rows)select.createEl('option',{text:row.raw,value:row.id});
+          const output=root.createDiv(),apply=button(root,'Applica estensione',async()=>{
+            const args={source:data.source,groupId:select.value,replacement:editor.value};
+            if(!confirmed||JSON.stringify(args)!==confirmed)throw Error('Ripeti l’anteprima prima di applicare.');
+            apply.disabled=true;
+            const r=await applyShadowPilotRow(this,args);modal.close();new Notice('Riga aggiornata. Backup: '+r.backupPath,15000);
+          });
+          let confirmed=null;
+          const reset=()=>{confirmed=null;apply.disabled=true;output.empty();};
+          const choose=()=>{editor.value=data.rows.find(r=>r.id===select.value)?.raw||'';reset();};
+          select.addEventListener('change',choose);editor.addEventListener('input',reset);
+          button(root,'Anteprima',async()=>{
+            reset();
+            const args={source:data.source,groupId:select.value,replacement:editor.value};
+            const p=await previewShadowPilotRow(this,args);
+            output.createEl('p',{text:p.kept+' conservate · '+p.created+' nuove · '+p.removed+' rimosse'});
+            for(const s of p.slots)output.createEl('p',{text:(s.start||'Senza orario')+' · '+s.minutes+' min · '+(s.completed?'Registrata':s.new?'Nuova':'Pianificata')});
+            const append=p.created>0&&p.removed===0;
+            if(append&&JSON.stringify(args)===JSON.stringify({source:data.source,groupId:select.value,replacement:editor.value})){confirmed=JSON.stringify(args);apply.disabled=false;}
+            else output.createEl('p',{text:'In questa beta il salvataggio consente soltanto estensioni.'});
+          });
+          choose();modal.open();
+        }catch(e){new Notice(e.message,10000);}
       }});
       this.addCommand({id:'r011-status',name:'Beta: stato archivio sperimentale',callback:()=>{
         const modal=new Modal(this.app),r=shadowPilotStatus(this);
