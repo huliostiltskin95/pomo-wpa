@@ -95,3 +95,24 @@ test('R011 reconciliation: midnight uses actual parser bounds; moved individual 
  s.timerEndsAt=new Date(+new Date(s.timerEndsAt)+60000).toISOString();
  assert.throws(()=>execute(f,'+23:30 1h30m (30m) [[A]]'),/individual exception/);
 });
+
+test('R011 reconciliation: future individual assignments and pause exceptions are never silently removed',()=>{
+ const f=fixture();
+ f.entries[2].session.linkedNotes=[{path:'B',label:'B'}];
+ const before=structuredClone(f.state);
+ assert.throws(()=>execute(f,'+09:00 1h (30m) [[A|Titolo]]'),/protected slot old-3/);
+ const kept=execute(f,'+09:00 3h (30m) [[A|Titolo]]');
+ assert.deepEqual(kept.entries[2].session,f.entries[2].session);
+ f.entries[3].session.breakEnabled=false;
+ assert.throws(()=>execute(f,'+09:00 1h30m (30m) [[A|Titolo]]'),/protected slot old-4/);
+ assert.equal(f.entries[2].session.linkedNotes[0].path,'B');
+ assert.deepEqual(f.state.history,before.history);
+});
+test('R011 reconciliation: finished but not recorded timer remains intact with no inferred credit',()=>{
+ const f=fixture();
+ Object.assign(f.entries[0].session,{finished:true,actualSeconds:1300,actualSource:'timer',observedCycles:[{work:1300}]});
+ const r=execute(f,'+09:00 3h (30m) [[A|Titolo]]','09:31:00');
+ assert.deepEqual(r.entries[0].session,f.entries[0].session);
+ assert.equal(totals(r.entries.flatMap(e=>e.record?[e.record]:[])).size,0);
+ assert.throws(()=>execute(f,'+09:30 2h (30m) [[A|Titolo]]','09:31:00'),/protected slot old-1/);
+});
