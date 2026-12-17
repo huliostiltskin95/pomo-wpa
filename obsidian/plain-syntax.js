@@ -1,3 +1,4 @@
+import {isContinuousLine} from './continuous-intervals.js';
 // Adapt the short forms at the input boundary so IDs, credits and write-back
 // still use the same planners as existing notes.
 const activity = /^([^\[\]]+?)\s+(\d+(?:[.,]\d+)?[hms])(?:\s+x(\d+))?(?:\s+(\d\d:\d\d))?\s+((?:\[\[[^\[\]]+\]\](?:\s+|$))+)$/i;
@@ -30,7 +31,7 @@ const calendarTime = String.raw`(Tutto il giorno|\d\d:\d\d–\d\d:\d\d)`;
 const calendarEntry = new RegExp('^Google Calendar · '+calendarTime+' · (.+)$');
 const legacyCalendarEntry = new RegExp('^Calendar · '+calendarTime+String.raw` · (.*?) <!-- gcal:[\w-]+(?: area:[^ ]+)? -->$`);
 export const matchCalendarEntry = line => calendarEntry.exec(line) || legacyCalendarEntry.exec(line);
-export const isReminder = line => Boolean(matchCalendarEntry(line)) || /^\s*\[\[[^\[\]\n|]+(?:\|[^\[\]\n|]+)?\]\]\s*$/.test(line);
+export const isReminder = line => isContinuousLine(line) || Boolean(matchCalendarEntry(line)) || /^\s*\[\[[^\[\]\n|]+(?:\|[^\[\]\n|]+)?\]\]\s*$/.test(line);
 
 // An explicit @area distinguishes a flexible allocation from credited time.
 export function flexibleAllocation(line) {
