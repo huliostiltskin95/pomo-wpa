@@ -1254,3 +1254,29 @@ test('pilot activates both readers through ordinary entry points', {skip:process
  assert.equal(p.taskSync.index('Task.md','- [ ] Routine ⌚️40m! @Studio')[0].slotMinutes.join(','),'30,10');
  await p.onunload();
 });
+
+test('pilot opens beta.3 daily without shadow archive, removes only old markers, and replays retroactive edits and deletion',{skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ for(const mobile of [false,true]){
+  const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
+  const marker=' <!-- tempvs-group:1f1522a7-b46b-48b3-ab98-e4bd343092fb -->';
+  const vault=dailyVault(p,'<!-- tempvs-block:old-r011 -->\n@Studio = 8h\n+08:00 2h (30m) [[A]]'+marker+'\n@Personale = 8h');
+  vault.file.path='Daily/2000-01-02.md';vault.file.basename='2000-01-02';
+  p.app.loadLocalStorage=k=>k==='tempo-pomodoro:r011-pilot-v1'?{checkpoint:'old beta.3 data not used'}:undefined;
+  await p.onload();
+  assert.ok(!p.commands.some(c=>c.id==='r011-activate'));
+  await p.daily.syncFile(vault.file.path,{force:true});
+  assert.equal(p.state.history.length,4);assert.ok(p.state.history.every(r=>r.completed));
+  assert.equal(p.state.history.reduce((n,r)=>n+r.completedSeconds,0),7200);
+  assert.ok(!vault.text().includes('tempvs-group:'));assert.ok(!vault.text().includes('tempvs-block:'));
+  assert.ok(vault.text().endsWith('Altre note.\n'));
+  const corrected=vault.text().replace('+08:00 2h (30m) [[A]]','+08:00 1h (30m) [[B]]');
+  vault.edit(corrected);await p.daily.syncFile(vault.file.path,{force:true});
+  assert.equal(vault.text(),corrected);assert.equal(p.state.history.length,2);
+  assert.ok(p.state.history.every(r=>r.linkedNotes[0].path==='B'&&r.completed));
+  assert.equal(p.state.history.reduce((n,r)=>n+r.completedSeconds,0),3600);
+  const deleted=corrected.replace('+08:00 1h (30m) [[B]]\n','');vault.edit(deleted);
+  await p.daily.syncFile(vault.file.path,{force:true});assert.equal(vault.text(),deleted);
+  assert.equal(p.state.history.length,0);assert.equal(p.state.sessions.length,0);
+  await p.onunload();
+ }
+});
