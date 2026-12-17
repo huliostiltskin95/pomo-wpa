@@ -34,7 +34,7 @@ export class TaskSync {
   return {path:file.path,title:String(cache?.frontmatter?.title||file.basename||note.label||file.path),...model,issues:[...model.issues,...state.issues]};
  }
  tasksApi(){return this.plugin.app.plugins?.getPlugin?.('obsidian-tasks-plugin')?.apiV1||
-  this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;}
+  this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1||this.plugin.app.plugins?.getPlugin?.('obsidian-tasks')?.apiV1||this.plugin.app.plugins?.plugins?.['obsidian-tasks']?.apiV1;}
  async completeResource(task,day){
   return this.enqueue(async()=>{
    if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');

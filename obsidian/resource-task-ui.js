@@ -18,13 +18,13 @@ function action(el,label,fn){
  return b;
 }
 const allowed=p=>{if(p.breakOverlay?.visible)throw Error('Durante la pausa immersiva usa soltanto il selettore protetto.');};
-function resourceModal(p,id,row,expected){
+function resourceModal(p,id,row,expected,append=false){
  allowed(p);
  const modal=new Modal(p.app);
  modal.onClose=()=>modal.contentEl.empty();
  modal.onOpen=()=>{
   const el=modal.contentEl;
-  el.createEl('h3',{text:'Associa risorsa'});
+  el.createEl('h3',{text:append?'Aggiungi risorsa':'Associa risorsa'});
   const search=el.createEl('input',{attr:{type:'search',placeholder:'Cerca una nota','aria-label':'Cerca nota'}});
   const list=el.createDiv(),selected=el.createDiv();
   let file=null;
@@ -47,7 +47,7 @@ function resourceModal(p,id,row,expected){
     const label=(title(file)+(heading?' · '+heading:'')).replace(/[\[\]|\r\n]/g,' ');
     await memberEdit(p.daily,id,expected,update=>update(row.sessionId,draft=>{
      if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile per l’associazione.');
-     draft.linkedNotes=[{path,label}];delete draft.resourceOrder;
+     if(append){if(draft.linkedNotes.some(n=>n.path===path))throw Error('Risorsa già associata.');draft.linkedNotes.push({path,label});}else draft.linkedNotes=[{path,label}];delete draft.resourceOrder;
     }),()=>allowed(p));
     modal.close();
    });
@@ -59,7 +59,7 @@ function resourceModal(p,id,row,expected){
    if(files.length>100)list.createEl('small',{text:'Affina la ricerca per visualizzare le altre note.'});
   }
   search.oninput=show;show();
-  if(row.linkedNotes?.length)action(el,'Rimuovi associazione',async()=>{
+  if(!append&&row.linkedNotes?.length)action(el,'Rimuovi associazione',async()=>{
    await memberEdit(p.daily,id,expected,update=>update(row.sessionId,draft=>{
     if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile.');
     draft.linkedNotes=[];delete draft.resourceOrder;
@@ -72,7 +72,7 @@ export function renderResourcePanel(parent,p,row,id,session,view){
  if(!isResourceSession(row))return false;
  const binding=p.daily.bindings[id];if(!binding)return false;
  const canEdit=editable(row,session);
- if(canEdit&&!row.locked)action(parent,'Associa risorsa',()=>resourceModal(p,id,row,binding.source));
+ if(canEdit&&!row.locked){action(parent,'Associa risorsa',()=>resourceModal(p,id,row,binding.source));if(row.linkedNotes?.length)action(parent,'Aggiungi risorsa',()=>resourceModal(p,id,row,binding.source,true));}
  if(canEdit){
   const settings=parent.createEl('details');settings.createEl('summary',{text:'Opzioni sessione'});
   const change=fn=>memberEdit(p.daily,id,binding.source,update=>update(row.sessionId,fn),()=>allowed(p));
@@ -103,7 +103,7 @@ export function renderResourcePanel(parent,p,row,id,session,view){
    if(!model){group.createEl('small',{text:'Risorsa non trovata.'});continue;}
    const suffix=note.path.split('#').slice(1).join('#');if(suffix)group.createEl('small',{text:suffix});
    group.createEl('small',{text:'Stima residua · '+readableDuration(model.remainingSeconds)});
-   if(model.mode==='routine'){
+   if(model.mode==='routine'&&row.linkedNotes.length===1){
     const draft=routineDraft(model,row.resourceOrder);
     group.createEl('small',{text:'Routine · acquisizione all’avvio · '+readableDuration(draft.seconds)+' stimate'});
     if(draft.seconds>Math.round(row.minutes*60))group.createEl('small',{text:'Stima superiore alla fascia: estensione automatica se necessaria e compatibile con le sessioni successive.',attr:{role:'alert'}});

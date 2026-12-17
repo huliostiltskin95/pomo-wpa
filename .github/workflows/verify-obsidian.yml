@@ -59,7 +59,7 @@ jobs:
         env:
           TEMPVS_PILOT_TEST: '1'
           TZ: Europe/Rome
-        run: node --test --test-timeout=20000 --test-name-pattern='pilot (opens|activates)|R008 pilot:|manual task scheduling|Q07 abbreviated|Q08 candidate partial|Q08 exact manual|Q08 one-second|Q09 exact|Q09 split|Q10 historical|UI-I007 automatic routine' tests/obsidian-runtime.smoke.mjs
+        run: node --test --test-timeout=20000 --test-name-pattern='pilot (opens|activates)|R008 pilot:|manual task scheduling|Q07 abbreviated|Q08 candidate partial|Q08 exact manual|Q08 one-second|Q09 exact|Q09 split|Q10 historical|UI-I007 automatic routine|UI-I007 protected break resource' tests/obsidian-runtime.smoke.mjs
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Stable UI

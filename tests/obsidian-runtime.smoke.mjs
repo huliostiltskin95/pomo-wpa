@@ -1345,3 +1345,28 @@ test('UI-I007 automatic routine acquires latest occurrences at start and retains
  assert.equal(p.state.history.find(r=>r.sessionId===row.sessionId).members.length,2);
  await p.onunload();
 });
+
+test('UI-I007 protected break resource picker assigns future resource without modifying task source', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2099-12-28T08:55:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();
+ const vault=p.app.vault,note=await vault.create('BreakResource.md','# Lettura\n- [ ] A ⌚️5m');
+ p.app.metadataCache={getFileCache:()=>({frontmatter:{title:'Lettura'},headings:[{heading:'Lettura'}]}),getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ const day=await vault.create('2099-12-28.md','~~~TEMPVS\n@Studio = 1h\n+09:00 30m\n+09:30 30m\n~~~');
+ await p.daily.syncFile(day.path);
+ time=+new Date('2099-12-28T09:26:00');
+ const active=p.active(),phase={kind:'break',end:new realDate('2099-12-28T09:30:00')};
+ const target=p.breakResourceOptions(active,phase).find(o=>o.row.start==='09:30');
+ assert.ok(target);
+ const before=note.text;
+ await p.confirmBreakResource(active,phase,target,{path:note.path,heading:'Lettura'});
+ assert.equal(note.text,before);
+ const row=p.state.history.find(r=>r.sessionId===target.key);
+ assert.equal(row.linkedNotes[0].path,'BreakResource.md#Lettura');
+ assert.equal(row.members.length,0);
+ assert.equal(row.minutes,30);
+ assert.match(day.text,/BreakResource.md#Lettura/);
+ await assert.rejects(p.confirmBreakResource(active,phase,target,{path:note.path,heading:'Lettura'},()=>false),/pausa/);
+ await p.onunload();
+});

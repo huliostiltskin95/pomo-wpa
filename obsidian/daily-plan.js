@@ -198,7 +198,7 @@ function correctNoteWork(previous,seconds){
  return previous?.noteEstimateId?{[previous.noteEstimateId]:seconds}:{};
 }
 // Compare source-owned fields, not source positions or object key ordering.
-const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','focusMinutes','customBreakMinutes','cycleMinutes'];
+const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','resourceOrder','focusMinutes','customBreakMinutes','cycleMinutes'];
 const replayValue=value=>Array.isArray(value)?value.map(replayValue):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,replayValue(value[k])])):value;
 export const replayKey=row=>JSON.stringify(replayFields.map(key=>replayValue(row[key])));
 // Explicit writers authorize only their own record changes; automatic replay has no exception.

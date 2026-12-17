@@ -1,9 +1,9 @@
 import {nextBreakTarget,breakTaskCandidates,dependencyIndex,tasksSnapshot,semanticTasks} from './break-task-policy.js';
 import {TaskSync} from './task-sync.js';
-import {taskNote} from './task-syntax.js';
+import {taskNote,taskTarget} from './task-syntax.js';
 import {dayRecords,editable,assertCompatible,memberEdit,prospectiveParts,editProspectiveMembers,replanSession} from './session-edit.js';
 import {membersOf,splitCredit,taskUnitSeconds,taskWorkSeconds} from './shared-sessions.js';
-import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
+import {sessionBounds,formatTime,localDateString,getPhase} from '../core/tempo-core.js';
 
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
 export function breakSessionOptions(plugin,active,phase){
@@ -212,4 +212,80 @@ export async function confirmBreakSelection(plugin,active,phase,settings,initial
  if(fresh.internal)await editProspectiveMembers(plugin.daily,fresh.id,fresh.source,fresh.session.id,
   fresh.session.internalBoundary,+sessionBounds(fresh.session).end,mutate,guard);
  else await memberEdit(plugin.daily,fresh.id,fresh.source,update=>update(fresh.session.id,mutate),guard);
+}
+
+
+// The production break picker never opens a note, assigns a task or rewrites
+// the interval that has just elapsed. All changes target one future daily row.
+const resourceEligible=row=>row?.canonical&&row.planned&&!row.locked&&!row.conflict&&!row.continuous&&
+ !membersOf(row).length&&row.actualWorkSeconds===undefined&&row.cycleAttributions===undefined&&
+ !(row.linkedNotes||[]).some(taskTarget);
+export function resourceReference(plugin,path,heading=''){
+ const f=plugin.app.vault.getAbstractFileByPath(path);
+ if(!f||f.extension!=='md'||/[\[\]|\r\n#]/.test(path)||/[\[\]|\r\n]/.test(heading)||heading.startsWith('^'))throw Error('Risorsa non disponibile.');
+ const cache=plugin.app.metadataCache?.getFileCache?.(f);
+ if(heading&&(cache?.headings||[]).filter(h=>h.heading===heading).length!==1)throw Error('La sezione è cambiata o è ambigua.');
+ return {path:path+(heading?'#'+heading:''),label:String(cache?.frontmatter?.title||f.basename||f.path).replace(/[\[\]|\r\n]/g,' ')+(heading?' · '+heading.replace(/[\[\]|\r\n]/g,' '):'')};
+}
+export async function confirmBreakResource(plugin,active,phase,initial,reference,alive=()=>true){
+ const guard=()=>{
+  const now=Date.now(),live=plugin.active?.(),current=live&&getPhase(live,new Date(now));
+  if(!alive()||phase.kind!=='break'||now>=+phase.end||live?.id!==active?.id||current?.kind!=='break'||+current.end!==+phase.end)
+   throw Error('La pausa è terminata o è cambiata.');
+ };
+ guard();
+ const current=breakSessionOptions(plugin,active,phase).find(o=>o.key===initial.key);
+ if(!current||current.id!==initial.id||current.source!==initial.source||!resourceEligible(current.row))
+  throw Error('La pianificazione è cambiata.');
+ const note=reference?resourceReference(plugin,reference.path,reference.heading):null;
+ await memberEdit(plugin.daily,current.id,current.source,update=>update(current.key,draft=>{
+  guard();
+  if(!resourceEligible(draft))throw Error('La sessione non è più disponibile.');
+  draft.linkedNotes=note?[note]:[];delete draft.resourceOrder;
+ }),guard);
+}
+export function mountBreakResourcePicker(plugin,container,active,phase,stillOpen){
+ const status=el(container,'p','Scegli una risorsa per una sessione futura.');
+ const choice=el(container,'select');choice.setAttribute('aria-label','Sessione da preparare');
+ const search=el(container,'input');search.type='search';search.placeholder='Cerca una nota';search.setAttribute('aria-label','Cerca risorsa');
+ const files=el(container,'select');files.setAttribute('aria-label','Risorsa');
+ const scope=el(container,'select');scope.setAttribute('aria-label','Sezione della risorsa');
+ const save=el(container,'button','Conferma risorsa'),remove=el(container,'button','Rimuovi associazione');
+ save.type=remove.type='button';
+ const alive=()=>stillOpen()&&container.isConnected;
+ let options=[];
+ const title=f=>String(plugin.app.metadataCache?.getFileCache?.(f)?.frontmatter?.title||f.basename||f.path);
+ const headings=()=>{
+  scope.replaceChildren();el(scope,'option','Intero file').value='';
+  const f=plugin.app.vault.getAbstractFileByPath(files.value),hs=f?plugin.app.metadataCache?.getFileCache?.(f)?.headings||[]:[];
+  for(const h of hs)if(hs.filter(x=>x.heading===h.heading).length===1)el(scope,'option',h.heading).value=h.heading;
+  save.disabled=!files.value||!choice.value;remove.disabled=!choice.value;
+ };
+ const filter=()=>{
+  files.replaceChildren();el(files,'option','Scegli una nota').value='';
+  const query=search.value.toLowerCase();
+  const matches=(plugin.app.vault.getMarkdownFiles?.()||[]).filter(f=>(title(f)+' '+f.path).toLowerCase().includes(query));
+  for(const f of matches.slice(0,100))el(files,'option',title(f)+' · '+f.path).value=f.path;
+  headings();
+ };
+ const load=(selected)=>{
+  if(!alive())return;
+  options=breakSessionOptions(plugin,active,phase).filter(o=>resourceEligible(o.row));
+  choice.replaceChildren();
+  for(const o of options)el(choice,'option',(o.free?'Senza orario':formatTime(sessionBounds(o.session).start))+' · '+o.row.area+' · '+o.row.minutes+'m').value=o.key;
+  if(selected&&options.some(o=>o.key===selected))choice.value=selected;
+  status.textContent=options.length?'Risorsa attuale: '+(options.find(o=>o.key===choice.value)?.row.linkedNotes?.map(n=>n.label||n.path).join(', ')||'nessuna'):'Nessuna sessione futura disponibile.';
+  filter();
+ };
+ choice.addEventListener('change',()=>load(choice.value));search.addEventListener('input',filter);files.addEventListener('change',headings);
+ const commit=async(clear)=>{
+  const initial=options.find(o=>o.key===choice.value);if(!initial||!alive())return;
+  save.disabled=remove.disabled=true;
+  try{
+   await confirmBreakResource(plugin,active,phase,initial,clear?null:{path:files.value,heading:scope.value},alive);
+   if(alive()){load(initial.key);status.textContent+=' · salvata';}
+  }catch(e){if(alive()){status.textContent=e.message;headings();}}
+ };
+ save.addEventListener('click',()=>void commit(false));remove.addEventListener('click',()=>void commit(true));
+ void plugin.daily.ready.then(()=>load()).catch(e=>{if(alive())status.textContent=e.message;});
 }

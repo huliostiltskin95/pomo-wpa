@@ -11,7 +11,7 @@ import {openTaskAtCursor} from './task-ui.js';
 import {sessionTasks} from './shared-ui.js';
 import {taskWindows} from './task-agenda.js';
 import {membersOf} from './shared-sessions.js';
-import {mountBreakTaskPicker,snapshot,confirmBreakSelection} from './break-task-picker.js';
+import {mountBreakTaskPicker,snapshot,confirmBreakSelection,mountBreakResourcePicker,confirmBreakResource,breakSessionOptions} from './break-task-picker.js';
 import {ImmersiveBreak,normalizeBreakSettings} from './immersive-break.js';
 import {alternateModal,installAlternate,undoAlternate} from './shared-ui.js';
 import {dayRecords,memberEdit,editable,replanSession,liveTask,extendTaskSession} from './session-edit.js';
@@ -313,7 +313,7 @@ class TempvsView extends ItemView {
   }
   renderSessionControls(parent,row,session,block){
     if(row&&block&&this.plugin.taskSync)sessionTasks(parent,this.plugin,row,block,session,this);
-    if(!isResourceSession(row)&&row?.planned&&!row.locked&&session&&!session.continuous&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
+    if(!DAILY_AUTHORITY&&!isResourceSession(row)&&row?.planned&&!row.locked&&session&&!session.continuous&&!session.paused&&!session.finished&&getPhase(session).kind==='work'&&this.plugin.active()?.id===session.id&&!this.plugin.breakOverlay.visible){
       const {start,end}=sessionBounds(session),now=Date.now();
       const cut=+start+(Math.ceil((now-+start)/60000)+1)*60000;
       if(cut<+end)button(parent,'Modifica task rimanenti',()=>{
@@ -799,10 +799,12 @@ export default class TempvsPlugin extends Plugin {
     });
     this.prepareBreakTasks=(session,phase,settings=this.breakSettings)=>snapshot(this,session,phase,settings);
     this.confirmBreakTasks=(session,phase,settings,initial,selected)=>confirmBreakSelection(this,session,phase,settings,initial,selected);
-    this.breakOverlay.mountTaskPicker=(container,session,phase,stillOpen)=>mountBreakTaskPicker(this,container,session,phase,this.breakSettings,stillOpen);
+    this.breakOverlay.mountTaskPicker=(container,session,phase,stillOpen)=>DAILY_AUTHORITY?mountBreakResourcePicker(this,container,session,phase,stillOpen):mountBreakTaskPicker(this,container,session,phase,this.breakSettings,stillOpen);
+    this.breakResourceOptions=(session,phase)=>breakSessionOptions(this,session,phase);
+    this.confirmBreakResource=(session,phase,initial,reference,alive)=>confirmBreakResource(this,session,phase,initial,reference,alive);
     this.prepareBreakAttribution=(session,phase)=>attributionSnapshot(this,session,phase);
     this.confirmBreakAttribution=(session,phase,initial,selection)=>saveBreakAttribution(this,session,phase,initial,selection);
-    this.breakOverlay.mountAttribution=(container,session,phase,stillOpen)=>mountBreakAttribution(this,container,session,phase,stillOpen);
+    if(!DAILY_AUTHORITY)this.breakOverlay.mountAttribution=(container,session,phase,stillOpen)=>mountBreakAttribution(this,container,session,phase,stillOpen);
     this.lastTick = Date.now();
     this.lastSave = Date.now();
     // Establish the starting phase without issuing a notification on plugin reload.
