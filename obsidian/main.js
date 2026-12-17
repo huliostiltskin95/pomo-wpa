@@ -1038,7 +1038,8 @@ export default class TempvsPlugin extends Plugin {
     const defaults=JSON.parse(JSON.stringify(this.state.defaults));
     delete defaults.simple.noteEstimates;
     const now=Date.now();
-    for(const [key,flags] of Object.entries(this.timerFlags))if(flags.until<=now)delete this.timerFlags[key];
+    const currentTimerKeys=DAILY_AUTHORITY?new Set(this.state.sessions.filter(s=>!s.completed&&!s.dailyRetired&&!s.manualSuperseded).map(s=>this.timerKey(s))):null;
+    for(const [key,flags] of Object.entries(this.timerFlags))if(flags.until<=now||currentTimerKeys&&!currentTimerKeys.has(key))delete this.timerFlags[key];
     for(const session of this.state.sessions){
       const bounds=sessionBounds(session);
       if(session.completed){delete this.timerFlags[this.timerKey(session)];continue;}
