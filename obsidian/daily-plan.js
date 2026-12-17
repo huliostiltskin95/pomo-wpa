@@ -283,6 +283,8 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
   const next=proposal.sessions.find(s=>s.id===old.id);
   const after=next&&sessionBounds(next);
   const previous=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
+  // Natural passage of time is not a retrospective manual correction.
+  if(proposal.dailyAuthority&&record?.elapsedFromDaily&&previous?.planned&&next&&proposal.retainObservationIds?.includes(old.id)&&+before.start===+after.start&&+before.end===+after.end)continue;
   // A finished timer can still be waiting for its planned row to be
   // written as done. Keep its measured state until the completion writer
   // succeeds; automatic replay must not silently replace that pending row.
