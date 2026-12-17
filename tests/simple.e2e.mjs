@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 const browser=await chromium.launch({headless:true});
+// A fresh context can be claimed by the service worker after the UI becomes
+// interactive. simple.js deliberately reloads on controllerchange. Start UI
+// assertions only in a document that was controlled from its initial script;
+// waiting for controller alone can race the ensuing navigation.
+async function openControlledApp(page){
+  await page.addInitScript(()=>{window.__tempoControlledAtDocumentStart=Boolean(navigator.serviceWorker?.controller);});
+  await page.goto('http://127.0.0.1:8123/');
+  await page.waitForFunction(()=>window.__tempoControlledAtDocumentStart===true&&typeof document.querySelector('[data-page="sessions"]')?.onclick==='function',null,{timeout:30000});
+}
 try {
   const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
-  await page.goto('http://127.0.0.1:8123/');
-  await page.waitForFunction(() => typeof document.querySelector('[data-page="sessions"]')?.onclick === 'function', null, {timeout: 15000});
+  await openControlledApp(page);
   await page.getByRole('button',{name:'Pianifica',exact:true}).click();
   await page.getByRole('button',{name:/Nuova sessione/}).click();
   await page.locator('.planner-open-quick').click();
@@ -77,8 +85,7 @@ try {
   assert.equal(await page.getByRole('button',{name:'Riprendi',exact:true}).isVisible(),true);
   assert.deepEqual(errors,[]);
   const ratioPage=await browser.newPage();
-  await ratioPage.goto('http://127.0.0.1:8123/');
-  await ratioPage.waitForFunction(()=>typeof document.querySelector('[data-page="sessions"]')?.onclick==='function');
+  await openControlledApp(ratioPage);
   await ratioPage.getByRole('button',{name:'Pianifica',exact:true}).click();
   await ratioPage.getByRole('button',{name:/Nuova sessione/}).click();
   await ratioPage.locator('.planner-open-quick').click();
@@ -109,7 +116,7 @@ try {
   await ratioPage.close();
   const noAudio=await browser.newPage();
   await noAudio.addInitScript(()=>{window.AudioContext=undefined;window.webkitAudioContext=undefined;});
-  await noAudio.goto('http://127.0.0.1:8123/');
+  await openControlledApp(noAudio);
   await noAudio.waitForFunction(()=>typeof document.querySelector('#settings-open').onclick==='function');
   await noAudio.locator('#settings-open').click();
   await noAudio.locator('#chime-preview').click();
