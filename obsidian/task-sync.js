@@ -145,7 +145,7 @@ export class TaskSync {
   const seen=new Set(),now=Date.now();
   const add=(row,source,gross)=>{
    if(!path){seconds+=gross;return;}
-   for(const c of fileCredits(row,Math.round(gross))){
+   for(const c of fileCredits(row,Math.round(gross),raw=>this.daily.resolveCreditPath(raw,source))){
     const raw=c.path?.split('#')[0];
     if(raw&&(raw===path||this.daily.resolveCreditPath(raw,source)===path))seconds+=c.seconds;
    }
@@ -159,7 +159,7 @@ export class TaskSync {
    if(area&&area!==r.area||day&&day!==r.registerDay)continue;
    const s=byId.get(r.sessionId);
    if(r.continuous||r.actualWorkSeconds!==undefined||r.cycleAttributions!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
-   else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.minutes*60);
+   else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.completedSeconds??Math.round(r.minutes*60));
   }
   for(const s of sessions){
    const source=this.daily.bindings[s.noteBlockId]?.path;

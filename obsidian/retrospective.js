@@ -1,3 +1,4 @@
+import {resourceCredits} from './resource-credits.js';
 import {finalizeCycles} from './cycle-attribution.js';
 import {withMembers,recordedShares,fileCredits} from './shared-sessions.js';
 import {sequenceSnapshot} from './task-sequence.js';
@@ -105,7 +106,7 @@ export function retrospectiveTotals(state,bindingPath,resolve){
   const source=bindingPath(r.registerBlock),gross=r.completedSeconds??Math.round(r.minutes*60);
   if(r.cycleAttributions!==undefined){for(const c of fileCredits(r,gross)){if(!c.path||!c.seconds)continue;const target=c.path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+c.seconds);totals.set(key,a);}continue;}
   // Unresolved destinations still occupy their share; never credit it to another note.
-  if(r.members!==undefined){
+  if(r.members!==undefined&&(r.members.length||r.continuous||r.actualWorkSeconds!==undefined)){
    const {shares,residual}=recordedShares(r,gross);
    const add=(path,seconds)=>{if(!path||!seconds)return;const target=path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
     const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+seconds);totals.set(key,a);};
@@ -113,10 +114,9 @@ export function retrospectiveTotals(state,bindingPath,resolve){
    const notes=r.linkedNotes||[];if(notes.length===1)add(notes[0].path,residual);
    continue;
   }
-  const keys=[...new Set((r.linkedNotes||[]).map(n=>{const target=n.path.split('#')[0];return resolve(target,source)||target.replace(/\.md$/i,'')+'.md';}))].sort();
-  if(!keys.length)continue;
-  const each=Math.floor(gross/keys.length),remainder=gross%keys.length;
-  keys.forEach((key,i)=>{const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+each+Number(i<remainder));totals.set(key,a);});
+  for(const c of resourceCredits(r.linkedNotes,gross,path=>resolve(path,source))){
+   const key=c.path.split('#')[0],a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+c.seconds);totals.set(key,a);
+  }
  }
  return totals;
 }

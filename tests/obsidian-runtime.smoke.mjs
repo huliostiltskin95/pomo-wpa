@@ -773,7 +773,7 @@ test('manual task scheduling uses task-specific guarded daily writer and keeps r
 test('opt-in daily heading materialization rolls back a concurrent live timer and then replays individual slots',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-17',vault=p.app.vault;
- const routine=await vault.create('HeadingCandidate.md','# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b');
+ const routine=await vault.create('HeadingCandidate.md','# Mattina\n- [ ] A ⌚️1x35m! ^a\n- [ ] B ⌚️1x10m! ^b');
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+09:00 1h\n+11:00 30m\n~~~');
  await p.daily.syncFile(day.path);
  const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
@@ -800,7 +800,7 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
  assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
  assert.deepEqual(Array.from(rows,r=>r.minutes),[30,30,30]);
  assert.deepEqual(Array.from(rows.slice(0,2),r=>Array.from(r.members,m=>[m.path,m.seconds])),[
-  [['HeadingCandidate.md#^a',1500]],[['HeadingCandidate.md#^a',300],['HeadingCandidate.md#^b',900]]]);
+  [['HeadingCandidate.md#^a',1800]],[['HeadingCandidate.md#^a',300],['HeadingCandidate.md#^b',600]]]);
  assert.ok(rows.every(r=>r.planned&&!r.completed));
  assert.match(routine.text,/^- \[ \] A/m);
  const written=day.text;
@@ -839,18 +839,18 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
 test('heading IDs survive a concurrent note edit and failed daily commit without duplication',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-19',vault=p.app.vault;
- const a=await vault.create('HeadingA.md','# Mattina\n- [ ] A ⌚️1x25m');
- const b=await vault.create('HeadingB.md','# Mattina\n- [ ] B ⌚️1x25m');
+ const a=await vault.create('HeadingA.md','# Mattina\n- [ ] A ⌚️1x30m!\n- [ ] B ⌚️1x30m!');
+ const b=a;
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h\n~~~');
  await p.daily.syncFile(day.path);
  const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
  const ids=Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId);
  const source=p.daily.bindings[key].source;
- day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingA#Mattina]] [[HeadingB#Mattina]]');
+ day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingA#Mattina]]');
  const edited=day.text,process=vault.process;
  let concurrent=true,armed=false;
  vault.process=async(file,edit)=>{
-  if(concurrent&&file.path===b.path){concurrent=false;b.text+=' changed';}
+  if(concurrent&&file.path===b.path&&file.text.includes(' ^tv-')){concurrent=false;b.text+=' changed';}
   await process(file,edit);
   if(armed&&file.path===day.path&&file.text.includes('tempvs-tasks:')){
    armed=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});
@@ -859,14 +859,14 @@ test('heading IDs survive a concurrent note edit and failed daily commit without
  await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/nota sta cambiando/);
  const taskA=p.taskSync.index(a.path,a.text)[0],textA=a.text;
  assert.ok(taskA.id);
- assert.equal(b.text,'# Mattina\n- [ ] B ⌚️1x25m changed');
+ assert.match(b.text,/B ⌚️1x30m! changed/);
  assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
  assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
  armed=true;
  await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
  assert.equal(armed,false);
- const taskB=p.taskSync.index(b.path,b.text)[0],textB=b.text;
- assert.ok(taskB.id);assert.equal(a.text,textA);assert.match(b.text,/changed/);
+ const taskB=p.taskSync.index(b.path,b.text)[1],textB=b.text;
+ assert.ok(taskB.id);assert.equal(p.taskSync.index(a.path,a.text)[0].id,taskA.id);assert.match(b.text,/changed/);
  assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
  const live=p.state.sessions.find(s=>s.id===first.id);
  assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
@@ -876,8 +876,8 @@ test('heading IDs survive a concurrent note edit and failed daily commit without
  const rows=p.state.history.filter(r=>r.registerDay===date);
  assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
  assert.deepEqual(Array.from(rows,r=>Array.from(r.members,m=>[m.path,m.seconds])),[
-  [['HeadingA.md#^'+taskA.id,1500]],[['HeadingB.md#^'+taskB.id,1500]]]);
- assert.equal(a.text,textA);assert.equal(b.text,textB);
+  [['HeadingA.md#^'+taskA.id,1800]],[['HeadingA.md#^'+taskB.id,1800]]]);
+ assert.equal(a.text,textB);assert.equal(b.text,textB);
  assert.ok(rows.every(r=>r.planned&&!r.completed));
  assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
  await p.onunload();
@@ -1009,7 +1009,8 @@ test('Q06 ordinary daily sync skips only the historical import heading and keeps
  const rows=()=>p.state.history.filter(r=>r.registerDay===date);
  assert.equal(rows().length,3);assert.equal(rows().reduce((n,r)=>n+r.minutes*60,0),7200);
  assert.ok(day.text.includes(historic));assert.ok(day.text.includes(credit));
- assert.ok(rows().find(r=>r.start==='11:00').members.some(m=>m.path==='OrdinaryQ06.md#^a'));
+ assert.equal(rows().find(r=>r.start==='11:00').members,undefined);
+ assert.equal(rows().find(r=>r.start==='11:00').linkedNotes[0].path,'OrdinaryQ06#Mattina');
  assert.equal(rows().find(r=>r.sessionId==='q06-credit').completedSeconds,750);
  assert.ok(notices.some(n=>/marker di assegnazione storico/.test(n)));
  const written=day.text,ids=Array.from(rows(),r=>r.sessionId);

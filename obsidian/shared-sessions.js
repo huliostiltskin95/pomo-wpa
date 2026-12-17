@@ -1,3 +1,4 @@
+import {resourceCredits} from './resource-credits.js';
 import {decodeCycles,encodeCycles,cycleShares,cycleFileCredits,validateCycles} from './cycle-attribution.js';
 // The daily keeps the source links, their order and the explicit seconds.
 // Computed shares are derived from that snapshot, including after a restart.
@@ -74,8 +75,9 @@ export function splitCredit(gross,members){
  });
  return {shares,residual:automatic?0:free,capacity:free};
 }
-export function fileCredits(row,gross){
+export function fileCredits(row,gross,resolve){
  if(row.cycleAttributions!==undefined)return row.completed?cycleFileCredits(row,row.completedSeconds??gross):[];
+ if(!row.members?.length&&!row.continuous&&row.actualWorkSeconds===undefined&&!(row.linkedNotes||[]).some(taskTarget))return resourceCredits(row.linkedNotes,gross,resolve);
  if(row.members===undefined)return [{path:row.linkedNotes?.[0]?.path,seconds:gross}];
  const {shares,residual}=(row.continuous||row.actualWorkSeconds!==undefined)&&row.completed?recordedShares(row,row.completedSeconds??gross):splitCredit(gross,row.members);
  return [...shares.map(m=>({path:m.path.split('#')[0],seconds:m.share})),{path:primaryNote(row)?.path,seconds:residual}];

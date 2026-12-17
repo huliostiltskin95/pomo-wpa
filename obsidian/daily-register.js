@@ -203,15 +203,15 @@ export function creditedWork(state,resolve,bindingPath,byArea,{includePlannedInt
    if(!row.registerBlock||!bindingPath(row.registerBlock))continue;
    registered.add(row.sessionId);
    if((row.continuous||row.actualWorkSeconds!==undefined)&&!row.completed)continue;
-   for(const credit of fileCredits(row,Math.round(row.minutes*60)))add(credit.path,credit.seconds,bindingPath(row.registerBlock),row.area);
+   for(const credit of fileCredits(row,row.completedSeconds??Math.round(row.minutes*60),path=>resolve(path,bindingPath(row.registerBlock))))add(credit.path,credit.seconds,bindingPath(row.registerBlock),row.area);
   }
   for(const s of state.sessions){
    if(registered.has(s.id)||!s.noteBlockId||s.dailyRetired||s.manualSuperseded||!bindingPath(s.noteBlockId))continue;
    const bounds=sessionBounds(s);
-   for(const credit of fileCredits(s,(bounds.end-bounds.start)/1000))add(credit.path,credit.seconds,bindingPath(s.noteBlockId),s.area);
+   for(const credit of fileCredits(s,Math.round((bounds.end-bounds.start)/1000),path=>resolve(path,bindingPath(s.noteBlockId))))add(credit.path,credit.seconds,bindingPath(s.noteBlockId),s.area);
   }
   for(const [source,slots] of partialDays)for(const slot of slots)
-   for(const credit of fileCredits(slot,Math.round(slot.minutes*60)))add(credit.path,credit.seconds,source,slot.area);
+   for(const credit of fileCredits(slot,Math.round(slot.minutes*60),path=>resolve(path,source)))add(credit.path,credit.seconds,source,slot.area);
   return totals;
  }
  for(const r of records.values()){
