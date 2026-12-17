@@ -19,11 +19,16 @@ function slotCheck(slot,date){
  if(!slot||!slot.planned||slot.completed||!slot.canonical||!slot.singleCycle||!Number.isSafeInteger(slot.minutes*60)||slot.minutes<=0||!validId(slot.areaId))fail('unsupported planning slot');
  return bounds(slot,date);
 }
-function protectedEntry(entry,interval,now){
+function protectedEntry(entry,slot,interval,now){
  const r=entry.record,s=entry.session;
+ const links=slot.linkedNotes||[];
+ // A future slot may already carry an individual assignment or pause override.
+ // Do not discard it merely because its clock has not started yet.
+ const exception=stable(r.linkedNotes||[])!==stable(links)||r.focusMinutes!==undefined||r.customBreakMinutes!==undefined||r.pauseMode!==undefined||
+  (s&&(stable(s.linkedNotes||[])!==stable(links)||s.customBreakMinutes!==undefined||s.breakEnabled!==true||s.cycleMinutes!==slot.minutes||s.workMinutes!==slot.minutes*5/6));
  // Never infer credit from a clock; elapsed unrecorded slots are protected,
  // but remain unrecorded. Unrecognized attribution state is not discarded.
- return !r.planned||r.completed||r.measured||r.locked||r.members!==undefined||r.cycleAttributions!==undefined||
+ return exception||!r.planned||r.completed||r.measured||r.locked||r.members!==undefined||r.cycleAttributions!==undefined||
   r.actualWorkSeconds!==undefined||r.continuous||r.conflict||
   (s&&(s.completed||s.finished||s.paused||s.actualSeconds>0||s.actualSource!==undefined||s.noteWork!==undefined||s.observedCycles!==undefined||s.phaseSchedule!==undefined||s.sequenceState!==undefined||s.members!==undefined||s.locked||s.continuous||s.dailyRetired||s.manualSuperseded))||
   (interval&&interval[0]<=now);
@@ -50,7 +55,7 @@ export function reconcileGroup({previous,next,entries,date,now,reservedIds=[],ma
   checkEntry(entry,slot,interval,previous.id);
   if(used.has(entry.id))fail('duplicate session identity');
   used.add(entry.id);
-  prior.push({entry,slot,interval,protected:!!protectedEntry(entry,interval,+now)});
+  prior.push({entry,slot,interval,protected:!!protectedEntry(entry,slot,interval,+now)});
  }
  const targets=next.slots.map(slot=>({slot,interval:slotCheck(slot,date)}));
  const matched=new Map(),claimed=new Set();
