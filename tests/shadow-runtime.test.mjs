@@ -7,6 +7,7 @@ import {inspectGroupRows} from '../obsidian/group-identity.js';
 import {shadowDayStore} from '../obsidian/shadow-day-store.js';
 import {shadowGlobalStore} from '../obsidian/shadow-global-store.js';
 import {materializeNewShadowSlots} from '../obsidian/shadow-materialization.js';
+import {proposeShadowRowEdit} from '../obsidian/shadow-row-edit.js';
 import {createShadowRuntime,projectShadowDay,guardLegacyShadowWrite} from '../obsidian/shadow-runtime.js';
 import {retrospectiveTotals} from '../obsidian/retrospective.js';
 import {registerSummary} from '../obsidian/daily-summary.js';
@@ -181,4 +182,35 @@ test('R011 materialization: invalid source, missing block identity or mixed lega
   await assert.rejects(f.store.prepare({expectedHead:head,now,makeId:()=> 'cycle-'+(++n),materializeNew:true}),/missing verified block identity|mixed or unmatched register/);
   assert.deepEqual([...f.adapter.files],before);
  }
+});
+
+test('R010 preview: one lossless source row, no durable IDs, archived completion and live timer intact',async()=>{
+ const f=await fixture(),s=f.state.sessions[0];
+ Object.assign(s,{actualSeconds:1300.75,finished:true,paused:false});
+ const day=await f.open().complete({date,source:text,blockId,state:f.state,sessionId:s.id,seconds:1799,now});
+ const current=project(f,day).state;
+ current.sessions.find(s=>s.id==='cycle-2').actualSeconds=120;
+ const before=json(current),files=[...f.adapter.files],archived=json(day);
+ const p=proposeShadowRowEdit({source:text,expectedSource:text,groupId,day,state:current,blockId,now,replacement:'+09:00 2h (30m) [[A]]'});
+ assert.equal(p.source,text.replace('1h (30m)','2h (30m)'));
+ assert.equal(p.before,'+09:00 1h (30m) [[A]]');
+ assert.deepEqual([p.kept,p.created,p.removed],[2,2,0]);
+ assert.deepEqual(p.slots.map(e=>[e.start,e.minutes,e.completed,e.new]),[['09:00',30,true,false],['09:30',30,false,false],['10:00',30,false,true],['10:30',30,false,true]]);
+ assert.deepEqual(json(current),before);assert.deepEqual(day,archived);assert.deepEqual([...f.adapter.files],files);
+ assert.equal(f.getSource(),text);assert.ok(!JSON.stringify(p).includes('preview-r010-'));
+});
+test('R010 preview: stale source, injected metadata, protected removal and local overlaps are rejected',async()=>{
+ const f=await fixture(),day=await f.open().readDay(date),current=project(f,day).state;
+ const args={source:text,expectedSource:text,groupId,day,state:current,blockId,now:new Date(date+'T08:00:00')};
+ assert.throws(()=>proposeShadowRowEdit({...args,expectedSource:text+' ',replacement:'+09:00 2h'}),/nota è cambiata/);
+ assert.throws(()=>proposeShadowRowEdit({...args,replacement:'+09:00 2h\n@Personale = 1h'}),/una sola riga/);
+ assert.throws(()=>proposeShadowRowEdit({...args,replacement:'+09:00 2h <!-- tempvs-group:'+groupId+' -->'}),/senza metadati/);
+ current.sessions.find(s=>s.id==='cycle-2').actualSeconds=100;
+ assert.throws(()=>proposeShadowRowEdit({...args,replacement:'+09:00 30m [[A]]'}),/protected slot/);
+ current.sessions.find(s=>s.id==='cycle-2').actualSeconds=0;
+ const external=json(current.sessions[1]);
+ Object.assign(external,{id:'external',noteBlockId:'external-block',start:'10:00',end:'10:30',timerStartedAt:new Date(date+'T10:00:00').toISOString(),timerEndsAt:new Date(date+'T10:30:00').toISOString()});
+ current.sessions.push(external);
+ assert.throws(()=>proposeShadowRowEdit({...args,replacement:'+09:00 2h (30m) [[A]]'}),/si sovrappone/);
+ assert.equal(f.getSource(),text);
 });
