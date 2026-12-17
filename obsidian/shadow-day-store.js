@@ -34,7 +34,7 @@ function recordCheck(record,session,sessionId,seen){
   if(!record.completed&&record.completedSeconds!==undefined&&record.completedSeconds!==0)fail('invalid','uncompleted record with completion credit');
  }
  if(session!==null&&(!object(session)||record===null||session.id!==sessionId||session.areaId!==record.areaId))fail('invalid','invalid live binding');
- if(session!==null&&session.actualSeconds!==undefined&&(!Number.isSafeInteger(session.actualSeconds)||session.actualSeconds<0))fail('invalid','invalid measured seconds');
+ if(session!==null&&session.actualSeconds!==undefined&&(!Number.isFinite(session.actualSeconds)||session.actualSeconds<0))fail('invalid','invalid measured seconds');
 }
 // Previous slot snapshots are binding evidence only, not a second plan.
 // Completed records live exactly once, either in a group or detachedFacts.
