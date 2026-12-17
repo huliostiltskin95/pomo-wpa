@@ -43,9 +43,10 @@ function compactLine(r,clock,count=1){
  const at=clock.start&&(clock.dayOffset?String(Number(clock.start.slice(0,2))+24)+clock.start.slice(2):clock.start);
  return '- '+canonicalDuration(r.minutes)+(count===1?'':' = '+count)+(at?' +'+at:'')+' @'+r.area;
 }
-function individual(r,s,date,canonical,seconds){
+function individual(r,s,date,canonical,seconds,dailyAuthority=false){
  const clock=clockOf(s,date);
- const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:'slot-'+r.sessionId}):
+ const plain=canonical&&dailyAuthority&&!r.locked&&r.members===undefined&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined;
+ const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:plain?undefined:'slot-'+r.sessionId},{candidate:plain}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
  const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
  if(r.cycleAttributions!==undefined){const result=seconds===undefined?{cycles:r.cycleAttributions,work:r.actualWorkSeconds}:finalizeCycles(r,s,seconds);return withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,result.work,result.cycles);}
@@ -53,7 +54,7 @@ function individual(r,s,date,canonical,seconds){
  const members=r.actualWorkSeconds===undefined&&r.continuous&&seconds!==undefined?sequenceSnapshot(s,r.members||[],work):r.members;
  return members===undefined&&!r.locked?decorated:withMembers(decorated,r.sessionId,members||[],r.locked,r.continuous,r.pauseMode,work);
 }
-export function expandCompletedRows(binding,records,sessions,completed){
+export function expandCompletedRows(binding,records,sessions,completed,{dailyAuthority=false}={}){
  const lines=binding.source.split(/\r?\n/),byId=new Map(sessions.map(s=>[s.id,s])),groups=new Map();
  const canonical=isCanonicalDaily(binding.source);
  for(const r of records){if(!groups.has(r.sourceRow))groups.set(r.sourceRow,[]);groups.get(r.sourceRow).push(r);}
@@ -78,7 +79,7 @@ export function expandCompletedRows(binding,records,sessions,completed){
   const output=[];
   for(let i=0;i<group.length;){
    const r=group[i],s=byId.get(r.sessionId);
-   if(completed.has(r.sessionId)||r.completed||r.locked||r.members!==undefined){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId)));i++;continue;}
+   if(completed.has(r.sessionId)||r.completed||r.locked||r.members!==undefined){output.push(individual(r,s,binding.date,canonical,completed.get(r.sessionId),dailyAuthority));i++;continue;}
    let j=i+1;
    while(j<group.length){
     const p=group[j-1],n=group[j],a=byId.get(p.sessionId),b=byId.get(n.sessionId);
@@ -86,10 +87,10 @@ export function expandCompletedRows(binding,records,sessions,completed){
     j++;
    }
    const rest=group.slice(i,j),clock=clockOf(s,binding.date);
-   if(rest.length===1)output.push(individual(r,s,binding.date,canonical));
+   if(rest.length===1)output.push(individual(r,s,binding.date,canonical,undefined,dailyAuthority));
    else if(canonical)output.push(formatCanonicalRow({minutes:rest.reduce((n,x)=>n+x.minutes,0),cycleMinutes:r.minutes,...clock}));
    else if(!clock.offsetMs&&rest.every(x=>x.minutes===r.minutes))output.push(compactLine(r,clock,rest.length));
-   else for(const item of rest)output.push(individual(item,byId.get(item.sessionId),binding.date,canonical));
+   else for(const item of rest)output.push(individual(item,byId.get(item.sessionId),binding.date,canonical,undefined,dailyAuthority));
    i=j;
   }
   lines.splice(index,1,...output);
