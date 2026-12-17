@@ -87,7 +87,7 @@ try {
     assert.match(await modal.locator('summary').textContent(),/2 sessioni/);
     await modal.getByRole('button',{name:'Chiudi anteprima'}).click();
     await page.evaluate(async()=>{
-      window.pilotNote=await plugin.app.vault.create('PilotTask.md','- [ ] Routine ⌚️40m! @Studio ^pilot-task');
+      window.pilotNote=await plugin.app.vault.create('PilotTask.md','- [ ] Routine ⌚️40m! @Studio 🔁 every day ^pilot-task');
       await plugin.commands['plan-task-at-cursor'].editorCallback({getValue:()=>pilotNote.text,getCursor:()=>({line:0,ch:0})},{file:pilotNote});
     });
     await page.getByLabel('Giorno',{exact:true}).fill('2099-11-06');
@@ -97,6 +97,25 @@ try {
     await page.waitForFunction(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').length===4);
     assert.deepEqual(await page.evaluate(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').map(r=>r.minutes)),[30,30,30,10]);
     assert.ok(await page.evaluate(()=>pilotNote.text.startsWith('- [ ]')&&plugin.taskSync.candidateTaskGrammar));
+    await page.evaluate(()=>{
+      plugin.taskSync.index(pilotNote.path,pilotNote.text);
+      view.selectDay('2099-11-06');plugin.refresh(true);
+      plugin.app.plugins={plugins:{'obsidian-tasks-plugin':{apiV1:{
+        executeToggleTaskDoneCommand:(line,path)=>{
+          if(path!==pilotNote.path)throw Error('wrong task file');
+          return line.replace(/\s+\^pilot-task$/,'')+'\n'+line.replace('[ ]','[x]');
+        }
+      }}}};
+    });
+    const taskRows=page.locator('.tempvs-agenda-task');
+    await taskRows.first().waitFor();
+    assert.equal(await taskRows.count(),2);
+    const beforeTaskDone=await page.evaluate(()=>({daily:pilotDaily.text,history:JSON.stringify(plugin.state.history)}));
+    await taskRows.first().getByRole('checkbox').check();
+    await page.waitForFunction(()=>document.querySelectorAll('.tempvs-agenda-task').length===0&&pilotNote.text.includes('[x]'));
+    assert.equal(await page.evaluate(()=>pilotNote.text.split('\n').filter(l=>l.includes('[ ]')).length),1);
+    assert.doesNotMatch(await page.evaluate(()=>pilotNote.text.split('\n').find(l=>l.includes('[ ]'))),/tempvs:|\+\d\d:\d\d|\^pilot-task/);
+    assert.deepEqual(await page.evaluate(()=>({daily:pilotDaily.text,history:JSON.stringify(plugin.state.history)})),beforeTaskDone);
     assert.deepEqual(errors,[]);
     console.log('Pilot bundle: default daily sync, D004 text preview, D005/Q07 task command passed.');
   }else{

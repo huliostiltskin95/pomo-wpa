@@ -353,9 +353,11 @@ class TempvsView extends ItemView {
       const info=active?.continuous&&phase?.kind==='work'?sequenceView(active):null;
       sequence.hidden=!info;
       if(info){
+        const pending=m=>m&&!liveTask(plugin,m)?.done;
         const label=m=>m.label.replace(/^⌚ /,'');
-        sequence.querySelector(".tempvs-sequence-current").textContent=info.current?label(info.current)+" · "+mmss(Math.ceil(info.remaining))+" residui / "+mmss(info.current.seconds||0)+" previsti":"Tempo libero nella sessione";
-        sequence.querySelector(".tempvs-sequence-next").textContent=info.next.length?"Successive: "+info.next.map(m=>label(m)+" ("+mmss(m.seconds||0)+")").join(" · "):"";
+        const upcomingTasks=info.next.filter(pending);
+        sequence.querySelector(".tempvs-sequence-current").textContent=pending(info.current)?label(info.current)+" · "+mmss(Math.ceil(info.remaining))+" residui / "+mmss(info.current.seconds||0)+" previsti":"Tempo residuo della sessione";
+        sequence.querySelector(".tempvs-sequence-next").textContent=upcomingTasks.length?"Successive: "+upcomingTasks.map(m=>label(m)+" ("+mmss(m.seconds||0)+")").join(" · "):"";
         const buttons=sequence.querySelectorAll("button");for(const b of buttons)b.disabled=!info.current||active.paused;
         sequence.querySelector(".tempvs-sequence-hold").textContent=info.hold?"Ripristina avanzamento":"Continua task";
       }
@@ -482,11 +484,11 @@ class TempvsView extends ItemView {
       tint(item,first.areaId,first.area);
       const current=group.sessions.find(s=>s.id===active?.id);
       item.toggleClass("is-current",Boolean(current));
-      const record=rows.get(first.id);
+      const taskRecord=rows.get(first.id);
       let tasks=[];
-      if(ids.length===1&&record&&plugin.taskSync){
+      if(ids.length===1&&taskRecord&&plugin.taskSync){
         try{
-          tasks=taskWindows(record,first,plugin.state.defaults).map(member=>({member,task:liveTask(plugin,member)})).filter(({task})=>task&&!task.done);
+          tasks=taskWindows(taskRecord,first,plugin.state.defaults).map(member=>({member,task:liveTask(plugin,member)})).filter(({task})=>task&&!task.done);
         }catch{/* An invalid allocation remains accessible through the original session controls. */}
       }
       if(tasks.length){
