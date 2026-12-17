@@ -3,6 +3,7 @@
 import {inspectGroupRows} from './group-identity.js';
 import {sameShadowRecord,sameShadowTimer} from './shadow-completion.js';
 import {normalizeArchive} from '../core/tempo-simple.js';
+import {sessionsOverlap} from '../core/tempo-core.js';
 
 const fail=m=>{throw Error('TEMPVS R011: '+m);};
 export const hasShadowGroups=source=>typeof source==='string'&&/<!--\s*tempvs-group\b/i.test(source);
@@ -31,6 +32,7 @@ export function projectShadowDay({day,source,blockId,state}){
    ids.add(e.id);
    const old=state.history.find(x=>x.sessionId===e.id),live=state.sessions.find(x=>x.id===e.id);
    if(old&&old.registerBlock!==blockId||live&&live.noteBlockId!==blockId)fail('collisione con sessione esterna');
+   if(!old&&!live&&((state.syncDeleted?.history||[]).includes(e.id)||(state.syncDeleted?.sessions||[]).includes(e.id)))fail('identità locale già dismessa');
    if(old&&!r.completed&&!sameShadowRecord(old,r))fail('record locale divergente');
    if(old?.completed&&(!r.completed||!sameShadowRecord(old,r)))fail('consuntivo locale divergente');
    let timer=s;
@@ -48,6 +50,13 @@ export function projectShadowDay({day,source,blockId,state}){
   }
  }
  if(state.history.some(r=>r.registerBlock===blockId&&!ids.has(r.sessionId))||state.sessions.some(s=>s.noteBlockId===blockId&&!ids.has(s.id)))fail('sessioni locali non riconciliate');
+ // New timers may also collide with ordinary local sessions outside the
+ // shadow inventory. Do not silently adopt or displace those sessions.
+ for(const s of sessions){
+  if(state.sessions.some(old=>old.id===s.id))continue;
+  if(state.sessions.some(old=>old.noteBlockId!==blockId&&!old.dailyRetired&&!old.manualSuperseded&&sessionsOverlap(s,old))||
+   sessions.some(other=>other.id!==s.id&&sessionsOverlap(s,other)))fail('nuova sessione sovrapposta al piano locale');
+ }
  const next=normalizeArchive({...state,history:[...state.history.filter(r=>r.registerBlock!==blockId),...records],sessions:[...state.sessions.filter(s=>s.noteBlockId!==blockId),...sessions]});
  return {state:next,records,sessions,budgets:parsed.plan.budgets,warnings:parsed.plan.warnings||[]};
 }
@@ -85,6 +94,31 @@ export function createShadowRuntime({store,readCheckpoint,writeCheckpoint}){
   await writeCheckpoint({head:result.head,pending:null});
   return dayAt(result.head,date);
  }
+ // First integrated source reconciliation: an explicitly edited row may
+ // only append new slots while retaining every existing slot and identity.
+ // Reductions, moves and mixed legacy registers remain separate gates.
+ async function reconcileExtension({date,previousSource,source,blockId,state,makeId,now=new Date()}){
+  const c=await checkpoint();
+  if(c.pending)fail('transazione pendente: recupero esplicito richiesto');
+  const day=await dayAt(c.head,date);
+  try{projectShadowDay({day,source,blockId,state});return day;}catch{}
+  projectShadowDay({day,source:previousSource,blockId,state});
+  const before=inspectGroupRows(previousSource,state.defaults.simple.areas,state.defaults);
+  const after=inspectGroupRows(source,state.defaults.simple.areas,state.defaults);
+  const a=previousSource.split(/(\r?\n)/),b=source.split(/(\r?\n)/);
+  if(a.length!==b.length)fail('modifica di gruppo non supportata');
+  const changed=a.flatMap((line,i)=>line===b[i]?[]:[i]);
+  if(changed.length!==1||changed[0]%2!==0)fail('modifica di gruppo non supportata');
+  const row=before.rows.find(r=>r.id&&r.index===changed[0]/2),target=after.rows.find(r=>r.id===row?.id&&r.index===row?.index);
+  if(!row||!target||target.slots.length<=row.slots.length||row.slots.some((slot,i)=>slotKey(slot)!==slotKey(target.slots[i])))fail('modifica non append-only: sessioni precedenti protette');
+  const p=await store.prepare({expectedHead:c.head,now,makeId,materializeNew:true,extension:{date,groupId:row.id,source},
+   validateProjection:day=>projectShadowDay({day,source,blockId,state})});
+  if(p.already)return dayAt(c.head,date);
+  await writeCheckpoint({head:c.head,pending:p.revision});
+  const result=await store.resume(p.revision);
+  await writeCheckpoint({head:result.head,pending:null});
+  return dayAt(result.head,date);
+ }
  // A missing local pending field is not evidence that no intent exists.
  // Inspect the trusted direct successor; an orphan needs explicit revision
  // confirmation, rather than automatically adopting another device's work.
@@ -106,5 +140,5 @@ export function createShadowRuntime({store,readCheckpoint,writeCheckpoint}){
   await writeCheckpoint({head:result.head,pending:null});
   return result.head;
  }
- return {readDay,complete,inspectRecovery,recover};
+ return {readDay,complete,reconcileExtension,inspectRecovery,recover};
 }
