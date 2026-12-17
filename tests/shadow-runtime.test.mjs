@@ -214,3 +214,38 @@ test('R010 preview: stale source, injected metadata, protected removal and local
  assert.throws(()=>proposeShadowRowEdit({...args,replacement:'+09:00 2h (30m) [[A]]'}),/si sovrappone/);
  assert.equal(f.getSource(),text);
 });
+
+test('R011 integrated extension: runtime checkpoint commits once and preserves measured live and completed slots',async()=>{
+ const f=await fixture(),s=f.state.sessions[0];
+ Object.assign(s,{actualSeconds:1300.75,finished:true,paused:false});
+ const runtime=f.open(),completed=await runtime.complete({date,source:text,blockId,state:f.state,sessionId:s.id,seconds:1799,now});
+ const current=project(f,completed).state;
+ current.sessions.find(s=>s.id==='cycle-2').actualSeconds=120;
+ const source=text.replace('1h (30m)','2h (30m)');f.setSource(source);
+ let n=2;const args={date,previousSource:text,source,blockId,state:current,now,makeId:()=> 'cycle-'+(++n)};
+ const day=await runtime.reconcileExtension(args);
+ const p=project(f,day,current,source);
+ assert.deepEqual(p.state.sessions.map(s=>s.id),['cycle-1','cycle-2','cycle-3','cycle-4']);
+ assert.equal(p.state.sessions[1].actualSeconds,120);
+ assert.equal(totals(p.state).get('A.md').get('Studio'),1799);
+ assert.equal(f.checkpoint().pending,null);assert.equal(f.getSource(),source);
+ const head=f.checkpoint().head;
+ assert.equal((await runtime.reconcileExtension({...args,state:p.state})).head,day.head);
+ assert.equal(f.checkpoint().head,head);assert.equal(n,4);
+});
+test('R011 integrated extension: incompatible edits and external overlaps are rejected before intent staging',async()=>{
+ const f=await fixture(),runtime=f.open(),current=project(f,await runtime.readDay(date)).state;
+ const root=f.checkpoint().head,files=[...f.adapter.files];
+ const source=text.replace('1h (30m)','2h (30m)');
+ let n=2;const args={date,previousSource:text,blockId,state:current,now:new Date(date+'T08:00:00'),makeId:()=> 'cycle-'+(++n)};
+ for(const bad of [text.replace('09:00','08:00'),source.replace('4h','5h'),text.replace('1h (30m)','30m (30m)')]){
+  f.setSource(bad);
+  await assert.rejects(runtime.reconcileExtension({...args,source:bad}),/non append-only|non supportata/);
+  assert.equal(f.checkpoint().head,root);assert.deepEqual([...f.adapter.files],files);
+ }
+ const ext=json(current.sessions[1]);
+ Object.assign(ext,{id:'external',noteBlockId:'external-block',start:'10:00',end:'10:30',timerStartedAt:new Date(date+'T10:00:00').toISOString(),timerEndsAt:new Date(date+'T10:30:00').toISOString()});
+ current.sessions.push(ext);f.setSource(source);
+ await assert.rejects(runtime.reconcileExtension({...args,source}),/sovrapposta al piano locale/);
+ assert.equal(f.checkpoint().head,root);assert.deepEqual([...f.adapter.files],files);
+});
