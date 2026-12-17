@@ -30,3 +30,10 @@ test('recurrence supports completed-first order, unestimated tasks, and missing 
  const out=completedOccurrence({id:'tv-old'},'- [x] A ✅ 2099-01-01\n- [ ] A 🔁 every day',true);
  assert.deepEqual(out,['- [x] A ✅ 2099-01-01 ^tv-old','- [ ] A 🔁 every day']);
 });
+
+test('resource completion needs no new permanent block identity',()=>{
+ const old='- [x] A ⌚️5m ✅ 2099-01-01';
+ const next='- [ ] A ⌚️5m 🔁 every day';
+ assert.deepEqual(completedOccurrence({},old+'\n'+next,true,true),[old,next]);
+ assert.throws(()=>completedOccurrence({},old,true),/non valida/);
+});

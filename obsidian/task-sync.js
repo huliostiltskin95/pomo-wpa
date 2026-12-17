@@ -1,3 +1,4 @@
+import {queryResourceTaskState} from './resource-task-state.js';
 import {resourceTaskModel} from './resource-task-model.js';
 import {PILOT_PROFILE} from './pilot-profile.js';
 import {completedOccurrence} from './task-agenda.js';
@@ -20,14 +21,36 @@ export class TaskSync {
  }
  get daily(){return this.plugin.daily;}
  // No writes or scheduling: resolve the permanent file/heading association.
- resourceTasks(note,source=''){
+ resourceTasks(note,source='',day){
   const [raw,...parts]=String(note?.path||'').split('#');
   if(!raw||parts[0]?.startsWith('^'))return null;
   const app=this.plugin.app;
   const file=app.vault.getAbstractFileByPath(raw)||app.vault.getAbstractFileByPath(raw.replace(/(?:\.md)?$/i,'.md'))||app.metadataCache?.getFirstLinkpathDest?.(raw,source);
   if(!file||file.extension!=='md')return null;
   const cache=app.metadataCache?.getFileCache?.(file);
-  return {path:file.path,title:String(cache?.frontmatter?.title||file.basename||note.label||file.path),...resourceTaskModel(this.files.get(file.path)||[],cache?.headings||[],cache?.listItems||[],parts.length?parts.join('#'):undefined)};
+  const indexed=this.files.get(file.path)||[];
+  const state=day?queryResourceTaskState(this.tasksApi(),file.path,day,indexed):{tasks:indexed,issues:[]};
+  const model=resourceTaskModel(state.tasks,cache?.headings||[],cache?.listItems||[],parts.length?parts.join('#'):undefined);
+  return {path:file.path,title:String(cache?.frontmatter?.title||file.basename||note.label||file.path),...model,issues:[...model.issues,...state.issues]};
+ }
+ tasksApi(){return this.plugin.app.plugins?.getPlugin?.('obsidian-tasks-plugin')?.apiV1||
+  this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;}
+ async completeResource(task,day){
+  return this.enqueue(async()=>{
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   const current=await this.refreshTask(task),api=this.tasksApi();
+   if(current.task.line!==task.line)throw Error('La task è cambiata. Riapri la sessione.');
+   const state=queryResourceTaskState(api,current.file.path,day,[current.task]).tasks[0];
+   if(state?.availability!=='ready'||typeof api?.executeToggleTaskDoneCommand!=='function')
+    throw Error('Obsidian Tasks non conferma che la task sia eseguibile.');
+   const output=api.executeToggleTaskDoneCommand(current.task.line,current.file.path);
+   const replacement=completedOccurrence(current.task,output,this.candidateTaskGrammar,true);
+   const lines=current.text.split(/\r?\n/);lines.splice(current.task.index,1,...replacement);
+   const after=lines.join(current.text.includes('\r\n')?'\r\n':'\n');
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   await this.daily.replaceAllocationText(current.file,current.text,after);
+   this.index(current.file.path,after);this.daily.refresh(current.file.path);this.plugin.refresh?.(true);
+  });
  }
  index(path,text){
   const tasks=fileTasks(text,true,{candidate:this.candidateTaskGrammar}).map(t=>({...t,path}));

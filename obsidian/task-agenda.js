@@ -29,8 +29,8 @@ export function taskWindows(row,session,defaults){
 
 // Tasks owns recurrence and status transitions. Keep the completed occurrence's
 // identity for the daily ledger; never copy TEMPVS's timing or identity forward.
-export function completedOccurrence(task,output,candidate){
- if(typeof output!=='string'||!task.id)throw Error('Risposta di Obsidian Tasks non valida.');
+export function completedOccurrence(task,output,candidate,allowUnidentified=false){
+ if(typeof output!=='string'||!task.id&&!allowUnidentified)throw Error('Risposta di Obsidian Tasks non valida.');
  const lines=output.split(/\r?\n/);
  const status=line=>taskPrefix.exec(line)?.[1];
  const completed=lines.filter(line=>/^[xX]$/.test(status(line)||''));
@@ -41,12 +41,12 @@ export function completedOccurrence(task,output,candidate){
  return lines.map(line=>{
   if(line===completed[0]){
    const existing=id.exec(line)?.[1];
-   if(existing&&existing!==task.id)throw Error('Identificatore della task completata cambiato.');
-   return existing?line:line.trimEnd()+' ^'+task.id;
+   if(existing&&task.id&&existing!==task.id)throw Error('Identificatore della task completata cambiato.');
+   return existing||!task.id?line:line.trimEnd()+' ^'+task.id;
   }
   // An unrelated identity supplied by Tasks must not be discarded silently.
   const existing=id.exec(line)?.[1];
-  if(existing===task.id)line=line.replace(id,'');
+  if(task.id&&existing===task.id)line=line.replace(id,'');
   line=line.replace(/\s*<!--tempvs:\d{4}-\d\d-\d\d\|[\d:xm,+-]+-->|\s*<!--tempvs:\d{4}-\d\d-\d\d\|pending-->/g,'');
   const parsed=parseTask(line,{candidate});
   if(parsed?.error)throw Error('La nuova occorrenza ha una sintassi TEMPVS non valida.');
