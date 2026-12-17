@@ -71,7 +71,7 @@ export async function activateShadowPilot(plugin,file,{now=new Date()}={}){
   const defaults=state.defaults,source=context.block.source,parsed=inspectGroupRows(source,defaults.simple.areas,defaults);
   if(!parsed.rows.length||parsed.plan.slots.length!==parsed.rows.reduce((n,r)=>n+r.slots.length,0))fail('giornata mista: scegli una daily con sole sessioni pianificate canoniche');
   const records=state.history.filter(r=>r.registerBlock===blockId),timers=state.sessions.filter(s=>s.noteBlockId===blockId);
-  if(records.length!==parsed.plan.slots.length||records.some(r=>!r.planned||r.completed||r.measured||r.conflict)||timers.some(s=>s.completed||s.finished||s.paused||s.actualSeconds>0||s.timerStartedAt||+sessionBounds(s).start<=+now))fail('prima attivazione consentita solo su sessioni future non avviate');
+  if(records.length!==parsed.plan.slots.length||records.some(r=>!r.planned||r.completed||r.measured||r.conflict)||timers.some(s=>s.completed||s.finished||s.paused||s.actualSeconds>0||+sessionBounds(s).start<=+now))fail('prima attivazione consentita solo su sessioni future non avviate');
   const proposal=proposeGroupIdentities(source,defaults.simple.areas,defaults,{knownIds:[],newRows:parsed.rows.map(r=>r.index)});
   const physicalId=blockIdentity(source);
   if(physicalId&&physicalId!==blockId)fail('identità blocco divergente');
