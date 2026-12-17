@@ -1,9 +1,37 @@
+import {canonicalRowTokens} from './canonical-daily.js';
 import {matchBudgetHeading} from './area-register.js';
 import {taskTarget} from './task-syntax.js';
 import {timeFirstArea} from './plain-syntax.js';
 // Offsets refer to the original line so rendering never rewrites Markdown.
 const tokens = /^\s*[TC]:|\bdone(?:=\d+s)?\b|(?<=\s)@[^\d\s][^\n]*$|<!--.*?(?:-->|$)|\[\[[^\]]*(?:\]\]|$)|^\s*date:(?=\s|$)|\b\d{4}-\d{2}-\d{2}\b|\+?\d{2}:\d{2}(?::\d{2})?(?:-\d{2}:\d{2}(?::\d{2})?)?|\b\d+[x×](?=\d)|[x×]\d+\b|=\s*\d+|(?:\b|(?<=[x×]))\d+(?:[.,]\d+)?[hms]\b|[@~-]\d+(?:[.,]\d+)?[hms]?|^\s*-(?=\s|$)/gi;
+// Use the canonical lexer for recognizable planning rows only; historical
+// compact forms and incomplete/metadata-bearing text retain the old renderer.
+function canonicalSyntaxSpans(line){
+ const {tokens,error}=canonicalRowTokens(line);
+ if(error||tokens.length<2||tokens.slice(1).some(t=>
+  t.kind==='duration'?!/^(?:\d+h(?:\d+m)?|\d+[ms])$/i.test(t.value):
+  t.kind==='cycle'?!/^\((?:\d+h(?:\d+m)?|\d+[ms])\)$/i.test(t.value):
+  t.kind==='time'?!/^\+\d\d:\d\d$/.test(t.value):
+  t.kind==='wiki'?!/^\[\[[^\[\]\r\n]+\]\]$/.test(t.value):true))return null;
+ const spans=[];
+ const add=(from,to,kind)=>{if(to>from)spans.push({from,to,kind});};
+ for(const {from,to,kind,value} of tokens){
+  if(kind==='wiki'){
+   const alias=value.indexOf('|'),anchor=value.indexOf('#'),targetEnd=to-2;
+   const separator=alias<0?targetEnd:from+alias;
+   const section=anchor>=0&&from+anchor<separator?from+anchor:separator;
+   add(from,from+2,'punctuation');add(from+2,section,'link');add(section,separator,'section');
+   if(alias>=0){add(separator,separator+1,'punctuation');add(separator+1,targetEnd,'alias');}
+   add(targetEnd,to,'punctuation');
+  }else if(kind==='cycle'){
+   add(from,from+1,'punctuation');add(from+1,to-1,'duration');add(to-1,to,'punctuation');
+  }else add(from,to,kind);
+ }
+ return spans;
+}
 export function syntaxTokens(line,areas){
+  const canonical=canonicalSyntaxSpans(line);
+  if(canonical)return canonical;
   const numbered=/^([ \t]+)(-)(\s*)(\d+(?:\s*[-–]\s*\d+)?)(?:\s+(\+\d\d:\d\d))?\s*$/.exec(line);
   if(numbered){
     const from=numbered[1].length,countStart=from+1+numbered[3].length;

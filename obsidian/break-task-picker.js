@@ -2,7 +2,7 @@ import {nextBreakTarget,breakTaskCandidates,dependencyIndex,tasksSnapshot,semant
 import {TaskSync} from './task-sync.js';
 import {taskNote} from './task-syntax.js';
 import {dayRecords,editable,assertCompatible,memberEdit,prospectiveParts,editProspectiveMembers,replanSession} from './session-edit.js';
-import {membersOf,splitCredit,taskUnitSeconds} from './shared-sessions.js';
+import {membersOf,splitCredit,taskUnitSeconds,taskWorkSeconds} from './shared-sessions.js';
 import {sessionBounds,formatTime,localDateString} from '../core/tempo-core.js';
 
 const key=t=>t.path+'#'+(t.id?'^'+t.id:'line-'+t.index);
@@ -67,7 +67,7 @@ export async function snapshot(plugin,active,phase,settings,selection){
  const candidates=breakTaskCandidates(tasks,dest.session,deps,{
   includeUndated:settings.includeUndated===true,
   capacity:splitCredit(gross,members).capacity,
-  remaining:t=>t.count*(t.seconds??t.minutes*60)-sync.stats(t).seconds,
+  remaining:t=>(taskWorkSeconds(t)??0)-sync.stats(t).seconds,
   compatible:t=>{try{assertCompatible(plugin,dest.row,members,t);return true;}catch{return false;}}
  });
  return {...dest,candidates,members,sync};

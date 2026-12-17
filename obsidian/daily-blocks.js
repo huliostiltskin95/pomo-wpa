@@ -1,3 +1,6 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
+import {hasShadowGroups,guardLegacyShadowWrite,projectShadowDay} from './shadow-runtime.js';
+import {registerSummary} from './daily-summary.js';
 import {taskTarget} from './task-syntax.js';
 import {materializeHeadings} from './heading-associations.js';
 import {expandCompletedRows,retrospectiveTotals} from './retrospective.js';
@@ -7,10 +10,10 @@ import {memberEdit,editable,dayRecords,sessionLine,replaceSessionRows} from './s
 import {canonicalSessionLine} from './canonical-session.js';
 import {legacyRecords,legacyRow,rewriteTimes} from './session-order.js';
 import {dailyInterval,timeFirstRow,flexibleAllocation,matchCalendarEntry} from './plain-syntax.js';
-import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister} from './area-register.js';
+import {freeBudgetSessions,readableDuration,matchBudgetHeading,readableCreditSlots,parseAreaRegister,diagnoseCanonicalRegister} from './area-register.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {appendAreaRow,allocationBlock,appendUnifiedAllocation,mergeAllocationBlocks,readAllocations,canonicalPlannerRows} from './daily-allocations.js';
-import {DailyPlannerModal} from './daily-planner-modal.js';
+import {DailyPlannerModal,CanonicalPreviewModal} from './daily-planner-modal.js';
 import {intervalRow,splitRows,preserveSplitTimer,preserveSplitTimerParts} from './split-session.js';
 import {renderManualEstimates} from './manual-estimates.js';
 import {isLedger,isAutomaticLedger,updateAutomaticLedger} from './note-ledger.js';
@@ -19,7 +22,7 @@ import {isEstimateSource,isActivitySource,markActivity} from '../core/tempo-esti
 import {MarkdownRenderChild,Notice,moment} from 'obsidian';
 import {normalizeArchive} from '../core/tempo-simple.js';
 import {sessionBounds} from '../core/tempo-core.js';
-import {validDay,isRegister,applyRegister,findDailyBlocks,blockIdentity,explicitDay,resolveDailyDate,replaceDailyBlock,prepareDailyPlan,applyDailyPlan,serializeDailyPlan,archivePlanningKey,daySessions,isLocked} from './daily-plan.js';
+import {validDay,isRegister,applyRegister,findDailyBlocks,blockIdentity,explicitDay,resolveDailyDate,replaceDailyBlock,prepareDailyPlan,applyDailyPlan,serializeDailyPlan,archivePlanningKey,daySessions,isLocked,assertRegisterReplaySafe,replayKey} from './daily-plan.js';
 
 function newDailyPlanIds(plan, state) {
   const existing = new Set(state.sessions.map((session) => session.id));
@@ -50,7 +53,7 @@ export function restoreRowIds(original,edited){
  }).join('\n');
 }
 export class DailyBlocks {
- constructor(plugin){this.plugin=plugin;this.children=new Set();this.chain=Promise.resolve();this.destroyed=false;this.applying=false;this.timers=new Map();this.errors=new Map();this.detached=new Set();this.ledgerVersions=new Map();this.partialDays=new Map();this.allocationsByDay=new Map();}
+ constructor(plugin,{shadowRuntime=null}={}){this.plugin=plugin;this.shadowRuntime=shadowRuntime;this.children=new Set();this.chain=Promise.resolve();this.destroyed=false;this.applying=false;this.timers=new Map();this.errors=new Map();this.detached=new Set();this.ledgerVersions=new Map();this.partialDays=new Map();this.allocationsByDay=new Map();}
  get bindings(){return this.plugin.dailyNotes;}
  start(){
   for(const language of ['TEMPVS','tempvs','TEMPUS','tempus'])this.plugin.registerMarkdownCodeBlockProcessor(language,(source,el,ctx)=>ctx.addChild(new DailyBlock(el,this,ctx,source)));
@@ -74,9 +77,18 @@ export class DailyBlocks {
     
     this.plugin.taskSync?.files.delete(file.path);this.plugin.taskSync?.ledgerAreas.delete(file.path);
     for(const [day,entries] of this.allocationsByDay)if(entries.some(entry=>entry.file.path===file.path))this.allocationsByDay.delete(day);
-    if(this.partialDays.delete(file.path)||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
+    const hadPartial=this.partialDays.delete(file.path);
     const id=this.bindingId(file.path);
-    if(id)this.queue(async()=>{applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];await this.syncLedgers();this.plugin.refresh(true);});
+    if(id){
+     // Block ledger writes until the missing binding is safely reconciled.
+     (this.unreadDays??=new Set()).add(file.path);
+     this.queue(async()=>{
+      if(this.bindings[id]?.path!==file.path||vault.getAbstractFileByPath(file.path))return;
+      this.removeMissingBinding(id);
+      this.unreadDays.delete(file.path);this.errors.delete(file.path);
+      await this.syncLedgers();this.plugin.refresh(true);
+     }).catch(error=>{this.errors.set(file.path,error.message);(this.unreadDays??=new Set()).add(file.path);new Notice('TEMPVS: '+error.message);this.plugin.refresh?.(true);});
+    }else if(hadPartial||this.unreadDays?.delete(file.path))this.queue(()=>this.syncLedgers());
     this.plugin.refresh?.(true);
    }));
    this.plugin.registerEvent(vault.on('delete',file=>{this.plugin.estimates?.archive(file.path).catch(e=>new Notice(e.message));}));
@@ -127,6 +139,25 @@ export class DailyBlocks {
    vault?.getAbstractFileByPath(path)||(activeMatches&&(!settings.folder||active.path===path)?active:null)||(cached&&vault?.getAbstractFileByPath(cached.path));
   return {file:file?.extension==='md'?file:null,path,settings};
  }
+ async dailyTemplate(date,path,settings){
+  const {vault}=this.plugin.app;
+  const template=settings.template&&(
+   this.plugin.app.metadataCache?.getFirstLinkpathDest?.(settings.template,'')||
+   vault.getAbstractFileByPath(settings.template)
+  );
+  const initial=template?.extension==='md'?await vault.read(template):'';
+  const day=moment?.(date,'YYYY-MM-DD',true);
+  const title=path.split('/').at(-1).slice(0,-3);
+  const body=initial.replace(/{{title}}/gi,()=>title)
+   .replace(/{{date(?::([^}]+))?}}/gi,(_all,format)=>day?.format?.(format||'YYYY-MM-DD')||date)
+   .replace(/{{time(?::([^}]+))?}}/gi,(all,format)=>moment?.()?.format?.(format||'HH:mm')||all);
+  return body;
+ }
+ async allocationDraft(date){
+  await this.ready;
+  const {file,path,settings}=this.dailyLocation(date);
+  return file?this.readMarkdown(file):this.dailyTemplate(date,path,settings);
+ }
  async loadAllocations(date,file=this.dailyLocation(date).file){
   if(!file){
    if(this.allocationsByDay.delete(date))this.plugin.refresh?.(true);
@@ -171,16 +202,7 @@ export class DailyBlocks {
      const folder=folders.slice(0,i).join('/');
      if(!vault.getAbstractFileByPath(folder))await vault.createFolder(folder);
     }
-    const template=settings.template&&(
-     this.plugin.app.metadataCache?.getFirstLinkpathDest?.(settings.template,'')||
-     vault.getAbstractFileByPath(settings.template)
-    );
-    const initial=template?.extension==='md'?await vault.read(template):'';
-    const day=moment?.(allocation.date,'YYYY-MM-DD',true);
-    const title=path.split('/').at(-1).slice(0,-3);
-    const body=initial.replace(/{{title}}/gi,()=>title)
-     .replace(/{{date(?::([^}]+))?}}/gi,(_all,format)=>day?.format?.(format||'YYYY-MM-DD')||allocation.date)
-     .replace(/{{time(?::([^}]+))?}}/gi,(all,format)=>moment?.()?.format?.(format||'HH:mm')||all);
+    const body=await this.dailyTemplate(allocation.date,path,settings);
     markdown=append(body);
     this.validateAllocationSource(markdown,allocation.date,path,respectBudget?allocation.area:null);
     file=await vault.create(path,markdown);
@@ -189,7 +211,7 @@ export class DailyBlocks {
     if(!allocation.id||!findDailyBlocks(before)[0]?.source.includes('<!-- tempvs-allocation:'+allocation.id+' -->')){
      markdown=append(before);
      this.validateAllocationSource(markdown,allocation.date,file.path,respectBudget?allocation.area:null);
-     await this.replaceAllocationText(file,before,markdown);
+     await this.replaceAllocationText(file,before,markdown,()=>this.validateAllocationSource(markdown,allocation.date,file.path,respectBudget?allocation.area:null));
     }
    }
    return file;
@@ -202,7 +224,7 @@ export class DailyBlocks {
   const blockId=this.bindingId(path)||blockIdentity(block.source)||uid();
   this.validateBinding(blockId,path,date);
   const plan=prepareDailyPlan({source:block.source,date,blockId,state:this.plugin.state,previousSource:this.bindings[blockId]?.source,
-   protectedBlockIds:this.protectedBlocks(blockId)});
+   protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true});
   const budget=plan.budgets?.find(b=>b.area===area);
   if(budget?.seconds!=null&&budget.assigned>budget.seconds)throw Error('Tempo superiore al budget disponibile.');
  }
@@ -239,17 +261,19 @@ export class DailyBlocks {
    else lines.splice(entry.index,1);
    const source=lines.join('\n');
    const plan=prepareDailyPlan({source,date:entry.date,blockId,state:this.plugin.state,previousSource:context.block.source,
-    protectedBlockIds:this.protectedBlocks(blockId)});
+    protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true});
    await this.commit({...context,...plan,originalSource:context.block.source,preserveSource:true});
    this.plugin.refresh?.(true);
   });
  }
- async replaceAllocationText(file,before,after){
+ async replaceAllocationText(file,before,after,validate){
+  guardLegacyShadowWrite(...findDailyBlocks(before).map(b=>b.source),...findDailyBlocks(after).map(b=>b.source),this.bindings[this.bindingId(file.path)]?.source);
   const {vault,workspace}=this.plugin.app;
   await vault.process(file,current=>{
    if(current!==before||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>
     view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))
     throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
+   validate?.();
    return after;
   });
  }
@@ -348,11 +372,13 @@ export class DailyBlocks {
    }
    const next=appendAreaRow(markdown,context?.block,area,row,areas);
    const merged=findDailyBlocks(next)[0];
+   guardLegacyShadowWrite(original,merged?.source,this.bindings[this.bindingId(file.path)]?.source);
    if(!merged||!row.split('\n').every(line=>merged.source.split(/\r?\n/).includes(line)))throw Error('Chiudi il blocco di codice aperto nella nota.');
    const date=context?.date||resolveDailyDate('',file,{moment,format:internalPlugins?.getPluginById('daily-notes')?.instance?.options?.format||'YYYY-MM-DD',frontmatter:metadataCache?.getFileCache(file)?.frontmatter});
    const id=this.bindingId(file.path)||blockIdentity(original)||uid();
    this.validateBinding(id,file.path,date);
-   const proposal=prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id)});
+   const prepare=()=>prepareDailyPlan({source:merged.source,date,blockId:id,state:this.plugin.state,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
+   const proposal=prepare();
    if(budgetDay){
     const budget=proposal.budgets?.find(b=>b.area===area);
     if(date!==budgetDay||budget?.seconds==null||budget.assigned>budget.seconds)
@@ -362,6 +388,7 @@ export class DailyBlocks {
    }
    await vault.process(file,current=>{
     if(current!==markdown||(workspace.getLeavesOfType?.('markdown')||[]).some(({view})=>view?.file?.path===file.path&&view.getMode?.()!=='preview'&&view.editor&&view.editor.getValue()!==current))throw Error('La nota sta cambiando. Attendi il salvataggio e riprova.');
+    prepare();
     return next;
    });
    this.detached.delete(file.path);
@@ -377,6 +404,10 @@ export class DailyBlocks {
   const notes=(plugin.estimates?.notes||[]).filter(n=>relocated(n.path)!==n.path);
   const bindings=Object.values(this.bindings).filter(b=>relocated(b.path)!==b.path);
   const changed=Object.entries(this.bindings).filter(([,b])=>moveBlockLinks(b.source,target=>movedTarget(target,oldPath,newPath,b.path,(p,s)=>plugin.app.metadataCache?.getFirstLinkpathDest?.(p,s)))!==b.source);
+  for(const b of [...bindings,...changed.map(([,b])=>b)])if(hasShadowGroups(b.source)){
+   (this.unreadDays??=new Set()).add(b.path);
+   throw Error('TEMPVS R011: rinomina da riconciliare esplicitamente.');
+  }
   if(this.ledgerVersions.has(oldPath)){this.ledgerVersions.delete(oldPath);this.ledgerVersions.set(newPath,null);}
   if(!notes.length&&!bindings.length&&!changed.length){await this.syncLedgers();return;}
   this.applying=true;
@@ -439,6 +470,24 @@ export class DailyBlocks {
    }catch(error){this.errors.set(path,error.message);this.ledgerVersions.set(path,null);}
   }
  }
+ // R011 experimental injection: no production adapter or activation flag yet.
+ async applyShadowDay(context,blockId,day){
+  this.validateBinding(blockId,context.file.path,context.date);
+  const previous=this.bindings[blockId];
+  this.applying=true;
+  try{
+   const fresh=await this.context(context.file.path);
+   if(fresh?.block.source!==context.block.source||fresh.date!==context.date||day.date!==context.date)throw Error('TEMPVS R011: la daily è cambiata.');
+   await this.plugin.change(()=>{
+    const result=projectShadowDay({day,source:context.block.source,blockId,state:this.plugin.state});
+    this.plugin.state=result.state;
+    this.bindings[blockId]={path:context.file.path,date:context.date,source:context.block.source,ratioVersion:1,agendaVersion:2,defaultWorkMinutes:this.plugin.state.defaults.workMinutes,budgets:result.budgets,warnings:result.warnings,hiddenSessionIds:[]};
+   });
+  }catch(e){if(previous)this.bindings[blockId]=previous;else delete this.bindings[blockId];throw e;}
+  finally{this.applying=false;}
+  this.partialDays.delete(context.file.path);this.unreadDays?.delete(context.file.path);this.errors.delete(context.file.path);
+  await this.syncLedgers();this.plugin.refresh?.(true);this.refresh(context.file.path);
+ }
  completeSessions(completed){
   return this.queue(async()=>{
    if(this.indexing||this.destroyed)return;
@@ -446,20 +495,38 @@ export class DailyBlocks {
     const records=this.plugin.state.history.filter(r=>r.registerBlock===id),selected=new Map([...completed].filter(([key])=>records.some(r=>r.sessionId===key&&r.planned)));
     if(!selected.size)continue;
     const context=await this.context(binding.path);
+    if(hasShadowGroups(binding.source)||hasShadowGroups(context?.block.source)){
+     if(!this.shadowRuntime||context?.block.source!==binding.source)throw Error('TEMPVS R011: archivio non disponibile o daily modificata.');
+     for(const [sessionId,seconds] of selected){
+      const day=await this.shadowRuntime.complete({date:binding.date,source:context.block.source,blockId:id,state:this.plugin.state,sessionId,seconds});
+      await this.applyShadowDay(context,id,day);
+     }
+     continue;
+    }
     if(context?.block.source!==binding.source)throw Error('La daily è cambiata; sincronizza prima di registrare.');
     const source=expandCompletedRows(binding,records,this.plugin.state.sessions,selected);
-    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,registerCompletions:[...selected]});
     if(plan.records.length!==records.length)throw Error('Numero di sessioni cambiato durante la registrazione.');
     await this.commit({...context,...plan,originalSource:binding.source,preserveSource:true});
    }
   });
+ }
+ // Every automatic missing-file/block path uses the same pre-mutation guard.
+ removeMissingBinding(id){
+  guardLegacyShadowWrite(this.bindings[id]?.source);
+  const state=this.plugin.state;
+  const removal={blockId:id,sessions:[],records:[],removeIds:state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)};
+  assertRegisterReplaySafe(state,removal);
+  applyRegister(state,removal);
+  delete this.bindings[id];
  }
  async initialize(){
   this.indexing=true;
   this.unreadDays=new Set();
   const files=this.plugin.app.vault.getMarkdownFiles();
   for(const [id,binding] of Object.entries(this.bindings))if(!files.some(file=>file.path===binding.path)){
-   applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds:this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)});delete this.bindings[id];
+   try{this.removeMissingBinding(id);}
+   catch(error){this.errors.set(binding.path,error.message);this.unreadDays.add(binding.path);}
   }
   for(const file of files){
    if(this.destroyed)return;
@@ -576,7 +643,7 @@ export class DailyBlocks {
   finally{this.applying=false;}
   if(context?.kind==='estimate'||previous&&!previous.archived)this.refresh();
  }
- syncFile(path,{force=false}={}){return this.queue(async()=>{
+ syncFile(path,{force=false,candidateGrammar=PILOT_PROFILE}={}){return this.queue(async()=>{
   if(this.detached.has(path))return;
   const context=await this.context(path);
   const file=context?.file||this.plugin.app.vault.getAbstractFileByPath(path);
@@ -587,17 +654,17 @@ export class DailyBlocks {
   }
   if(!context){
    const hadPartial=this.partialDays.delete(path);
-   const wasUnread=this.unreadDays?.delete(path);
    const id=this.bindingId(path);
    if(id){
     this.applying=true;
     try{await this.plugin.change(()=>{
-     const removeIds=this.plugin.state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id);
-     applyRegister(this.plugin.state,{blockId:id,sessions:[],records:[],removeIds});
-     
-     delete this.bindings[id];
-    });}finally{this.applying=false;}
+     this.removeMissingBinding(id);
+    });}catch(error){
+     (this.unreadDays??=new Set()).add(path);this.errors.set(path,error.message);throw error;
+    }finally{this.applying=false;}
    }
+   const wasUnread=this.unreadDays?.delete(path);
+   this.errors.delete(path);
    await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();else if(!this.indexing)await this.syncLedgers(path);return;
   }
   if(context.kind==='ledger'){
@@ -611,21 +678,33 @@ export class DailyBlocks {
   const blockId=this.bindingId(path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,path,context.date);
   const binding=this.bindings[blockId];
-  if(!force&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
+  if(hasShadowGroups(context.block.source)||hasShadowGroups(binding?.source)){
+   try{
+    if(!this.shadowRuntime||!hasShadowGroups(context.block.source))throw Error('TEMPVS R011: archivio non attivo o identità mancanti.');
+    const day=binding&&binding.source!==context.block.source&&this.shadowRuntime.reconcileExtension?
+     await this.shadowRuntime.reconcileExtension({date:context.date,previousSource:binding.source,source:context.block.source,blockId,state:this.plugin.state,makeId:()=>uid()}):
+     await this.shadowRuntime.readDay(context.date);
+    await this.applyShadowDay(context,blockId,day);this.selectDay(path,context.date);return;
+   }catch(error){(this.unreadDays??=new Set()).add(path);this.errors.set(path,error.message);throw error;}
+  }
+  if(!force&&!candidateGrammar&&!this.unreadDays?.has(path)&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
   let plan;
   try{
-   plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+   plan=prepareDailyPlan({source:context.block.source,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,state:this.plugin.state});
   }catch(error){
    if(!binding){
-    this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas,this.plugin.state.defaults));
+    if(candidateGrammar)this.partialDays.delete(path);
+    else this.partialDays.set(path,readableCreditSlots(context.block.source,this.plugin.config.areas,this.plugin.state.defaults));
     this.unreadDays?.add(path);
     await this.syncLedgers();
    }
    throw error;
   }
-  const resolved=await materializeHeadings(this,plan,context);
-  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state});
+  const headingWarnings=[];
+  const resolved=await materializeHeadings(this,plan,context,message=>headingWarnings.push(message));
+  if(resolved!==plan.source)plan=prepareDailyPlan({source:resolved,date:context.date,blockId,previousSource:binding?.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,candidateGrammar,state:this.plugin.state});
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:resolved===context.block.source,preserveSource:true});
+  if(headingWarnings.length)new Notice('TEMPVS: '+headingWarnings.join('\n'));
   this.errors.delete(path);
   if(this.unreadDays?.delete(path))await this.syncLedgers();
   this.selectDay(path,context.date);
@@ -640,13 +719,15 @@ export class DailyBlocks {
   const context=await this.locate(child),id=this.bindingId(context.file.path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(id,context.file.path,context.date);
   if(edited!==undefined&&context.block.source!==child.source)throw Error('La nota è cambiata mentre modificavi le righe. Riapri il blocco prima di riprovare.');
+  guardLegacyShadowWrite(context.block.source,edited,this.bindings[id]?.source);
   const source=edited===undefined?context.block.source:restoreRowIds(context.block.source,edited);
   const date=explicitDay(source)||context.date;
   if(date!==context.date)throw Error('Per cambiare giorno usa una daily note diversa.');
-  const plan=prepareDailyPlan({source,date,blockId:id,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),state:this.plugin.state});
+  const plan=prepareDailyPlan({source,date,blockId:id,previousSource:this.bindings[id]?.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,state:this.plugin.state});
   return {...context,...plan,originalSource:context.block.source};
  }
  async writeSource(file,id,original,replacement,lineStart){
+  guardLegacyShadowWrite(original,replacement,this.bindings[id]?.source);
   if(this.destroyed)throw Error('TEMPVS non è attivo.');
   await this.plugin.app.vault.process(file,current=>{
    for(const leaf of this.plugin.app.workspace.getLeavesOfType?.('markdown')||[]){
@@ -660,10 +741,11 @@ export class DailyBlocks {
   });
  }
  async commit(prepared){
+  guardLegacyShadowWrite(prepared.source,prepared.originalSource,this.bindings[prepared.blockId]?.source);
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
-  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,state:this.plugin.state,id:()=>newIds.shift()||uid()});
+  const fresh=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,candidateGrammar:prepared.candidateGrammar,state:this.plugin.state,id:()=>newIds.shift()||uid()});
   const body=prepared.keepSource||prepared.preserveSource||fresh.records?plain(prepared.source):serializeDailyPlan(fresh.sessions,prepared.date,prepared.source);
   const canonical=explicitDay(prepared.originalSource)&&!explicitDay(body)?'date: '+prepared.date+'\n'+body:body;
   const previousBinding=this.bindings[prepared.blockId];
@@ -679,7 +761,7 @@ export class DailyBlocks {
     if(archivePlanningKey(this.plugin.state)!==fresh.planningKey)throw Error('Le sessioni sono cambiate durante il salvataggio. Prepara nuovamente le modifiche.');
     await this.plugin.change(()=>{
      const available=newDailyPlanIds(fresh, this.plugin.state);
-     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,state:this.plugin.state,id:()=>available.shift()||uid()});
+     const checked=prepareDailyPlan({source:prepared.source,date:prepared.date,blockId:prepared.blockId,previousSource:prepared.previousSource,protectedBlockIds:prepared.protectedBlockIds,protectRegisterReplay:prepared.protectRegisterReplay,preserveRegisterHistory:prepared.preserveRegisterHistory,registerCompletions:prepared.registerCompletions,registerEdit:prepared.registerEdit,registerCorrectionIds:prepared.registerCorrectionIds,candidateGrammar:prepared.candidateGrammar,state:this.plugin.state,id:()=>available.shift()||uid()});
      const existing=new Set(this.plugin.state.sessions.map(s=>s.id));
      const original=prepared.split&&this.plugin.state.sessions.find(s=>s.id===prepared.split.id);
      applyDailyPlan(this.plugin.state,checked);
@@ -734,8 +816,10 @@ export class DailyBlocks {
    const at=siblings.findIndex(h=>h.sessionId===sessionId);
    lines.splice(row,1,...replacement);
    const source=lines.join('\n');
-   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
-   await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
+   const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),deferRegisterProtection:true});
+   const partIds=plan.records.filter(r=>r.sourceRow===row+at||r.sourceRow===row+at+1).map(r=>r.sessionId);
+   const registerEdit={kind:'split',id:sessionId,parts:partIds,before:replayKey(siblings.find(h=>h.sessionId===sessionId))};
+   await this.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit,originalSource:binding.source,preserveSource:true,split:{id:sessionId,partIds}});
    return;
   }
   if(session.cycleAttributions!==undefined)throw Error('Una sessione con consuntivi di ciclo non può essere divisa manualmente.');
@@ -748,11 +832,14 @@ export class DailyBlocks {
    }
   }
   const at=siblings.findIndex(h=>h.sessionId===sessionId);
-  const replacement=siblings.flatMap((h,i)=>i===at?rows:[intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes)]);
+  const explicit=(line,key)=>line.replace(/\s*<!-- tempvs-allocation:[\w-]+ -->\s*$/,'')+' <!-- tempvs-allocation:slot-'+key+' -->';
+   const replacement=siblings.flatMap((h,i)=>i===at?rows.map((line,j)=>/<!-- tempvs-allocation:slot-[\w-]+ -->\s*$/.test(line)?line:explicit(line,j?uid():sessionId)):[explicit(intervalRow(h.start,h.end,true,h.date!==binding.date,h.linkedNotes),h.sessionId)]);
   lines.splice(row,1,...replacement);
   const source=lines.join('\n');
-  const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
-  await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true,split:{id:sessionId,row:row+at}});
+  const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),deferRegisterProtection:true});
+  const partIds=plan.records.filter(r=>r.sourceRow===row+at||r.sourceRow===row+at+1).map(r=>r.sessionId);
+  const registerEdit={kind:'split',id:sessionId,parts:partIds,before:replayKey(siblings.find(h=>h.sessionId===sessionId))};
+  await this.commit({...ctx,...plan,protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit,originalSource:binding.source,preserveSource:true,split:{id:sessionId,partIds}});
  });}
  async syncMemberEstimate(task){
   const key=task.path+'#^'+task.id,byId=new Map(this.plugin.state.sessions.map(s=>[s.id,s]));
@@ -784,7 +871,7 @@ export class DailyBlocks {
   const legacy=!isRegister(b.source,this.plugin.config.areas);
   const records=legacy?legacyRecords(b,this.plugin.config.areas,sessions):this.plugin.state.history.filter(r=>r.registerBlock===id);
   const source=rewriteTimes(b,records,sessions,changes);
-  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(id)});
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true});
   if(plan.sessions.length!==sessions.length||!legacy&&plan.records?.length!==records.length)throw Error('Il riordino cambierebbe il numero delle sessioni.');
   const byId=new Map(plan.sessions.map(s=>[s.id,s]));
   for(const s of sessions){
@@ -807,7 +894,7 @@ export class DailyBlocks {
   if(!b||b.source!==undo.after||Date.now()>=undo.until)throw Error('La daily è cambiata o la sessione è iniziata.');
   const ctx=await this.context(b.path);
   if(ctx?.block.source!==b.source)throw Error('La daily è cambiata.');
-  const plan=prepareDailyPlan({source:undo.before,date:b.date,blockId:undo.id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(undo.id)});
+  const plan=prepareDailyPlan({source:undo.before,date:b.date,blockId:undo.id,state:this.plugin.state,previousSource:b.source,protectedBlockIds:this.protectedBlocks(undo.id),protectRegisterReplay:true,preserveRegisterHistory:true});
   await this.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
   this.lastOrder=null;this.plugin.refresh?.(true);
  });}
@@ -865,7 +952,7 @@ export class DailyBlocks {
       }
     }
     const source=lines.filter(line=>line!==null).join('\n');
-    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id)});
+    const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true,registerCorrectionIds:[...updates.keys()]});
     await this.commit({...ctx,...plan,originalSource:binding.source,preserveSource:true});
   });
  }
@@ -877,7 +964,7 @@ export class DailyBlocks {
   const sessions=daySessions(this.plugin.state,binding.date,blockId).filter(s=>!binding.hiddenSessionIds?.includes(s.id)).map(s=>updates.has(s.id)?{...s,linkedNotes:updates.get(s.id)}:s);
   const body=serializeDailyPlan(sessions,binding.date,binding.source);
   const source=explicitDay(binding.source)?'date: '+binding.date+'\n'+body:body;
-  const plan=prepareDailyPlan({source,date:binding.date,blockId,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(blockId)});
+  const plan=prepareDailyPlan({source,date:binding.date,blockId,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true});
   for(const session of plan.sessions)if(updates.has(session.id))delete session.noteEstimateId;
   await this.commit({...context,...plan,originalSource:context.block.source,keepSource:true});
  });}
@@ -885,7 +972,7 @@ export class DailyBlocks {
   const context=await this.locate(child),blockId=this.bindingId(context.file.path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,context.file.path,context.date);
   const source=serializeDailyPlan(daySessions(this.plugin.state,context.date,blockId),context.date,context.block.source);
-  return {...context,...prepareDailyPlan({source,date:context.date,blockId,protectedBlockIds:this.protectedBlocks(blockId),state:this.plugin.state}),originalSource:context.block.source};
+  return {...context,...prepareDailyPlan({source,date:context.date,blockId,protectedBlockIds:this.protectedBlocks(blockId),protectRegisterReplay:true,preserveRegisterHistory:true,state:this.plugin.state}),originalSource:context.block.source};
  }
  detach(path){return this.queue(async()=>{
   this.detached.add(path);clearTimeout(this.timers.get(path));
@@ -938,6 +1025,42 @@ export class DailyBlocks {
 
  destroy(){this.destroyed=true;clearTimeout(this.creditRefresh);for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();for(const child of this.children)child.disposed=true;this.children.clear();}
 }
+// Read-only projection of an already accepted register. Do not prepare/apply
+// a second plan or reuse records for a changed source.
+function renderRegisterSummary(el,binding,records,sessions,opened,openLink){
+ const byId=new Map(sessions.map(s=>[s.id,s]));
+ for(const {areaId:id,area,budgetSeconds,planned,recorded,remaining,count,rows} of registerSummary(binding,records)){
+  const details=el.createEl('details',{cls:'tempvs-area-summary',attr:{'data-area-id':id}});
+  details.open=opened.has(id);
+  const heading=details.createEl('summary');
+  heading.createEl('strong',{text:area});
+  heading.createSpan({cls:'tempvs-summary-metrics',text:[
+   'Budget '+(budgetSeconds==null?'—':readableDuration(budgetSeconds)),
+   'Programmato '+readableDuration(planned),
+   'Registrato '+readableDuration(recorded),
+   count+' sessioni',
+   remaining===null?'Residuo —':(remaining<0?'Eccedenza ':'Residuo ')+readableDuration(Math.abs(remaining))
+  ].join(' · ')});
+  if(!rows.length)details.createEl('p',{cls:'tempvs-muted',text:'Nessuna sessione.'});
+  for(const row of rows){
+   const item=details.createDiv({cls:'tempvs-summary-slot'});
+   const session=byId.get(row.sessionId),bounds=session&&sessionBounds(session);
+   const end=row.end||(bounds?bounds.end.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',...(bounds.end.getSeconds()?{second:'2-digit'}:{})}):null);
+   const gross=row.completedSeconds??Math.round(row.minutes*60);
+   const clock=row.start?(row.date!==row.registerDay?row.date+' ':'')+row.start+(end?'–'+end:''):'Senza orario';
+   const pause=row.pauseMode==='off'||session?.breakEnabled===false?'Senza pausa':
+    session?.customBreakMinutes!==undefined?'Pausa '+readableDuration(Math.round(session.customBreakMinutes*60)):
+    row.cycleMinutes!==undefined?'Ciclo lordo '+readableDuration(Math.round(row.cycleMinutes*60))+' · focus/pausa 5:1':
+    session?.breakEnabled?'Focus/pausa secondo timer':'Pausa secondo configurazione';
+   item.createEl('div',{text:clock+' · '+readableDuration(gross)+' · '+(row.planned?'Pianificata':'Registrata')});
+   item.createEl('small',{cls:'tempvs-muted',text:pause+(row.conflict?' · Conflitto orario':'')});
+   for(const note of row.members??row.linkedNotes??[]){
+    const link=item.createEl('a',{cls:'internal-link tempvs-summary-link',text:note.label||note.path,attr:{href:'#','data-href':note.path}});
+    link.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();openLink(note.path,event.metaKey||event.ctrlKey);});
+   }
+  }
+ }
+}
 class DailyBlock extends MarkdownRenderChild {
  constructor(el,controller,ctx,source){super(el);this.controller=controller;this.ctx=ctx;this.source=source;this.disposed=false;}
  onload(){this.controller.children.add(this);this.refresh();this.controller.schedule(this.ctx.sourcePath);}
@@ -960,23 +1083,70 @@ class DailyBlock extends MarkdownRenderChild {
     }
     return;
    }
-   const el=this.containerEl;el.empty();el.addClass('tempvs-daily');
+   const el=this.containerEl;
+   const opened=new Set(Array.from(el.querySelectorAll('.tempvs-area-summary[open]')).map(node=>node.getAttribute('data-area-id')));
+   const sourceOpen=el.querySelector('.tempvs-register-source')?.open;
+   el.empty();el.addClass('tempvs-daily');
    if(context.kind==='ledger'){
     renderManualEstimates(el,context.block.source,this.controller.plugin.config.areas,readableDuration);
     return;
    }
-   const code=el.createEl('pre').createEl('code');
    const records=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
    const plannedRows=new Set(records.filter(r=>r.planned).map(r=>r.sourceRow));
    const areas=this.controller.plugin.config.areas;
    const register=isRegister(this.source,areas);
    const saved=this.controller.bindings[this.controller.bindingId(this.ctx.sourcePath)];
    const binding=saved?.source===this.source?saved:null;
+   const error=this.controller.errors.get(this.ctx.sourcePath);
+   const openLink=(target,newLeaf)=>this.controller.plugin.app.workspace.openLinkText(target,this.ctx.sourcePath,newLeaf).catch(e=>new Notice(e.message));
+   let sourceRoot=el;
+   if(register){
+    const diagnostics=(!binding||error)&&isCanonicalDaily(this.source)?
+     diagnoseCanonicalRegister(this.source,this.controller.plugin.state.defaults.simple.areas):[];
+    if(error||diagnostics.length){
+     const alert=el.createDiv({cls:'tempvs-daily-error',attr:{role:'alert'}});
+     // Preserve binding/replay errors that do not originate in the row parser.
+     if(error&&!diagnostics.some(d=>error==='Riga '+d.line+': '+d.message))alert.createEl('p',{text:error});
+     for(const d of diagnostics){
+      const label='Riga '+d.line+', colonna '+(d.focusColumn??d.column)+' · '+d.code+(d.status==='incomplete'?' · Incompleta':'');
+      alert.createEl('p',{text:label+': '+d.message+(d.remedy!==d.message?' '+d.remedy:'')});
+      if(d.suggestion){
+       const suggestion=alert.createDiv({cls:'tempvs-diagnostic-suggestion'});
+       suggestion.createEl('small',{text:'Suggerimento (nessuna modifica automatica): '});
+       suggestion.createEl('code',{text:d.suggestion.replacement});
+       const copy=suggestion.createEl('button',{text:'Copia riga corretta',attr:{type:'button'}});
+       copy.addEventListener('click',async event=>{
+        event.preventDefault();event.stopPropagation();
+        try{
+         await navigator.clipboard.writeText(d.suggestion.replacement);
+         new Notice('Riga copiata. Incollala manualmente nel blocco TEMPVS.');
+        }catch{new Notice('Clipboard non disponibile: seleziona e copia il suggerimento.');}
+       });
+      }
+     }
+    }
+    if(!binding&&!error&&!diagnostics.length)el.createEl('small',{text:'Riepilogo in attesa di sincronizzazione.',attr:{role:'status'}});
+    if(binding&&!error&&!diagnostics.length){
+     renderRegisterSummary(el,binding,records,this.controller.plugin.state.sessions,opened,openLink);
+     for(const warning of binding.warnings||[])el.createEl('p',{cls:'tempvs-daily-warning',text:warning,attr:{role:'status'}});
+    }
+    if(isCanonicalDaily(this.source)){
+     const preview=el.createEl('button',{text:'Prova sintassi TEMPVS',attr:{type:'button'}});
+     preview.addEventListener('click',event=>{
+      event.preventDefault();event.stopPropagation();
+      new CanonicalPreviewModal(this.controller.plugin.app,this.source,()=>this.controller.plugin.state.defaults.simple.areas).open();
+     });
+    }
+    sourceRoot=el.createEl('details',{cls:'tempvs-register-source'});
+    sourceRoot.open=Boolean(sourceOpen);
+    sourceRoot.createEl('summary',{text:'Righe TEMPVS'});
+   }
+   const code=sourceRoot.createEl('pre').createEl('code');
    const shown=new Set();
    const lines=plain(this.source).split('\n');
    for(const [index,line] of lines.entries()){
     if(index)code.append('\n');
-    if(register && !context.kind && (plannedRows.has(index)||records.some(r=>!r.planned&&r.sourceRow===index)))
+    if(register && binding && !error && !context.kind && (plannedRows.has(index)||records.some(r=>!r.planned&&r.sourceRow===index)))
      code.createSpan({cls:'tempvs-muted',text:plannedRows.has(index)?'Pianificata · ':'Registrata · '});
     const calendar=matchCalendarEntry(line);
     if(calendar){
@@ -998,21 +1168,19 @@ class DailyBlock extends MarkdownRenderChild {
      if(warning.startsWith(prefix)){code.createSpan({cls:'tempvs-muted',text:' · '+warning.slice(prefix.length)});shown.add(warning);}
     }
    }
-   const error=this.controller.errors.get(this.ctx.sourcePath);
    if(register){
     const rows=this.controller.plugin.state.history.filter(h=>h.registerBlock===this.controller.bindingId(this.ctx.sourcePath));
     const minutes=items=>new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(items.reduce((sum,h)=>sum+(h.completedSeconds===undefined?h.minutes:h.completedSeconds/60),0));
     const planned=rows.filter(row=>row.planned),registered=rows.filter(row=>!row.planned);
     const summary=(planned.length?minutes(planned)+' min pianificati · ':'')+minutes(registered)+' min registrati, pause comprese';
-    el.createEl('small',{text:error||summary,attr:{role:error?'alert':'status'}});
-    if(!error)for(const warning of binding?.warnings||[])if(!shown.has(warning))el.createEl('small',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
+    if(binding&&!error)sourceRoot.createEl('small',{text:summary,attr:{role:'status'}});
     const legacy=lines.map(line=>matchBudgetHeading(line,areas)).find(heading=>heading?.legacy);
-    if(legacy&&!error)el.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
+    if(legacy&&!error)sourceRoot.createEl('small',{cls:'tempvs-muted',text:'Per il budget usa '+legacy.name+' = '+legacy.value+legacy.unit+'.'});
     return;
    }
    const manual=daySessions(this.controller.plugin.state,context.date,this.controller.bindingId(this.ctx.sourcePath)).filter(s=>s.noteBlockId===this.controller.bindingId(this.ctx.sourcePath));
    const actual=manual.reduce((n,s)=>n+(sessionBounds(s).end-sessionBounds(s).start),0)/60000;
    el.createEl('small',{text:error|| (binding?.source===this.source?'Intervalli sincronizzati'+(manual.length?' · '+new Intl.NumberFormat('it-IT',{maximumFractionDigits:2}).format(actual)+' min registrati, pause comprese':'')+(binding.unusedMinutes?' · '+binding.unusedMinutes+' minuti finali liberi':''):'Aggiornamento automatico…'),cls:error?'tempvs-daily-error':'tempvs-muted',attr:{role:error?'alert':'status'}});
-  }catch(error){if(this.disposed||version!==this.version)return;this.containerEl.empty();this.containerEl.createEl('p',{text:error.message,cls:'tempvs-daily-error'});}
+  }catch(error){if(this.disposed||version!==this.version)return;this.containerEl.empty();this.containerEl.createEl('p',{text:error.message,cls:'tempvs-daily-error',attr:{role:'alert'}});}
  }
 }

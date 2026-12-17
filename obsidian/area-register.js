@@ -1,10 +1,11 @@
+import {PILOT_PROFILE} from './pilot-profile.js';
 import {completionSuffix,completedSlot} from './retrospective.js';
 import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
-import {DEFAULTS} from '../core/tempo-core.js';
+import {DEFAULTS,sourceDiagnostic} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
 import {noteLinks} from './notes-integration.js';
-import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily} from './canonical-daily.js';
+import {canonicalBudget, canonicalRow, canonicalSlots, isCanonicalDaily, canonicalRowTokens} from './canonical-daily.js';
 import {isCompactAreaRow,compactAreaSlots} from './compact-area.js';
 
 const quantity='(\\d+(?:[.,]\\d+)?)([hms]?)';
@@ -128,24 +129,50 @@ function suggestion(line){
 }
 // A canonical daily is intentionally strict. Metadata produced by the plugin
 // is still allowed, but never let a malformed canonical row fall back to legacy.
-function parseCanonicalAreaRegister(source,areas){
+// An explicit, local whitespace suggestion. Never choose a duration, area
+// or clock, never touch recorded/identified rows, and never write Markdown.
+export function canonicalSpacingSuggestion(raw,{candidate=false}={}){
+ if(/<!--|\bdone\b/i.test(raw))return null;
+ // A single missing separator at a known canonical token boundary.
+ // Keep the original text, including indentation and wikilink spelling.
+ const patterns=[
+  /^([ \t]*\+\d\d:\d\d)(\d+(?:h(?:\d+m)?|[ms]))(?=\s|$)/i,
+  /^([ \t]*\+(?:\d\d:\d\d)?[ \t]+\d+(?:h(?:\d+m)?|[ms]))(?=\(|\[\[)/i,
+  /^([ \t]*\+(?:\d\d:\d\d)?[ \t]+\d+(?:h(?:\d+m)?|[ms])[ \t]+\(\d+(?:h(?:\d+m)?|[ms])\))(?=\[\[)/i
+ ];
+ const match=patterns.map(pattern=>pattern.exec(raw)).find(Boolean);
+ if(!match)return null;
+ const at=match[1].length;
+ const replacement=raw.slice(0,at)+' '+raw.slice(at);
+ try{
+  canonicalSlots(canonicalRow(replacement,{candidate}));
+ }catch{return null;}
+ return {kind:'insert-space',from:at,to:at,insert:' ',replacement};
+}
+function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=null){
  const budgets=[],slots=[],warnings=[];
- let budget=null;
+ let budget=null,invalidHeading=false,offset=0;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
+  const lineOffset=offset;
+  offset+=raw.length+(source.slice(offset+raw.length,offset+raw.length+2)==='\r\n'?2:1);
   const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
   const precision=/\s+<!-- tempvs-start:(\d+) -->$/.exec(clean);
   const line=precision?clean.slice(0,precision.index).trim():clean;
   const offsetMs=precision?Number(precision[1]):0;
   if(!line||isReminder(raw)||/^date:\s*\d{4}-\d\d-\d\d$/i.test(line)||/^<!-- tempvs-block:[\w-]+ -->$/.test(line))continue;
+  const headingRow=line.startsWith('@');
+  // A failed heading leaves its scope unknown; do not infer rows under it.
+  if(diagnostics&&invalidHeading&&!headingRow)continue;
+  const firstSlot=slots.length;
   try{
-   if(line.startsWith('@')){
+   if(headingRow){
     const heading=canonicalBudget(line);
     if(!heading)throw Error('Usa @Area = 5h.');
     const area=areas.find(a=>a.name.toLowerCase()===heading.name.toLowerCase());
     if(!area)throw Error('Area sconosciuta: '+heading.name);
     if(budgets.some(b=>b.areaId===area.id))throw Error('Indica un solo budget per area e giorno.');
     budget={area:area.name,areaId:area.id,seconds:Number(heading.value)*60,assigned:0,sessionSeconds:1800};
-    budgets.push(budget);continue;
+    budgets.push(budget);invalidHeading=false;continue;
    }
    if(!budget)throw Error('Indica prima un’area con @Area = DURATA.');
    const completion=completionSuffix(line);
@@ -162,8 +189,10 @@ function parseCanonicalAreaRegister(source,areas){
     budget.assigned+=compactArea.reduce((n,slot)=>n+slot.minutes*60,0);
     continue;
    }
-   const parsed=canonicalRow(planning);
-   if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||offsetMs&&parsed.start+parsed.minutes===2880))throw Error('Precisione temporale non valida.');
+   // Metadata and completed rows retain their historical interpretation. No fallback on errors.
+   const historical=Boolean(completion||precision||/<!-- tempvs-(?:allocation|tasks):/.test(raw));
+   const parsed=canonicalRow(planning,{candidate:candidate&&!historical});
+   if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||parsed.start*60000+Math.round(parsed.minutes*60)*1000+offsetMs>2880*60000))throw Error('Precisione temporale non valida.');
    const linkedNotes=parsed.linkedNotes||[];
    const cycles=canonicalSlots(parsed);
    if(completion&&cycles.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
@@ -171,17 +200,48 @@ function parseCanonicalAreaRegister(source,areas){
 
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
-    splitCredit(cycles[0].minutes*60,meta.members);
+    splitCredit(Math.round(cycles[0].minutes*60),meta.members);
    }
-   for(const cycle of cycles){const slot={...cycle,...meta,offset:offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
-   budget.assigned+=parsed.minutes*60;
-  }catch(error){throw Error('Riga '+(index+1)+': '+error.message);}
+   for(const cycle of cycles){const slot={...cycle,...meta,offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
+   budget.assigned+=Math.round(parsed.minutes*60);
+  }catch(error){
+   if(!diagnostics)throw Error('Riga '+(index+1)+': '+error.message);
+   slots.length=firstSlot;
+   const code=headingRow?'DAILY_BUDGET':!budget?'DAILY_AREA_REQUIRED':'DAILY_ROW';
+   // Only clear, bounded prefixes count as incomplete; this never permits saving.
+   const incomplete=headingRow?/^@[^@=+\[\]]+\s*=\s*$/.test(line):
+    Boolean(budget)&&/^\+(?:[0-4]|(?:[0-3]\d|4[0-7])(?::(?:[0-5]\d?)?)?)?$/.test(line);
+   const from=Math.max(0,raw.search(/\S/)),to=raw.trimEnd().length;
+   // Narrow the editor highlight only for an unambiguous canonical clock
+   // error. Keep the primary diagnostic range and strict API unchanged.
+   const badClocks=error.message==='Orario non valido: usa HH:MM (00:00–47:59).'
+    ?canonicalRowTokens(raw).tokens.filter(t=>{
+     if(t.kind!=='time'||!/^\+\d\d:\d\d$/.test(t.value))return false;
+     const [h,m]=t.value.slice(1).split(':').map(Number);
+     return h>47||m>59;
+    }):[];
+   const focus=badClocks.length===1?sourceDiagnostic(code,error.message,index+1,lineOffset,badClocks[0].from,badClocks[0].to):null;
+   const suggestion=budget&&!headingRow?canonicalSpacingSuggestion(raw,{candidate}):null;
+   diagnostics.push({...sourceDiagnostic(code,error.message,index+1,lineOffset,from,to),
+    ...(suggestion?{suggestion:{...suggestion,from:lineOffset+suggestion.from,to:lineOffset+suggestion.to}}:{}),
+    ...(focus?{focusSpan:focus.span,focusColumn:focus.column}:{}),
+    status:incomplete?'incomplete':'invalid',
+    remedy:headingRow?'Controlla l’area configurata e usa @Area = 5h.':!budget?'Inserisci prima @Area = DURATA.':error.message});
+   if(headingRow){budget=null;invalidHeading=true;}
+  }
  }
- return {budgets,slots,warnings};
+ return diagnostics?.length?{budgets:[],slots:[],warnings:[]}:{budgets,slots,warnings};
 }
 
-export function parseAreaRegister(source,areas,defaults=DEFAULTS){
- if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas);
+// Diagnostic-only entry point: same reader, no partial plan, no mutation.
+export function diagnoseCanonicalRegister(source,areas,{candidate=PILOT_PROFILE}={}){
+ const diagnostics=[];
+ if(isCanonicalDaily(source))parseCanonicalAreaRegister(source,areas,candidate,diagnostics);
+ return diagnostics;
+}
+
+export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=PILOT_PROFILE}={}){
+ if(isCanonicalDaily(source))return parseCanonicalAreaRegister(source,areas,candidate);
  const budgets=[],slots=[],warnings=[],numbered=new Map();let budget,parent=null,plainSection=false;
  for(const [index,raw] of source.split(/\r?\n/).entries()){
   const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();

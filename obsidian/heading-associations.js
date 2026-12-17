@@ -1,6 +1,6 @@
 import {fileTasks,taskNote} from './task-syntax.js';
 import {eligibleBreakTask,dependencyIndex,tasksSnapshot,semanticTasks} from './break-task-policy.js';
-import {validateSequence,taskWorkSeconds} from './shared-sessions.js';
+import {validateSequence,sequenceCapacity,taskWorkSeconds} from './shared-sessions.js';
 import {canonicalSessionLine} from './canonical-session.js';
 import {sessionBounds,localDateString} from '../core/tempo-core.js';
 
@@ -25,52 +25,110 @@ export function headingRange(markdown,heading){
  if(matches.length!==1)throw Error(matches.length?'Heading ambiguo: '+heading:'Heading non trovato: '+heading);
  const h=matches[0];return {from:h.from,to:headers.find(n=>n.line>h.line&&n.level<=h.level)?.line??lines.length};
 }
-export function headingTasks(markdown,heading){
+export function headingTasks(markdown,heading,options={}){
  const {from,to}=headingRange(markdown,heading);
- return fileTasks(markdown).filter(t=>t.index>=from&&t.index<to&&!t.error);
+ return fileTasks(markdown,false,options).filter(t=>t.index>=from&&t.index<to&&!t.error);
 }
 function headingRef(note){const i=note.path.indexOf('#');return i>=0&&!note.path.slice(i+1).startsWith('^')?{path:note.path.slice(0,i),heading:note.path.slice(i+1)}:null;}
+// Allocate an ordered heading sequence across the source row's individual
+// slots exactly once. Evaluate the pause policy of each prospective slot,
+// not of the entire heading. A portion is a fixed slice of the task estimate.
+export function headingMemberParts(rows,members,defaults,canAssign=()=>true){
+ if(rows.length===1){
+  if(members.some((member,index)=>!canAssign(rows[0],member,index)))throw Error('Task non idonea nel giorno della sessione.');
+  validateSequence({...rows[0],continuous:true,members},Math.round(rows[0].minutes*60),defaults);
+  return [members];
+ }
+ let member=0,remaining=members[0]?.seconds??0;
+ const parts=rows.map(row=>{
+  const gross=Math.round(row.minutes*60);
+  const part=[];let used=0;
+  while(member<members.length){
+   const current=members[member];
+   if(!canAssign(row,current,member))break;
+   // A regular task can turn an all-noBreak slot into a mixed slot. Never
+   // overfill it under that new policy or reorder the remaining sequence.
+   const capacity=sequenceCapacity({...row,continuous:true,members:[...part,current]},gross,defaults);
+   const seconds=Math.min(Math.max(0,capacity-used),remaining);
+   if(seconds<=0)break;
+   part.push({...current,seconds,portion:true});
+   used+=seconds;remaining-=seconds;
+   if(remaining===0){member++;remaining=members[member]?.seconds??0;}
+   else break;
+  }
+  validateSequence({...row,continuous:true,members:part},Math.round(row.minutes*60),defaults);
+  return part;
+ });
+ if(member<members.length)throw Error('Capacità insufficiente per le task dell’heading nel gruppo.');
+ return parts;
+}
+
 // Materialize once into the existing daily member metadata. An explicit member
 // list (including an empty list) is a user decision and must not be overwritten.
-export async function materializeHeadings(daily,plan,context){
+/** @param {any} daily @param {any} plan @param {any} context @param {(message:string)=>void} [warn] */
+export async function materializeHeadings(daily,plan,context,warn){
  const p=daily.plugin,sync=p.taskSync;
  if(!sync||!plan.records||plan.date<localDateString())return plan.source;
  const byId=new Map(plan.sessions.map(s=>[s.id,s]));
- const rows=plan.records.filter(r=>r.canonical&&r.planned&&!r.locked&&!r.conflict&&r.members===undefined&&r.linkedNotes?.some(headingRef)&&(!r.start||byId.has(r.sessionId)&&+sessionBounds(byId.get(r.sessionId)).start>Date.now()));
+ const eligible=r=>r.canonical&&r.planned&&!r.completed&&!r.locked&&!r.conflict&&r.members===undefined&&r.linkedNotes?.some(headingRef)&&(!r.start||byId.has(r.sessionId)&&+sessionBounds(byId.get(r.sessionId)).start>Date.now());
+ const groups=new Map();
+ for(const r of plan.records){const group=groups.get(r.sourceRow)||[];group.push(r);groups.set(r.sourceRow,group);}
+ // Never rewrite only a subset of a grouped source row.
+ const rows=[...groups.values()].filter(group=>group.every(eligible));
  if(!rows.length)return plan.source;
  const docs=new Map();
  for(const file of p.app.vault.getMarkdownFiles())docs.set(file.path,await daily.readMarkdown(file));
  const native=tasksSnapshot(p),lineMap=new Map([...docs].map(([path,text])=>[path,text.split(/\r?\n/)]));
  const deps=native===null?dependencyIndex(docs.values()):semanticTasks(native,lineMap,[]).deps;
  const lines=plan.source.split(/\r?\n/);
- for(const r of rows){
+ const replacements=new Map(),pending=[];
+ for(const group of rows){
+  const r=group[0];
+  // A non-slot allocation marker identifies an import even on one row.
+  // Replacing it with a slot ID would make legacy import non-idempotent.
+  const allocation=/<!-- tempvs-allocation:([\w-]+) -->/.exec(lines[r.sourceRow]);
+  if(allocation&&(group.length>1||!allocation[1].startsWith('slot-'))){
+   warn?.('Riga '+(r.sourceRow+1)+': associazione automatica delle task dell’heading omessa per preservare il marker di assegnazione storico.');
+   continue;
+  }
   const found=[],seen=new Set();
   for(const note of r.linkedNotes){
    const ref=headingRef(note);if(!ref)continue;
    const file=p.app.metadataCache?.getFirstLinkpathDest?.(ref.path,context.file.path)||p.app.vault.getAbstractFileByPath(ref.path)||p.app.vault.getAbstractFileByPath(ref.path+'.md');
    if(!file||!docs.has(file.path))throw Error('Nota del riferimento non trovata: '+ref.path);
-   let tasks=headingTasks(docs.get(file.path),ref.heading).map(t=>({...t,path:file.path}));
+   let tasks=headingTasks(docs.get(file.path),ref.heading,{candidate:sync.candidateTaskGrammar===true}).map(t=>({...t,path:file.path}));
    if(native!==null)tasks=semanticTasks(native,lineMap,tasks).tasks;
    for(const t of tasks){
     const key=t.path+'#'+(t.id||t.index);
-    if(seen.has(key)||!eligibleBreakTask(t,r.date,deps,{includeUndated:true})||t.area&&t.area.toLowerCase()!==r.area.toLowerCase())continue;
+    if(seen.has(key)||!group.some(row=>eligibleBreakTask(t,row.date,deps,{includeUndated:true}))||t.area&&t.area.toLowerCase()!==r.area.toLowerCase())continue;
     const seconds=taskWorkSeconds(t);if(!seconds)continue;
     seen.add(key);found.push({...t,workSeconds:seconds});
    }
   }
   if(!found.length)continue;
-  const draft={...r,continuous:true,members:found.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.workSeconds}))};
-  validateSequence(draft,Math.round(r.minutes*60),p.state.defaults);
-  draft.members=[];
+  const members=found.map(t=>({...taskNote({...t,id:t.id||'pending-'+t.index}),seconds:t.workSeconds}));
+  const canAssign=(row,member,index)=>eligibleBreakTask(found[index],row.date,deps,{includeUndated:true});
+  headingMemberParts(group,members,p.state.defaults,canAssign);
+  pending.push({group,found,canAssign});
+ }
+ // Validate all groups before identifying any task (which may write its ID).
+ const identifiedLines=new Map();
+ for(const {group,found,canAssign} of pending){
+  const members=[];
   for(const t of found){
    // Refresh the text from disk; earlier ID writes must not invalidate later tasks.
    const file=p.app.vault.getAbstractFileByPath(t.path),current=await daily.readMarkdown(file);
-   const live=sync.index(t.path,current).find(n=>n.index===t.index&&n.line===t.line);
+   const key=t.path+'\0'+t.index;
+   const previous=identifiedLines.get(key);
+   const live=sync.index(t.path,current).find(n=>n.index===t.index&&(n.line===t.line||previous?.original===t.line&&previous.identified===n.line));
    if(!live)throw Error('Una task dell’heading è cambiata. Riapri la daily.');
    const identified=await sync.identify({...live,actionable:t.actionable});
-   draft.members.push({...taskNote(identified),seconds:t.workSeconds});
+   identifiedLines.set(key,{original:t.line,identified:identified.line});
+   members.push({...taskNote(identified),seconds:t.workSeconds});
   }
-  lines[r.sourceRow]=canonicalSessionLine(draft,byId.get(r.sessionId),plan.date);
+  const parts=headingMemberParts(group,members,p.state.defaults,canAssign);
+  replacements.set(group[0].sourceRow,group.map((row,i)=>canonicalSessionLine({...row,continuous:true,members:parts[i]},byId.get(row.sessionId),plan.date)));
  }
- return lines.join('\n');
+ for(const [index,replacement] of [...replacements].sort((a,b)=>b[0]-a[0]))lines.splice(index,1,...replacement);
+ return replacements.size?lines.join('\n'):plan.source;
 }

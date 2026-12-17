@@ -2,7 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {webcrypto} from "node:crypto";
+import {webcrypto,createHash} from "node:crypto";
+import {normalizeArchive} from "../core/tempo-simple.js";
+import {prepareDailyPlan,applyDailyPlan} from "../obsidian/daily-plan.js";
+import {inspectGroupRows} from "../obsidian/group-identity.js";
+import {shadowDayStore} from "../obsidian/shadow-day-store.js";
+import {shadowGlobalStore} from "../obsidian/shadow-global-store.js";
+import {createShadowRuntime} from "../obsidian/shadow-runtime.js";
 
 function mockPlugin(mobile) {
   let saved=null;
@@ -44,7 +50,7 @@ function mockPlugin(mobile) {
       return {Plugin,ItemView,Modal,MarkdownRenderChild:class{},Notice,PluginSettingTab,Setting,setIcon,Platform:{isMobile:mobile},requestUrl:async()=>{throw Error("No live Dropbox in mock");}};
     },
     console,Date,Intl,Math,JSON,Map,Set,Symbol,Error,Number,String,Boolean,Array,Object,
-    Promise,URL,URLSearchParams,TextEncoder,Uint8Array,btoa,clearTimeout,setTimeout,
+    Promise,URL,URLSearchParams,TextEncoder,Uint8Array,btoa,clearTimeout,setTimeout,structuredClone,
     crypto:webcrypto,navigator:{onLine:false},
     window:{localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},setInterval:fn=>{intervals.set(++clockId,fn);return clockId;},clearInterval:id=>intervals.delete(id),setTimeout,clearTimeout},
     document:{hidden:false}
@@ -61,6 +67,7 @@ for(const mobile of [false,true])test("Obsidian "+(mobile?"mobile":"desktop")+" 
   await p.onload();
   assert.ok(p.commands.some(c=>c.id==="open-tempvs"));
   assert.ok(p.commands.some(c=>c.id==="toggle-compact-view"));
+  assert.ok(p.commands.some(c=>c.id==="plan-task-at-cursor"&&typeof c.editorCallback==="function"));
   await p.start("Studio",30,25,5);
   assert.equal(p.state.sessions.length,1);
   assert.equal(p.state.sessions[0].customBreakMinutes,5);
@@ -430,7 +437,7 @@ test('heading association materializes eligible tasks in one flexible session an
  await p.onunload();
 });
 
-import {replanSession} from '../obsidian/session-edit.js';
+import {replanSession,editProspectiveMembers} from '../obsidian/session-edit.js';
 test('replan a flexible canonical session without duplicates; overlap and stale edits rejected',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15',day=await p.app.vault.create(date+'.md','~~~TEMPVS\n@Personale = 2h\n+ 30m\n+10:00 30m\n~~~');
@@ -513,4 +520,822 @@ test('internal pauses attribute each observed cycle without fragmenting the dail
  const r=p.state.history[0];assert.equal(r.completed,true);assert.equal(r.actualWorkSeconds,4500);assert.equal(r.completedSeconds,5400);assert.equal(r.cycleAttributions.length,3);
  assert.match(a.text,/C: 25m @Studio/);assert.match(b.text,/C: 25m @Studio/);assert.match(a.text,/- \[ \]/);assert.match(b.text,/- \[x\]/);
  await p.onunload();
+});
+
+test('register replay rolls back a preview when the timer becomes active during the note write',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');await p.onload();
+ await p.daily.syncFile(vault.file.path);
+ const original=vault.text(),id=p.state.sessions[0].id;
+ const plan=await p.daily.preview(vault.child(),'@Studio = 1h');
+ const process=p.app.vault.process;let first=true;
+ p.app.vault.process=async(...args)=>{await process(...args);if(first){first=false;Object.assign(p.state.sessions[0],{actualSeconds:420,paused:true});}};
+ await assert.rejects(p.daily.apply(plan),/sessione TEMPVS è in corso/);
+ assert.equal(vault.text(),original);
+ assert.equal(p.state.sessions[0].id,id);assert.equal(p.state.sessions[0].actualSeconds,420);assert.equal(p.state.sessions[0].paused,true);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ assert.equal(Object.values(p.daily.bindings)[0].source,'@Studio = 1h\n+09:00 1h [[A]]');
+ await p.onunload();
+});
+
+test('startup reconciliation of a missing daily protects its active register timer and binding',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');await p.onload();
+ await p.daily.syncFile(vault.file.path);
+ const id=p.state.sessions[0].id;
+ Object.assign(p.state.sessions[0],{actualSeconds:420,paused:true});
+ p.app.vault.getMarkdownFiles=()=>[];p.app.vault.getAbstractFileByPath=()=>null;
+ await p.daily.initialize();
+ assert.equal(p.state.sessions[0].id,id);assert.equal(p.state.sessions[0].actualSeconds,420);assert.equal(p.state.sessions[0].paused,true);
+ assert.ok(p.daily.bindingId(vault.file.path));assert.ok(p.daily.unreadDays.has(vault.file.path));
+ assert.match(p.daily.errors.get(vault.file.path),/sessione TEMPVS è in corso/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ await p.onunload();
+});
+
+test('missing daily delete and recovery preserve a finished timer until explicit completion succeeds',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');
+ const callbacks=new Map(),api=p.app.vault;
+ api.on=(event,callback)=>{const entries=callbacks.get(event)||[];entries.push(callback);callbacks.set(event,entries);return {};};
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const live=p.state.sessions[0],id=live.id,binding=p.daily.bindingId(vault.file.path);
+ Object.assign(live,{finished:true,actualSeconds:2700,actualSource:'timer'});
+ const before=JSON.parse(JSON.stringify(live));
+ const lookup=api.getAbstractFileByPath,list=api.getMarkdownFiles;
+ api.getAbstractFileByPath=()=>null;api.getMarkdownFiles=()=>[];
+ for(const callback of callbacks.get('delete'))callback(vault.file);
+ await p.daily.chain.catch(()=>{});
+ assert.equal(p.daily.bindingId(vault.file.path),binding);
+ assert.ok(p.daily.unreadDays.has(vault.file.path));
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions[0])),before);
+ assert.match(p.daily.errors.get(vault.file.path),/in attesa di registrazione/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ api.getAbstractFileByPath=lookup;api.getMarkdownFiles=list;
+ await p.daily.syncFile(vault.file.path);
+ assert.ok(!p.daily.unreadDays.has(vault.file.path));assert.ok(!p.daily.errors.has(vault.file.path));
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions[0])),before);
+ await p.daily.completeSessions(new Map([[id,3599]]));
+ const record=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(record.completed,true);assert.equal(record.completedSeconds,3599);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,2700);
+ assert.match(vault.text(),/done=3599s/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));assert.ok(!p.state.syncDeleted.history.includes(id));
+ await p.onunload();
+});
+
+test('completion writer protects another live session and keeps measured metadata on the selected session',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 30m [[A]]\n+09:30 30m [[B]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions[0],other=p.state.sessions[1];
+ Object.assign(first,{finished:true,actualSeconds:1400,actualSource:'timer',noteWork:{estimate:1400}});
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{estimate:300}});
+ const before=JSON.parse(JSON.stringify(other));
+ await p.daily.completeSessions(new Map([[first.id,1799]]));
+ const done=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(done.completed,true);assert.equal(done.actualSeconds,1400);assert.equal(done.actualSource,'timer');
+ assert.equal(done.noteWork.estimate,1400);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),before);
+ assert.match(vault.text(),/done=1799s/);
+ assert.ok(!p.state.syncDeleted.sessions.includes(other.id));assert.ok(!p.state.syncDeleted.history.includes(other.id));
+ await p.onunload();
+});
+
+
+test('planning allocation rejects a collateral register change before writing the daily',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[A]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const live=p.state.sessions[0];Object.assign(live,{actualSeconds:420,paused:true,actualSource:'timer',noteWork:{estimate:420}});
+ const before=JSON.parse(JSON.stringify(live)),original=vault.text();
+ const rows=[{date:'2099-11-06',area:'Studio',minutes:30,start:'10:00'}];
+ await assert.rejects(p.daily.writeAllocations(rows,false,text=>text.replace('[[A]]','[[B]]')),/sessione TEMPVS è in corso/);
+ assert.equal(vault.text(),original);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions[0])),before);
+ assert.ok(!p.state.syncDeleted.sessions.includes(live.id));assert.ok(!p.state.syncDeleted.history.includes(live.id));
+ await p.daily.writeAllocations(rows,false,text=>text.replace('\n\x60\x60\x60\n','\n+10:00 30m\n\x60\x60\x60\n'));
+ assert.equal(p.state.sessions.length,2);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
+ await p.onunload();
+});
+
+test('future register reordering and undo preserve an unrelated running timer',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 30m [[A]]\n+10:00 30m');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const live=p.state.sessions[0],future=p.state.sessions[1];
+ Object.assign(live,{actualSeconds:420,paused:true,actualSource:'timer',noteWork:{estimate:420}});
+ const before=JSON.parse(JSON.stringify(live));
+ await p.daily.moveTimes(new Map([[future.id,+new Date('2099-11-06T10:30')]]));
+ assert.equal(p.state.sessions.find(s=>s.id===future.id).start,'10:30');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
+ await p.daily.undoOrder();
+ assert.equal(p.state.sessions.find(s=>s.id===future.id).start,'10:00');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===live.id))),before);
+ await p.onunload();
+});
+
+
+test('canonical split writer keeps original ID and unrelated paused timer',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[A]]\n+10:00 30m [[B]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{b:300}});
+ const before=JSON.parse(JSON.stringify(other)),source=p.daily.bindings[first.noteBlockId].source;
+ await p.daily.splitSession(first.id,'09:30',source);
+ assert.equal(p.state.sessions.length,3);
+ assert.equal(p.state.sessions.find(s=>s.id===first.id).end,'09:30');
+ assert.ok(p.state.sessions.some(s=>s.start==='09:30'&&s.end==='10:00'));
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),before);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
+
+
+test('legacy register split writer keeps the original slot ID and unrelated live timer',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'Studio = 2h\n09:00-10:00 x1\n10:00-10:30 x1');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
+ assert.ok(first);assert.ok(other);
+ Object.assign(other,{actualSeconds:300,paused:true,actualSource:'timer',noteWork:{b:300}});
+ const before=JSON.parse(JSON.stringify(other)),source=p.daily.bindings[first.noteBlockId].source;
+ await p.daily.splitSession(first.id,'09:30',source);
+ assert.equal(p.state.sessions.length,3);
+ assert.equal(p.state.sessions.find(s=>s.id===first.id).end,'09:30');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),before);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
+
+
+test('replan writer rolls back if selected timer starts during the note write',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 30m [[A]]\n+10:00 30m [[B]]');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
+ const id=first.noteBlockId,source=p.daily.bindings[id].source,original=vault.text(),otherBefore=JSON.parse(JSON.stringify(other));
+ const process=p.app.vault.process;let writing=true;
+ p.app.vault.process=async(...args)=>{await process(...args);if(writing){writing=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});}};
+ await assert.rejects(replanSession(p.daily,id,source,first.id,{start:new Date('2099-11-06T09:15:00')}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
+ assert.equal(vault.text(),original);assert.equal(p.daily.bindings[id].source,source);
+ const live=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(live.start,'09:00');assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state.sessions.find(s=>s.id===other.id))),otherBefore);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
+
+
+// The clock is fixed in the bundle; no elapsed work is fabricated by the
+// fixture's record callback. The prospective caller itself uses real source
+// code, and commits through the actual bundled DailyBlocks implementation.
+async function sequenceSplitFixture(time){
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date,now=+new Date('2099-11-06T'+time);
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ const vault=dailyVault(p,'@Studio = 1h\n+09:00 1h (1h) <!-- tempvs-tasks: seq [[A.md#^a|A]]=600s [[B.md#^b|B]]=600s --> <!-- tempvs-allocation:slot-sequence-fixture -->');
+ await p.onload();await p.daily.syncFile(vault.file.path);
+ p.record=()=>{};
+ const live=p.state.sessions.find(s=>s.id==='sequence-fixture');
+ assert.ok(live);assert.equal(live.continuous,true);
+ Object.assign(live,{actualSeconds:700,actualSource:'timer',sequenceState:{paths:['A.md#^a','B.md#^b'],credited:[600,100],index:1,hold:true}});
+ return {p,vault,live};
+}
+test('prospective member edit preserves measured sequence through actual daily commit',async()=>{
+ const {p,vault,live}=await sequenceSplitFixture('09:20:00');
+ const id=live.noteBlockId,source=p.daily.bindings[id].source;
+ const snapshot=JSON.parse(JSON.stringify(live.sequenceState));
+ await editProspectiveMembers(p.daily,id,source,live.id,+new Date('2099-11-06T09:30:00'),+new Date('2099-11-06T10:00:00'),draft=>{
+  draft.members=[{path:'C.md#^c',label:'C',seconds:600}];
+ });
+ const first=p.state.sessions.find(s=>s.id===live.id),second=p.state.sessions.find(s=>s.start==='09:30');
+ assert.equal(first.end,'09:30');assert.equal(first.actualSeconds,700);
+ assert.deepEqual(JSON.parse(JSON.stringify(first.sequenceState)),snapshot);
+ assert.equal(second.actualSeconds,0);assert.equal(second.sequenceState,undefined);
+ assert.equal(second.members[0].path,'C.md#^c');
+ assert.match(vault.text(),/C.md#\^c/);
+ assert.equal(p.state.history.length,2);
+ assert.ok(!p.state.syncDeleted.sessions.includes(live.id));assert.ok(!p.state.syncDeleted.history.includes(live.id));
+ await p.onunload();
+});
+test('unrepresentable historical sequence split restores daily, binding and measured record',async()=>{
+ const {p,vault,live}=await sequenceSplitFixture('09:40:00');
+ const id=live.noteBlockId,source=p.daily.bindings[id].source,original=vault.text(),before=JSON.parse(JSON.stringify(p.state));
+ await assert.rejects(p.daily.splitSession(live.id,'09:30',source),/non può preservare esattamente/);
+ assert.equal(vault.text(),original);assert.equal(p.daily.bindings[id].source,source);
+ assert.deepEqual(JSON.parse(JSON.stringify(p.state)),before);
+ await p.onunload();
+});
+
+test('candidate task sync writes variable individual slots with task links and reflects without expanding estimate',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-15',vault=p.app.vault;
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('Candidate.md','- [ ] Lettura <!--tempvs:'+date+'|pending--> ⌚️40m +15:00 @Studio ^read');
+ assert.ok(p.taskSync.index(note.path,note.text)[0].error);
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ assert.deepEqual(Array.from(task.slotMinutes),[30,10]);
+ await p.taskSync.apply(task,'Studio');
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>r.minutes),[30,10]);
+ assert.deepEqual(Array.from(rows,r=>r.start),['15:00','15:30']);
+ assert.ok(rows.every(r=>r.linkedNotes[0]?.path==='Candidate.md#^read'&&r.planned&&!r.completed));
+ assert.match(day.text,/\[\[Candidate\.md#\^read\|⌚ Lettura\]\]/u);
+ assert.match(note.text,/⌚️40m \+15:00 @Studio/);
+ const ids=Array.from(rows,r=>r.sessionId);
+ await p.daily.syncFile(day.path);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ await p.daily.moveTimes(new Map([[ids[1],+new Date(date+'T18:00')]]));
+ await p.taskSync.reflect(p.taskSync.index(note.path,note.text)[0]);
+ assert.match(note.text,/⌚️40m \+15:00 \+18:00 @Studio/);
+ const reflected=p.taskSync.index(note.path,note.text)[0];
+ assert.equal(reflected.signature,reflected.token);
+ assert.deepEqual(Array.from(reflected.slotMinutes),[30,10]);
+ assert.equal(p.taskSync.stats(reflected).scheduled,2);
+ assert.equal(p.taskSync.stats(reflected).seconds,0);
+ assert.match(note.text,/^- \[ \]/);
+ await p.onunload();
+});
+
+test('manual task scheduling uses task-specific guarded daily writer and keeps residual slot',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-16',vault=p.app.vault;
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('Manual.md','- [ ] Lettura ⌚️40m @Studio ^manual');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await assert.rejects(p.daily.writeAllocations([{date,area:'Studio',minutes:30,start:'15:00',note:{path:'Manual.md#^manual',label:'⌚ Lettura'}}]),/appartengono soltanto alle aree/);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','15:00',3),/Numero di sessioni/);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',2);
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>[r.start,r.minutes]),[['15:00',30],['15:30',10]]);
+ assert.ok(rows.every(r=>r.linkedNotes[0]?.path==='Manual.md#^manual'&&r.planned&&!r.completed));
+ assert.match(day.text,/Manual\.md#\^manual/);
+ assert.equal(p.taskSync.stats(task).seconds,0);
+ assert.match(note.text,/^- \[ \]/);
+ const before=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.scheduleManual({...task,line:task.line+' changed'},date,'Studio','18:00',2),/task è cambiata/);
+ assert.equal(day.text,before);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+test('opt-in daily heading materialization rolls back a concurrent live timer and then replays individual slots',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-17',vault=p.app.vault;
+ const routine=await vault.create('HeadingCandidate.md','# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b');
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+09:00 1h\n+11:00 30m\n~~~');
+ await p.daily.syncFile(day.path);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
+ const ids=Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId);
+ const source=p.daily.bindings[key].source;
+ day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingCandidate#Mattina|Alias]]');
+ const edited=day.text,process=vault.process;let armed=true;
+ vault.process=async(file,edit)=>{
+  await process(file,edit);
+  if(armed&&file.path===day.path&&file.text.includes('tempvs-tasks:')){
+   armed=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});
+  }
+ };
+ await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
+ assert.equal(armed,false);
+ assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
+ const live=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ Object.assign(live,{actualSeconds:0,paused:false});
+ await p.daily.syncFile(day.path,{candidateGrammar:true});
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
+ assert.deepEqual(Array.from(rows,r=>r.minutes),[30,30,30]);
+ assert.deepEqual(Array.from(rows.slice(0,2),r=>Array.from(r.members,m=>[m.path,m.seconds])),[
+  [['HeadingCandidate.md#^a',1500]],[['HeadingCandidate.md#^a',300],['HeadingCandidate.md#^b',900]]]);
+ assert.ok(rows.every(r=>r.planned&&!r.completed));
+ assert.match(routine.text,/^- \[ \] A/m);
+ const written=day.text;
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ await p.onunload();
+});
+
+ test('manual candidate scheduling uses the remaining slot and allows explicit extra work',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-18',vault=p.app.vault;
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 3h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('ManualResidual.md','- [ ] Lettura ⌚️40m @Studio ^residual');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const rows=()=>p.state.history.filter(r=>r.registerDay===date);
+ const first=rows()[0].sessionId;
+ assert.deepEqual(Array.from(rows(),r=>r.minutes),[30]);
+ const before=day.text;
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','18:00',2),/superiore a quelle residue/);
+ assert.equal(day.text,before);
+ await p.taskSync.scheduleManual(task,date,'Studio','18:00',1);
+ assert.deepEqual(Array.from(rows(),r=>[r.start,r.minutes]),[['15:00',30],['18:00',10]]);
+ assert.equal(rows()[0].sessionId,first);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','19:00',1),/superiore a quelle residue/);
+ await p.taskSync.scheduleManual(task,date,'Studio','19:00',1,true);
+ assert.deepEqual(Array.from(rows(),r=>r.minutes),[30,10,30]);
+ assert.ok(rows().every(r=>r.planned&&!r.completed));
+ assert.equal(p.taskSync.stats(task).seconds,0);
+ await p.onunload();
+});
+
+test('heading IDs survive a concurrent note edit and failed daily commit without duplication',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-19',vault=p.app.vault;
+ const a=await vault.create('HeadingA.md','# Mattina\n- [ ] A ⌚️1x25m');
+ const b=await vault.create('HeadingB.md','# Mattina\n- [ ] B ⌚️1x25m');
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h\n~~~');
+ await p.daily.syncFile(day.path);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
+ const ids=Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId);
+ const source=p.daily.bindings[key].source;
+ day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingA#Mattina]] [[HeadingB#Mattina]]');
+ const edited=day.text,process=vault.process;
+ let concurrent=true,armed=false;
+ vault.process=async(file,edit)=>{
+  if(concurrent&&file.path===b.path){concurrent=false;b.text+=' changed';}
+  await process(file,edit);
+  if(armed&&file.path===day.path&&file.text.includes('tempvs-tasks:')){
+   armed=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});
+  }
+ };
+ await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/nota sta cambiando/);
+ const taskA=p.taskSync.index(a.path,a.text)[0],textA=a.text;
+ assert.ok(taskA.id);
+ assert.equal(b.text,'# Mattina\n- [ ] B ⌚️1x25m changed');
+ assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ armed=true;
+ await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
+ assert.equal(armed,false);
+ const taskB=p.taskSync.index(b.path,b.text)[0],textB=b.text;
+ assert.ok(taskB.id);assert.equal(a.text,textA);assert.match(b.text,/changed/);
+ assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
+ const live=p.state.sessions.find(s=>s.id===first.id);
+ assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
+ assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
+ Object.assign(live,{actualSeconds:0,paused:false});
+ await p.daily.syncFile(day.path,{candidateGrammar:true});
+ const rows=p.state.history.filter(r=>r.registerDay===date);
+ assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
+ assert.deepEqual(Array.from(rows,r=>Array.from(r.members,m=>[m.path,m.seconds])),[
+  [['HeadingA.md#^'+taskA.id,1500]],[['HeadingB.md#^'+taskB.id,1500]]]);
+ assert.equal(a.text,textA);assert.equal(b.text,textB);
+ assert.ok(rows.every(r=>r.planned&&!r.completed));
+ assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
+ await p.onunload();
+});
+
+test('candidate immediate start consumes the remaining slot after real completion and retains exact time and task',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-20',realDate=Date;let now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('StartResidual.md','- [ ] Lettura ⌚️40m @Studio ^residual');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='15:00'),id=first.id;
+ now=+new Date(date+'T18:00:12.345');
+ Object.assign(first,{finished:true,actualSeconds:1500,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[id,1800]]));
+ const completed=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(completed.completed,true);assert.equal(completed.completedSeconds,1800);
+ assert.equal(p.taskSync.stats(task).seconds,1800);
+ await p.taskSync.startManual(task,'Studio');
+ const second=p.state.sessions.find(s=>s.date===date&&s.start==='18:00');
+ assert.ok(second);
+ assert.equal(second.end,'18:10');
+ assert.equal(+new Date(second.timerStartedAt),now);
+ assert.equal(+new Date(second.timerEndsAt),now+600000);
+ const record=p.state.history.find(r=>r.sessionId===second.id);
+ assert.equal(record.minutes,10);
+ assert.equal(record.linkedNotes[0].path,'StartResidual.md#^residual');
+ assert.ok(record.planned&&!record.completed);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,1500);
+ assert.equal(p.taskSync.stats(task).scheduled,1);
+ assert.match(day.text,/tempvs-start:12345/);
+ assert.match(note.text,/^- \[ \]/);
+ const before=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.startManual(task,'Studio'),/superiore a quelle residue/);
+ assert.equal(day.text,before);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+test('Q08 candidate partial recorded credit produces an exact residual without changing historical credit',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-21',realDate=Date;let now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('PartialResidual.md','- [ ] Lettura ⌚️40m @Studio ^partial');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='15:00'),id=first.id;
+ now=+new Date(date+'T15:12:34.567');
+ Object.assign(first,{finished:true,actualSeconds:600,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[id,750]]));
+ const completed=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(completed.completed,true);assert.equal(completed.completedSeconds,750);
+ assert.equal(p.taskSync.stats(task).seconds,750);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.match(day.text,/done=750s/);
+ const oldCredit=JSON.stringify(completed),taskText=note.text;
+ // Use a non-overlapping start; never move or recalculate the historical row.
+ now=+new Date(date+'T18:00:12.345');
+ await p.taskSync.startManual(task,'Studio');
+ const second=p.state.history.find(r=>r.registerDay===date&&r.sessionId!==id);
+ assert.ok(second);assert.equal(second.minutes*60,1650);
+ const timer=p.state.sessions.find(s=>s.id===second.sessionId);
+ assert.equal(+new Date(timer.timerStartedAt),now);
+ assert.equal(+new Date(timer.timerEndsAt),now+1650000);
+ assert.equal(JSON.stringify(p.state.history.find(r=>r.sessionId===id)),oldCredit);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.equal(p.taskSync.stats(task).seconds,750);
+ assert.equal(p.taskSync.stats(task).scheduled,1);
+ assert.match(day.text,/1650s/);assert.match(day.text,/tempvs-start:12345/);
+ const written=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','20:00',1),/superiore a quelle residue/);
+ assert.equal(day.text,written);assert.equal(JSON.stringify(p.state),archive);
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);assert.equal(p.state.history.find(r=>r.sessionId===second.sessionId).minutes*60,1650);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.match(taskText,/^- \[ \]/);assert.match(note.text,/^- \[ \]/);
+ await p.onunload();
+});
+
+
+test('Q07 abbreviated noBreak survives scheduling and precise immediate start in the actual bundle',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-22',realDate=Date;let now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 3h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('NoBreakCandidate.md','- [ ] Lettura ⌚️40m! @Studio ^nb\n- [ ] Ripasso ⌚️40m! @Studio ^start');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task,immediate]=p.taskSync.index(note.path,note.text);
+ assert.deepEqual(Array.from(task.slotMinutes),[30,10]);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',2);
+ const rows=()=>p.state.history.filter(r=>r.registerDay===date);
+ const scheduled=rows().filter(r=>r.members?.some(m=>m.path==='NoBreakCandidate.md#^nb'));
+ assert.deepEqual(Array.from(scheduled,r=>[r.start,r.minutes]),[['15:00',30],['15:30',10]]);
+ assert.ok(scheduled.every(r=>r.members[0].noBreak&&p.state.sessions.find(s=>s.id===r.sessionId).breakEnabled===false));
+ assert.ok(scheduled.every(r=>r.planned&&!r.completed));
+ await p.taskSync.startManual(immediate,'Studio');
+ const live=rows().find(r=>r.members?.some(m=>m.path==='NoBreakCandidate.md#^start'));
+ assert.ok(live);assert.equal(live.minutes,30);
+ const timer=p.state.sessions.find(s=>s.id===live.sessionId);
+ assert.equal(timer.breakEnabled,false);assert.equal(+new Date(timer.timerStartedAt),now);
+ assert.equal(+new Date(timer.timerEndsAt),now+1800000);
+ assert.equal(p.taskSync.stats(immediate).seconds,0);
+ const ids=Array.from(rows(),r=>r.sessionId),written=day.text;
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);assert.deepEqual(Array.from(rows(),r=>r.sessionId),ids);
+ assert.ok(rows().every(r=>p.state.sessions.find(s=>s.id===r.sessionId).breakEnabled===false));
+ assert.match(note.text,/^- \[ \] Lettura/m);assert.match(note.text,/^- \[ \] Ripasso/m);
+ await p.onunload();
+});
+
+test('Q06 ordinary daily sync skips only the historical import heading and keeps credit and ordinary associations',async()=>{
+ const {PluginClass,notices}=mockPlugin(false),p=new PluginClass();await p.onload();
+ const date='2099-12-23',vault=p.app.vault;
+ const routine=await vault.create('OrdinaryQ06.md','# Mattina\n- [ ] A ⌚️1x20m ^a');
+ const historic='+09:00 1h [[HistoricalQ06#Mattina|Storico]] <!-- tempvs-allocation:group-q06 -->';
+ const credit='+12:00 30m done=750s [[CreditQ06]] <!-- tempvs-allocation:slot-q06-credit -->';
+ const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n'+historic+'\n+11:00 30m [[OrdinaryQ06#Mattina]]\n'+credit+'\n~~~');
+ await p.daily.syncFile(day.path,{force:true});
+ const rows=()=>p.state.history.filter(r=>r.registerDay===date);
+ assert.equal(rows().length,3);assert.equal(rows().reduce((n,r)=>n+r.minutes*60,0),7200);
+ assert.ok(day.text.includes(historic));assert.ok(day.text.includes(credit));
+ assert.ok(rows().find(r=>r.start==='11:00').members.some(m=>m.path==='OrdinaryQ06.md#^a'));
+ assert.equal(rows().find(r=>r.sessionId==='q06-credit').completedSeconds,750);
+ assert.ok(notices.some(n=>/marker di assegnazione storico/.test(n)));
+ const written=day.text,ids=Array.from(rows(),r=>r.sessionId);
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(day.text,written);assert.deepEqual(Array.from(rows(),r=>r.sessionId),ids);
+ assert.match(routine.text,/^- \[ \] A/m);
+ await p.onunload();
+});
+
+
+test('task modal is reachable from the ordinary Obsidian bundle entry point',async()=>{
+ const {build}=await import('esbuild');
+ const result=await build({entryPoints:['obsidian/main.js'],bundle:true,platform:'browser',format:'cjs',target:'es2020',external:['obsidian','electron','@codemirror/*','@lezer/*'],write:false,metafile:true,logLevel:'silent'});
+ const inputs=Object.keys(result.metafile.inputs);
+ assert.ok(inputs.includes('obsidian/task-sync.js'));
+ assert.ok(inputs.includes('obsidian/task-ui.js'));
+});
+
+test('Q10 historical non-register rejects precise task start without identifying the task',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-24',realDate=Date,now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,source='Studio +16:00-17:00 -30m';
+ const day=await vault.create(date+'.md','~~~TEMPVS\n'+source+'\n~~~');
+ await p.daily.syncFile(day.path);
+ const {isRegister}=await import('../obsidian/daily-register.js');
+ assert.equal(isRegister(source,p.config.areas),false);
+ const note=await vault.create('NonRegisterCandidate.md','- [ ] Lettura ⌚️40m @Studio');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ const before=day.text,archive=JSON.stringify(p.state),taskText=note.text;
+ await assert.rejects(p.taskSync.startManual(task,'Studio'),/avvio preciso di una task richiede un blocco giornaliero per aree/);
+ await assert.rejects(p.taskSync.scheduleManual(task,date,'Studio','15:00',1),/blocco giornaliero per aree/);
+ assert.equal(day.text,before);assert.equal(note.text,taskText);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+
+test('Q08 exact manual residual can be scheduled in a legacy register without converting it',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-25',next='2099-12-26',realDate=Date;let now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ const tomorrow=await vault.create(next+'.md','~~~TEMPVS\nStudio = 2h\n~~~');
+ await p.daily.syncFile(day.path);await p.daily.syncFile(tomorrow.path);
+ const note=await vault.create('LegacyResidual.md','- [ ] Lettura ⌚️40m @Studio ^partial');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',1);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='15:00'),id=first.id;
+ now=+new Date(date+'T15:12:34.567');
+ Object.assign(first,{finished:true,actualSeconds:600,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[id,750]]));
+ const history=day.text;
+ await p.taskSync.scheduleManual(task,next,'Studio','18:00',1);
+ const r=p.state.history.find(r=>r.registerDay===next);
+ assert.equal(r.minutes*60,1650);assert.equal(r.members[0].seconds,1650);
+ assert.equal(r.members[0].path,'LegacyResidual.md#^partial');
+ assert.match(tomorrow.text,/Studio = 2h/);assert.match(tomorrow.text,/@1650s/);
+ assert.equal(day.text,history);assert.equal(p.taskSync.stats(task).seconds,750);
+ assert.equal(p.taskSync.stats(task).scheduled,1);
+ const timer=p.state.sessions.find(s=>s.id===r.sessionId);
+ now=+new Date(next+'T18:27:30');
+ Object.assign(timer,{finished:true,actualSeconds:1300,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[r.sessionId,1650]]));
+ assert.equal(p.taskSync.stats(task).seconds,2400);
+ assert.equal(p.state.sessions.find(s=>s.id===id).actualSeconds,600);
+ assert.equal(p.state.sessions.find(s=>s.id===r.sessionId).actualSeconds,1300);
+ assert.match(note.text,/^- \[ \]/);
+ assert.match(tomorrow.text,/done/);assert.equal(day.text,history);
+ await p.onunload();
+});
+
+test('Q08 one-second residual starts in a previously empty daily without rounding',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-27',next='2099-12-28',realDate=Date;let now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('OneSecondResidual.md','- [ ] Lettura ⌚️40m @Studio ^one-second');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text);
+ await p.taskSync.scheduleManual(task,date,'Studio','15:00',2);
+ const first=p.state.sessions.find(s=>s.date===date&&s.start==='15:00'),second=p.state.sessions.find(s=>s.date===date&&s.start==='15:30');
+ const ids=[first.id,second.id];
+ now=+new Date(date+'T16:00:00');
+ Object.assign(first,{finished:true,actualSeconds:1500,actualSource:'timer'});
+ Object.assign(second,{finished:true,actualSeconds:499,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[ids[0],1800],[ids[1],599]]));
+ const history=day.text;
+ assert.equal(Math.round(p.taskSync.stats(task).seconds),2399);
+ const tomorrow=await vault.create(next+'.md','~~~TEMPVS\n~~~');
+ now=+new Date(next+'T18:00:12.345');
+ await p.taskSync.startManual(task,'Studio');
+ const row=p.state.history.find(r=>r.registerDay===next);
+ assert.ok(row);
+ assert.equal(Math.round(row.minutes*60),1);
+ const timer=p.state.sessions.find(s=>s.id===row.sessionId);
+ assert.equal(+new Date(timer.timerStartedAt),now);
+ assert.equal(+new Date(timer.timerEndsAt)-now,1000);
+ assert.equal(p.active()?.id,timer.id);
+ assert.equal((row.members||row.linkedNotes)[0].path,'OneSecondResidual.md#^one-second');
+ assert.equal(Math.round(p.taskSync.stats(task).seconds),2399);
+ assert.equal(day.text,history);assert.match(note.text,/^- \[ \]/);
+ assert.match(tomorrow.text,/@1s/);
+ const {getPhase}=await import('../core/tempo-core.js');
+ const phase=getPhase(timer,new realDate(now));
+ assert.equal(phase.kind,'work');assert.equal(phase.remaining,1);
+ assert.equal(+phase.end-now,1000);
+ now+=1000;
+ Object.assign(timer,{finished:true,actualSeconds:1,actualSource:'timer'});
+ await p.daily.completeSessions(new Map([[timer.id,1]]));
+ assert.equal(Math.round(p.taskSync.stats(task).seconds),2400);
+ assert.equal(p.state.sessions.find(s=>s.id===timer.id).actualSeconds,1);
+ assert.equal(day.text,history);assert.match(note.text,/^- \[ \]/);
+ assert.match(tomorrow.text,/done/);
+ await p.onunload();
+});
+
+test('Q10 historical template rejects before creating daily or identifying task',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-29',realDate=Date,now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault;
+ const template=await vault.create('HistoricalTemplate.md','~~~TEMPVS\nStudio +16:00-17:00 -30m\n~~~');
+ p.app.internalPlugins={getPluginById:()=>({instance:{options:{template:template.path}}})};
+ const note=await vault.create('NoIdTemplate.md','- [ ] Lettura ⌚️40m @Studio');
+ p.taskSync.candidateTaskGrammar=true;
+ const [task]=p.taskSync.index(note.path,note.text),before=note.text,archive=JSON.stringify(p.state);
+ await assert.rejects(p.taskSync.startManual(task,'Studio'),/blocco giornaliero per aree/);
+ assert.equal(note.text,before);assert.equal(vault.getAbstractFileByPath(date+'.md'),undefined);
+ assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+test('Q09 exact canonical residual can move and replan without changing duration or ID',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-30',realDate=Date,now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+16:00 1650s (1650s) [[A|A]] <!-- tempvs-start:12345 --> <!-- tempvs-allocation:slot-exact-move -->\n~~~');
+ await p.daily.syncFile(day.path);
+ const initial=p.state.history.find(r=>r.sessionId==='exact-move'),id=initial.sessionId,block=initial.registerBlock;
+ const target=+new realDate(date+'T17:00:23.456');
+ await p.daily.moveTimes(new Map([[id,target]]));
+ const moved=p.state.sessions.find(s=>s.id===id);
+ assert.equal(+new realDate(moved.timerStartedAt),target);
+ assert.equal(+new realDate(moved.timerEndsAt)-target,1650000);
+ const {replanSession}=await import('../obsidian/session-edit.js');
+ const next=+new realDate(date+'T18:00:45.678');
+ await replanSession(p.daily,block,p.daily.bindings[block].source,id,{start:next});
+ const replanned=p.state.sessions.find(s=>s.id===id),row=p.state.history.find(r=>r.sessionId===id);
+ assert.equal(+new realDate(replanned.timerStartedAt),next);
+ assert.equal(+new realDate(replanned.timerEndsAt)-next,1650000);
+ assert.equal(Math.round(row.minutes*60),1650);
+ assert.equal(row.linkedNotes[0].path,'A');
+ assert.equal(p.state.history.filter(r=>r.registerBlock===block).length,1);
+ assert.match(day.text,/1650s/);assert.match(day.text,/tempvs-start:45678/);
+ const saved=day.text,archive=JSON.stringify(p.state);
+ await assert.rejects(replanSession(p.daily,block,p.daily.bindings[block].source,id,{start:next,minutes:1.234}),/durata esatta/);
+ assert.equal(day.text,saved);assert.equal(JSON.stringify(p.state),archive);
+ await p.onunload();
+});
+
+test('Q09 split preserves exact whole seconds and original ID',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-31',realDate=Date,now=+new Date(date+'T14:00:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+16:00 1650s (1650s) [[A|A]] <!-- tempvs-start:12345 --> <!-- tempvs-allocation:slot-exact-split -->\n~~~');
+ await p.daily.syncFile(day.path);
+ const id='exact-split',original=p.state.sessions.find(s=>s.id===id),start=+new realDate(original.timerStartedAt),end=+new realDate(original.timerEndsAt),block=original.noteBlockId;
+ await p.daily.splitSession(id,'16:10',p.daily.bindings[block].source);
+ const rows=p.state.history.filter(r=>r.registerBlock===block);
+ assert.equal(rows.length,2);
+ assert.equal(Math.round(rows.reduce((sum,r)=>sum+r.minutes*60,0)),1650);
+ const parts=p.state.sessions.filter(s=>s.noteBlockId===block).sort((a,b)=>+new realDate(a.timerStartedAt)-+new realDate(b.timerStartedAt));
+ assert.equal(parts[0].id,id);
+ assert.equal(+new realDate(parts[0].timerStartedAt),start);
+ assert.equal(+new realDate(parts[0].timerEndsAt),+new realDate(parts[1].timerStartedAt));
+ assert.equal(+new realDate(parts[1].timerEndsAt),end);
+ assert.equal(rows.find(r=>r.sessionId===id).linkedNotes[0].path,'A');
+ assert.ok(!p.state.syncDeleted.sessions.includes(id));
+ assert.ok(!p.state.syncDeleted.history.includes(id));
+ const written=day.text;
+ await p.daily.syncFile(day.path);
+ assert.equal(day.text,written);
+ assert.equal(p.state.history.filter(r=>r.registerBlock===block).length,2);
+ await p.onunload();
+});
+
+test('explicit task starts associated with grammar flag disabled',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const date='2099-12-22',realDate=Date,now=+new Date(date+'T14:00:12.345');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ await p.onload();
+ const vault=p.app.vault,day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
+ await p.daily.syncFile(day.path);
+ const note=await vault.create('ExplicitStart.md','- [ ] Lettura ⌚️2x30m @Studio');
+ const [task]=p.taskSync.index(note.path,note.text);
+ assert.equal(p.taskSync.candidateTaskGrammar,false);
+ await p.taskSync.startManual(task,'Studio');
+ const row=p.state.history.find(r=>r.registerDay===date);
+ assert.equal(row.minutes,30);
+ assert.match(row.linkedNotes[0].path,/^ExplicitStart\.md#\^/);
+ assert.equal(+new realDate(p.active().timerStartedAt),now);
+ assert.match(note.text,/^- \[ \]/);
+ await p.onunload();
+});
+
+
+test('pilot opens an existing ordinary vault on desktop and mobile', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ for(const mobile of [false,true]){
+  const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
+  const vault=dailyVault(p,'@Studio = 2h\n+09:00 30m done=1500s\n+10:00 30m');
+  p.app.vault.getName=()=> 'Production';
+  p.loadData=async()=>({format:2,calendarSince:'2026-01-01',ui:{compact:true}});
+  await p.onload();
+  await p.daily.syncFile(vault.file.path);
+  assert.equal(p.taskSync.candidateTaskGrammar,true);
+  assert.equal(p.daily.shadowRuntime,null);
+  for(const id of ['r011-activate','r010-edit','r011-status'])assert.ok(p.commands.some(c=>c.id===id),'missing pilot command '+id);
+  assert.equal(p.calendar.since,'2026-01-01');
+  assert.equal(p.compact,true);
+  assert.equal(p.state.history.length,2);
+  assert.equal(p.state.history[0].completedSeconds,1500);
+  assert.ok(vault.text().includes('done=1500s'));
+  assert.ok(p.commands.some(c=>c.id==='open-tempvs'));
+  await p.onunload();
+ }
+});
+test('pilot activates both readers through ordinary entry points', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[Nota]]');
+ p.app.vault.getName=()=> 'Production';await p.onload();
+ assert.equal(p.taskSync.candidateTaskGrammar,true);
+ const plan=await p.daily.preview(vault.child());
+ assert.equal(plan.candidateGrammar,true);assert.equal(plan.records.map(r=>r.minutes).join(','),'30,30');
+ await p.daily.syncFile(vault.file.path);
+ assert.equal(p.state.history.map(r=>r.minutes).join(','),'30,30');
+ assert.equal(p.taskSync.index('Task.md','- [ ] Routine ⌚️40m! @Studio')[0].slotMinutes.join(','),'30,10');
+ await p.onunload();
+});
+
+
+const r011Block='r011-runtime-block',r011Group='11111111-1111-4111-8111-111111111111',r011Date='2099-11-06';
+const r011Text='<!-- tempvs-block:'+r011Block+' -->\n@Studio = 4h\n+09:00 1h (30m) [[A]] <!-- tempvs-group:'+r011Group+' -->';
+async function r011RuntimeFixture(p,vault){
+ const defaults=JSON.parse(JSON.stringify(p.state.defaults)),state=normalizeArchive({sessions:[],defaults});
+ const readSource=async()=>(await p.daily.context(vault.file.path)).block.source;
+ const parsed=inspectGroupRows(await readSource(),defaults.simple.areas,defaults);
+ let n=0;
+ const plan=prepareDailyPlan({source:parsed.source,date:r011Date,blockId:r011Block,state,candidateGrammar:true,now:new Date(r011Date+'T08:00:00'),id:()=> 'r011-cycle-'+(++n)});
+ applyDailyPlan(state,plan);
+ const groups=JSON.parse(JSON.stringify([{id:r011Group,entries:state.history.map((record,i)=>({id:record.sessionId,groupId:r011Group,slot:parsed.rows[0].slots[i],record,session:state.sessions.find(s=>s.id===record.sessionId)}))}]));
+ const files=new Map(),adapter={async list(d){return [...new Set([...files.keys()].filter(k=>k.startsWith(d+'/')).map(k=>k.slice(d.length+1).split('/')[0]))];},
+  async read(k){return files.get(k);},async create(k,v){if(files.has(k))throw Error('EEXIST');files.set(k,v);}};
+ const digest=s=>createHash('sha256').update(s).digest('hex');
+ const dayStore=shadowDayStore(adapter,digest,r011Date);
+ const head=await dayStore.stage({expectedHead:null,allowCreate:true,groups,detachedFacts:[]});
+ await dayStore.publish({expectedHead:null,allowCreate:true,revision:head});
+ const store=shadowGlobalStore({adapter,digest,defaults,readSource});
+ const root=await store.bootstrap({heads:[{date:r011Date,head}],retiredIds:[],reservedIds:[]});
+ let checkpoint={head:root.head,pending:null};
+ return {runtime:createShadowRuntime({store,readCheckpoint:async()=>checkpoint,writeCheckpoint:async c=>{checkpoint=c;}}),files};
+}
+test('R011 bundled Obsidian: ordinary startup refuses marked groups without authorized runtime and never rewrites them',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,r011Text);
+ await p.onload();
+ const before=vault.text();
+ assert.equal(p.daily.shadowRuntime,null);
+ await assert.rejects(p.daily.syncFile(vault.file.path),/archivio non attivo/);
+ assert.equal(p.state.sessions.length,0);assert.equal(p.state.history.length,0);assert.equal(vault.text(),before);
+ await assert.rejects(p.daily.preview(vault.child()),/writer storico/);
+ assert.equal(vault.text(),before);await p.onunload();
+});
+test('R011 bundled Obsidian: injected reader and real completion queue keep aggregate text intact',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,r011Text);
+ await p.onload();const f=await r011RuntimeFixture(p,vault);
+ p.daily.shadowRuntime=f.runtime;
+ const before=vault.text();
+ await p.daily.syncFile(vault.file.path);
+ assert.equal(p.state.sessions.length,2);
+ const s=p.state.sessions[0];assert.equal(s.id,'r011-cycle-1');
+ Object.assign(s,{finished:true,paused:false,actualSeconds:1300.75,noteWork:{estimate:1300.75},actualSource:'timer'});
+ await p.queueCompleted(new Map([[s.id,1799]]));
+ assert.equal(p.pendingCompletions.size,0);
+ assert.equal(vault.text(),before);
+ assert.equal(p.state.history.filter(r=>r.completed).length,1);
+ assert.equal(p.state.history.find(r=>r.sessionId===s.id).completedSeconds,1799);
+ assert.equal(p.state.sessions.find(x=>x.id===s.id).actualSeconds,1300.75);
+ await p.daily.syncFile(vault.file.path,{force:true});
+ assert.equal(p.state.history.filter(r=>r.completed).length,1);
+ assert.equal(vault.text(),before);
+ await p.onunload();
+});
+
+test('R011 bundled Obsidian: manual aggregate extension synchronizes new timers without rewriting source or prior facts',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,r011Text);
+ await p.onload();const f=await r011RuntimeFixture(p,vault);p.daily.shadowRuntime=f.runtime;
+ await p.daily.syncFile(vault.file.path);
+ const s=p.state.sessions[0],other=p.state.sessions[1];
+ Object.assign(s,{finished:true,paused:false,actualSeconds:1300.75,actualSource:'timer'});
+ await p.queueCompleted(new Map([[s.id,1799]]));
+ const live=p.state.sessions.find(x=>x.id===other.id);live.actualSeconds=120;
+ const changed=vault.text().replace('1h (30m)','2h (30m)');vault.edit(changed);
+ await p.daily.syncFile(vault.file.path,{force:true});
+ assert.equal(vault.text(),changed);assert.equal(p.state.sessions.length,4);
+ assert.equal(p.state.sessions.find(x=>x.id===s.id).actualSeconds,1300.75);
+ assert.equal(p.state.sessions.find(x=>x.id===other.id).actualSeconds,120);
+ assert.equal(p.state.history.find(x=>x.sessionId===s.id).completedSeconds,1799);
+ assert.equal(p.state.history.filter(x=>x.completed).length,1);
+ const ids=p.state.sessions.map(x=>x.id);
+ await p.daily.syncFile(vault.file.path,{force:true});assert.deepEqual(p.state.sessions.map(x=>x.id),ids);
+ vault.edit(changed.replace('2h (30m)','30m (30m)'));
+ await assert.rejects(p.daily.syncFile(vault.file.path,{force:true}),/non append-only/);
+ assert.deepEqual(p.state.sessions.map(x=>x.id),ids);
+ assert.equal(p.state.history.filter(x=>x.completed).length,1);
+ vault.edit(changed);await p.daily.syncFile(vault.file.path,{force:true});await p.onunload();
 });

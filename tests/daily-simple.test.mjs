@@ -1,3 +1,5 @@
+import {PILOT_PROFILE} from '../obsidian/pilot-profile.js';
+import {hasShadowGroups,guardLegacyShadowWrite,projectShadowDay} from '../obsidian/shadow-runtime.js';
 import {materializeHeadings} from '../obsidian/heading-associations.js';
 import {taskTarget} from '../obsidian/task-syntax.js';
 import * as retrospective from '../obsidian/retrospective.js';
@@ -47,7 +49,7 @@ test('removing completed rows preserves the archive and accepts the new plan',()
 });
 // Exercise the controller source independently of whether a bundle was built first.
 const code=fs.readFileSync(new URL('../obsidian/daily-blocks.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/export /g,'');
-const context={materializeHeadings,taskTarget,...retrospective,...canonicalDaily,...canonicalSession,...dailyEstimates,...sessionEdit,...sharedSessions,parseAreaRegister,readableCreditSlots,timeFirstRow,dailyInterval,freeBudgetSessions,matchBudgetHeading,intervalRow,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
+const context={PILOT_PROFILE,hasShadowGroups,guardLegacyShadowWrite,projectShadowDay,materializeHeadings,taskTarget,...retrospective,...canonicalDaily,...canonicalSession,...dailyEstimates,...sessionEdit,...sharedSessions,parseAreaRegister,readableCreditSlots,timeFirstRow,dailyInterval,freeBudgetSessions,matchBudgetHeading,intervalRow,splitRows,preserveSplitTimer,flexibleAllocation,...dailyAllocations,...ledger,creditedWork,...movedLinks,...dailyPlan,normalizeArchive,isEstimateSource,MarkdownRenderChild:class{},Notice:class{},moment:()=>({isValid:()=>false}),module:{exports:{}},console,setTimeout,clearTimeout,crypto:globalThis.crypto};
 vm.createContext(context);vm.runInContext(code+'\nmodule.exports.DailyBlocks=DailyBlocks;',context);
 function fixture(date=day){
  let text='# Daily\n\n```TEMPVS\n'+initial+'\n```\n\nOther text';
