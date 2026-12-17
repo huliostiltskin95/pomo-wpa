@@ -1,4 +1,5 @@
 import {PILOT_PROFILE} from './pilot-profile.js';
+import {hasShadowGroups,guardLegacyShadowWrite,projectShadowDay} from './shadow-runtime.js';
 import {registerSummary} from './daily-summary.js';
 import {taskTarget} from './task-syntax.js';
 import {materializeHeadings} from './heading-associations.js';
@@ -52,7 +53,7 @@ export function restoreRowIds(original,edited){
  }).join('\n');
 }
 export class DailyBlocks {
- constructor(plugin){this.plugin=plugin;this.children=new Set();this.chain=Promise.resolve();this.destroyed=false;this.applying=false;this.timers=new Map();this.errors=new Map();this.detached=new Set();this.ledgerVersions=new Map();this.partialDays=new Map();this.allocationsByDay=new Map();}
+ constructor(plugin,{shadowRuntime=null}={}){this.plugin=plugin;this.shadowRuntime=shadowRuntime;this.children=new Set();this.chain=Promise.resolve();this.destroyed=false;this.applying=false;this.timers=new Map();this.errors=new Map();this.detached=new Set();this.ledgerVersions=new Map();this.partialDays=new Map();this.allocationsByDay=new Map();}
  get bindings(){return this.plugin.dailyNotes;}
  start(){
   for(const language of ['TEMPVS','tempvs','TEMPUS','tempus'])this.plugin.registerMarkdownCodeBlockProcessor(language,(source,el,ctx)=>ctx.addChild(new DailyBlock(el,this,ctx,source)));
@@ -463,6 +464,24 @@ export class DailyBlocks {
    }catch(error){this.errors.set(path,error.message);this.ledgerVersions.set(path,null);}
   }
  }
+ // R011 experimental injection: no production adapter or activation flag yet.
+ async applyShadowDay(context,blockId,day){
+  this.validateBinding(blockId,context.file.path,context.date);
+  const previous=this.bindings[blockId];
+  this.applying=true;
+  try{
+   const fresh=await this.context(context.file.path);
+   if(fresh?.block.source!==context.block.source||fresh.date!==context.date||day.date!==context.date)throw Error('TEMPVS R011: la daily è cambiata.');
+   await this.plugin.change(()=>{
+    const result=projectShadowDay({day,source:context.block.source,blockId,state:this.plugin.state});
+    this.plugin.state=result.state;
+    this.bindings[blockId]={path:context.file.path,date:context.date,source:context.block.source,ratioVersion:1,agendaVersion:2,defaultWorkMinutes:this.plugin.state.defaults.workMinutes,budgets:result.budgets,warnings:result.warnings,hiddenSessionIds:[]};
+   });
+  }catch(e){if(previous)this.bindings[blockId]=previous;else delete this.bindings[blockId];throw e;}
+  finally{this.applying=false;}
+  this.partialDays.delete(context.file.path);this.unreadDays?.delete(context.file.path);this.errors.delete(context.file.path);
+  await this.syncLedgers();this.plugin.refresh?.(true);this.refresh(context.file.path);
+ }
  completeSessions(completed){
   return this.queue(async()=>{
    if(this.indexing||this.destroyed)return;
@@ -470,6 +489,14 @@ export class DailyBlocks {
     const records=this.plugin.state.history.filter(r=>r.registerBlock===id),selected=new Map([...completed].filter(([key])=>records.some(r=>r.sessionId===key&&r.planned)));
     if(!selected.size)continue;
     const context=await this.context(binding.path);
+    if(hasShadowGroups(binding.source)||hasShadowGroups(context?.block.source)){
+     if(!this.shadowRuntime||context?.block.source!==binding.source)throw Error('TEMPVS R011: archivio non disponibile o daily modificata.');
+     for(const [sessionId,seconds] of selected){
+      const day=await this.shadowRuntime.complete({date:binding.date,source:context.block.source,blockId:id,state:this.plugin.state,sessionId,seconds});
+      await this.applyShadowDay(context,id,day);
+     }
+     continue;
+    }
     if(context?.block.source!==binding.source)throw Error('La daily è cambiata; sincronizza prima di registrare.');
     const source=expandCompletedRows(binding,records,this.plugin.state.sessions,selected);
     const plan=prepareDailyPlan({source,date:binding.date,blockId:id,state:this.plugin.state,previousSource:binding.source,protectedBlockIds:this.protectedBlocks(id),protectRegisterReplay:true,registerCompletions:[...selected]});
@@ -480,6 +507,7 @@ export class DailyBlocks {
  }
  // Every automatic missing-file/block path uses the same pre-mutation guard.
  removeMissingBinding(id){
+  guardLegacyShadowWrite(this.bindings[id]?.source);
   const state=this.plugin.state;
   const removal={blockId:id,sessions:[],records:[],removeIds:state.sessions.filter(s=>s.noteBlockId===id).map(s=>s.id)};
   assertRegisterReplaySafe(state,removal);
@@ -644,6 +672,13 @@ export class DailyBlocks {
   const blockId=this.bindingId(path)||blockIdentity(context.block.source)||uid();
   this.validateBinding(blockId,path,context.date);
   const binding=this.bindings[blockId];
+  if(hasShadowGroups(context.block.source)||hasShadowGroups(binding?.source)){
+   try{
+    if(!this.shadowRuntime||!hasShadowGroups(context.block.source))throw Error('TEMPVS R011: archivio non attivo o identità mancanti.');
+    const day=await this.shadowRuntime.readDay(context.date);
+    await this.applyShadowDay(context,blockId,day);this.selectDay(path,context.date);return;
+   }catch(error){(this.unreadDays??=new Set()).add(path);this.errors.set(path,error.message);throw error;}
+  }
   if(!force&&!candidateGrammar&&!this.unreadDays?.has(path)&&binding?.agendaVersion===2&&binding.ratioVersion===1&&binding.defaultWorkMinutes===this.plugin.state.defaults.workMinutes&&binding.source===context.block.source){this.errors.delete(path);this.selectDay(path,context.date);this.refresh(path);return;}
   let plan;
   try{
@@ -683,6 +718,7 @@ export class DailyBlocks {
   return {...context,...plan,originalSource:context.block.source};
  }
  async writeSource(file,id,original,replacement,lineStart){
+  guardLegacyShadowWrite(original,replacement,this.bindings[id]?.source);
   if(this.destroyed)throw Error('TEMPVS non è attivo.');
   await this.plugin.app.vault.process(file,current=>{
    for(const leaf of this.plugin.app.workspace.getLeavesOfType?.('markdown')||[]){
@@ -696,6 +732,7 @@ export class DailyBlocks {
   });
  }
  async commit(prepared){
+  guardLegacyShadowWrite(prepared.source,prepared.originalSource,this.bindings[prepared.blockId]?.source);
   if(archivePlanningKey(this.plugin.state)!==prepared.planningKey)throw Error('Le sessioni sono cambiate durante la preview. Prepara nuovamente le modifiche.');
   this.validateBinding(prepared.blockId,prepared.file.path,prepared.date);
   const newIds=newDailyPlanIds(prepared, this.plugin.state);
