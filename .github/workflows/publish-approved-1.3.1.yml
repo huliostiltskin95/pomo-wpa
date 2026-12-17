@@ -1,0 +1,41 @@
+name: Publish explicitly approved TEMPVS 1.3.1
+on:
+  push:
+    branches: ['obsidian-release/1.3.1']
+permissions:
+  contents: read
+concurrency:
+  group: tempvs-release-1.3.1
+  cancel-in-progress: false
+jobs:
+  verify:
+    uses: ./.github/workflows/verify-obsidian.yml
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/obsidian-release/1.3.1'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tempvs-obsidian-verified
+          path: release
+      - name: Publish approved version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 78597f3d35f7288e7c39e72ecc306866a4bac77c
+          test "$(node -p "require('./manifest.json').version")" = 1.3.1
+          test "$(node -p "require('./release/manifest.json').version")" = 1.3.1
+          test -s release/main.js
+          test -s release/styles.css
+          if gh release view 1.3.1 >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create 1.3.1 release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --latest --title "TEMPVS 1.3.1" --notes-file RELEASE-NOTES.md
