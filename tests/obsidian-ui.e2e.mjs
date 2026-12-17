@@ -111,7 +111,7 @@ try {
     await taskRows.first().waitFor();
     assert.equal(await taskRows.count(),2);
     const beforeTaskDone=await page.evaluate(()=>({daily:pilotDaily.text,history:JSON.stringify(plugin.state.history)}));
-    await taskRows.first().getByRole('checkbox').check();
+    await taskRows.first().getByRole('checkbox').click();
     await page.waitForFunction(()=>document.querySelectorAll('.tempvs-agenda-task').length===0&&pilotNote.text.includes('[x]'));
     assert.equal(await page.evaluate(()=>pilotNote.text.split('\n').filter(l=>l.includes('[ ]')).length),1);
     assert.doesNotMatch(await page.evaluate(()=>pilotNote.text.split('\n').find(l=>l.includes('[ ]'))),/tempvs:|\+\d\d:\d\d|\^pilot-task/);
