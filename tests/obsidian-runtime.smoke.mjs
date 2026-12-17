@@ -2,7 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {webcrypto} from "node:crypto";
+import {webcrypto,createHash} from "node:crypto";
+import {normalizeArchive} from "../core/tempo-simple.js";
+import {prepareDailyPlan,applyDailyPlan} from "../obsidian/daily-plan.js";
+import {inspectGroupRows} from "../obsidian/group-identity.js";
+import {shadowDayStore} from "../obsidian/shadow-day-store.js";
+import {shadowGlobalStore} from "../obsidian/shadow-global-store.js";
+import {createShadowRuntime} from "../obsidian/shadow-runtime.js";
 
 function mockPlugin(mobile) {
   let saved=null;
@@ -44,7 +50,7 @@ function mockPlugin(mobile) {
       return {Plugin,ItemView,Modal,MarkdownRenderChild:class{},Notice,PluginSettingTab,Setting,setIcon,Platform:{isMobile:mobile},requestUrl:async()=>{throw Error("No live Dropbox in mock");}};
     },
     console,Date,Intl,Math,JSON,Map,Set,Symbol,Error,Number,String,Boolean,Array,Object,
-    Promise,URL,URLSearchParams,TextEncoder,Uint8Array,btoa,clearTimeout,setTimeout,
+    Promise,URL,URLSearchParams,TextEncoder,Uint8Array,btoa,clearTimeout,setTimeout,structuredClone,
     crypto:webcrypto,navigator:{onLine:false},
     window:{localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},setInterval:fn=>{intervals.set(++clockId,fn);return clockId;},clearInterval:id=>intervals.delete(id),setTimeout,clearTimeout},
     document:{hidden:false}
@@ -1252,5 +1258,58 @@ test('pilot activates both readers through ordinary entry points', {skip:process
  await p.daily.syncFile(vault.file.path);
  assert.equal(p.state.history.map(r=>r.minutes).join(','),'30,30');
  assert.equal(p.taskSync.index('Task.md','- [ ] Routine ⌚️40m! @Studio')[0].slotMinutes.join(','),'30,10');
+ await p.onunload();
+});
+
+
+const r011Block='r011-runtime-block',r011Group='11111111-1111-4111-8111-111111111111',r011Date='2099-11-06';
+const r011Text='<!-- tempvs-block:'+r011Block+' -->\n@Studio = 4h\n+09:00 1h (30m) [[A]] <!-- tempvs-group:'+r011Group+' -->';
+async function r011RuntimeFixture(p,vault){
+ const defaults=JSON.parse(JSON.stringify(p.state.defaults)),state=normalizeArchive({sessions:[],defaults});
+ const readSource=async()=>(await p.daily.context(vault.file.path)).block.source;
+ const parsed=inspectGroupRows(await readSource(),defaults.simple.areas,defaults);
+ let n=0;
+ const plan=prepareDailyPlan({source:parsed.source,date:r011Date,blockId:r011Block,state,candidateGrammar:true,now:new Date(r011Date+'T08:00:00'),id:()=> 'r011-cycle-'+(++n)});
+ applyDailyPlan(state,plan);
+ const groups=JSON.parse(JSON.stringify([{id:r011Group,entries:state.history.map((record,i)=>({id:record.sessionId,groupId:r011Group,slot:parsed.rows[0].slots[i],record,session:state.sessions.find(s=>s.id===record.sessionId)}))}]));
+ const files=new Map(),adapter={async list(d){return [...new Set([...files.keys()].filter(k=>k.startsWith(d+'/')).map(k=>k.slice(d.length+1).split('/')[0]))];},
+  async read(k){return files.get(k);},async create(k,v){if(files.has(k))throw Error('EEXIST');files.set(k,v);}};
+ const digest=s=>createHash('sha256').update(s).digest('hex');
+ const dayStore=shadowDayStore(adapter,digest,r011Date);
+ const head=await dayStore.stage({expectedHead:null,allowCreate:true,groups,detachedFacts:[]});
+ await dayStore.publish({expectedHead:null,allowCreate:true,revision:head});
+ const store=shadowGlobalStore({adapter,digest,defaults,readSource});
+ const root=await store.bootstrap({heads:[{date:r011Date,head}],retiredIds:[],reservedIds:[]});
+ let checkpoint={head:root.head,pending:null};
+ return {runtime:createShadowRuntime({store,readCheckpoint:async()=>checkpoint,writeCheckpoint:async c=>{checkpoint=c;}}),files};
+}
+test('R011 bundled Obsidian: ordinary startup refuses marked groups without authorized runtime and never rewrites them',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,r011Text);
+ await p.onload();
+ const before=vault.text();
+ assert.equal(p.daily.shadowRuntime,null);
+ await assert.rejects(p.daily.syncFile(vault.file.path),/archivio non attivo/);
+ assert.equal(p.state.sessions.length,0);assert.equal(p.state.history.length,0);assert.equal(vault.text(),before);
+ await assert.rejects(p.daily.preview(vault.child()),/writer storico/);
+ assert.equal(vault.text(),before);await p.onunload();
+});
+test('R011 bundled Obsidian: injected reader and real completion queue keep aggregate text intact',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,r011Text);
+ await p.onload();const f=await r011RuntimeFixture(p,vault);
+ p.daily.shadowRuntime=f.runtime;
+ const before=vault.text();
+ await p.daily.syncFile(vault.file.path);
+ assert.equal(p.state.sessions.length,2);
+ const s=p.state.sessions[0];assert.equal(s.id,'r011-cycle-1');
+ Object.assign(s,{finished:true,paused:false,actualSeconds:1300.75,noteWork:{estimate:1300.75},actualSource:'timer'});
+ await p.queueCompleted(new Map([[s.id,1799]]));
+ assert.equal(p.pendingCompletions.size,0);
+ assert.equal(vault.text(),before);
+ assert.equal(p.state.history.filter(r=>r.completed).length,1);
+ assert.equal(p.state.history.find(r=>r.sessionId===s.id).completedSeconds,1799);
+ assert.equal(p.state.sessions.find(x=>x.id===s.id).actualSeconds,1300.75);
+ await p.daily.syncFile(vault.file.path,{force:true});
+ assert.equal(p.state.history.filter(r=>r.completed).length,1);
+ assert.equal(vault.text(),before);
  await p.onunload();
 });
