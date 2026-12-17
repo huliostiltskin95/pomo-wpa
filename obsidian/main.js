@@ -1,4 +1,5 @@
 import {DAILY_AUTHORITY} from './pilot-profile.js';
+import {intervalsForDay,continuousDuration,continuousDateTime} from './continuous-intervals.js';
 import {observeCycleWork} from './cycle-attribution.js';
 import {mountBreakAttribution,attributionSnapshot,saveBreakAttribution} from './break-attribution.js';
 import {advanceSequence,sequenceView,sequenceHold,sequenceNext} from './task-sequence.js';
@@ -396,6 +397,19 @@ class TempvsView extends ItemView {
     const registered=plugin.state.history.filter(h=>h.registerBlock&&h.registerDay===this.day&&!h.planned);
     const binding=Object.values(plugin.dailyNotes||{}).find(b=>b.date===this.day);
     const events=calendarRows(binding?.source);
+    const continuous=intervalsForDay(plugin.dailyNotes,this.day);
+    if(continuous.intervals.length||continuous.errors.length){
+      const section=list.createEl('section',{cls:'tempvs-continuous-intervals'});
+      section.createEl('h4',{text:'Timer continui'});
+      for(const interval of continuous.intervals){
+        const item=section.createDiv({cls:'tempvs-session'});
+        item.createEl('strong',{text:interval.label});
+        item.createEl('p',{text:'Inizio: '+continuousDateTime(interval.start)+' · '+continuousDuration(interval.minutes)});
+        item.createEl('p',{text:'Fine prevista: '+continuousDateTime(interval.end)});
+        item.createEl('small',{text:+now<interval.start?'Previsto':+now>=interval.end?'Concluso (orario previsto)':'In corso · '+continuousDuration(Math.ceil((interval.end-+now)/60000))+' rimanenti'});
+      }
+      for(const error of continuous.errors)section.createEl('p',{cls:'tempvs-daily-error',text:'Timer continuo, riga '+error.line+': '+error.message});
+    }
     const budgets=binding?.budgets||[];
     for(const warning of binding?.warnings||[])list.createEl('p',{cls:'tempvs-muted',text:warning,attr:{role:'status'}});
     for(const b of budgets){
@@ -529,7 +543,7 @@ class TempvsView extends ItemView {
         finally{submit.disabled=false;}
       };
     }
-    if(!events.length&&!sessions.length&&!registered.length&&!budgets.length&&!plugin.allocatedOn(this.day).length){
+    if(!continuous.intervals.length&&!continuous.errors.length&&!events.length&&!sessions.length&&!registered.length&&!budgets.length&&!plugin.allocatedOn(this.day).length){
       const empty=list.createDiv({cls:"tempvs-empty"});
       setIcon(empty.createDiv({cls:"tempvs-empty-icon"}),"calendar-check");
       empty.createEl("strong",{text:"Spazio per i tuoi progetti"});
