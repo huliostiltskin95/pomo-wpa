@@ -1,4 +1,4 @@
-import {PILOT_PROFILE} from './pilot-profile.js';
+import {PILOT_PROFILE,DAILY_AUTHORITY} from './pilot-profile.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {bareSessionRow} from './shared-sessions.js';
 import {completionOfLine} from './retrospective.js';
@@ -206,6 +206,18 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  const preserved=new Set(),completions=new Map(proposal.registerCompletions||[]);
  const edit=proposal.registerEdit;
  const corrections=new Set(proposal.registerCorrectionIds||[]);
+ // Explicit text replay is authoritative. A live, unchanged session keeps
+ // its timer observations; a changed or removed slot has no residual credit.
+ if(proposal.sourceAuthority&&!edit&&!completions.size&&!corrections.size){
+  for(const old of state.sessions){
+   const next=proposal.sessions.find(s=>s.id===old.id);
+   const before=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
+   const after=proposal.records?.find(r=>r.sessionId===old.id);
+   if(!before||!after||!next||!proposal.retainObservationIds?.includes(old.id))continue;
+   if(replayKey(before)===replayKey(after)&&!after.completed&&+sessionBounds(old).start===+sessionBounds(next).start&&+sessionBounds(old).end===+sessionBounds(next).end)preserved.add(old.id);
+  }
+  return preserved;
+ }
  if(corrections.size&&registered.size){
   if(!proposal.records||[...corrections].some(id=>!registered.has(id)))throw Error('La rettifica non corrisponde alle sessioni selezionate.');
   const previous=state.history.filter(r=>r.registerBlock===proposal.blockId);
@@ -298,12 +310,13 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  return preserved;
 }
 
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,dailyAuthority=DAILY_AUTHORITY,sourceAuthority=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  // Only a dedicated, side-effect-free edit preflight may defer the gate.
  // Its caller supplies the explicit edit descriptor to commit, which
  // reparses and verifies again before any mutation.
  candidateGrammar ??= PILOT_PROFILE;
- if(candidateGrammar&&!deferRegisterProtection){protectRegisterReplay=true;preserveRegisterHistory=true;}
+ if(candidateGrammar&&!deferRegisterProtection){protectRegisterReplay=true;preserveRegisterHistory=!sourceAuthority;}
+ if(sourceAuthority)protectRegisterReplay=true;
  if(!validDay(date))throw Error('Data non valida.');
  for(const [index,line] of source.split(/\r?\n/).entries()){
   if(!isReminder(line)&&/\[\[/.test(bareSessionRow(line))&&!completionOfLine(line)&&!(isCanonicalDaily(source)&&/^\s*\+/.test(line)))throw Error('Riga '+(index+1)+': le sessioni appartengono soltanto alle aree; rimuovi il collegamento.');
@@ -312,7 +325,7 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
-  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar};
+  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar,dailyAuthority,sourceAuthority,now}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar,dailyAuthority,sourceAuthority,authorityNow:now};
   if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
   return proposal;
  }
