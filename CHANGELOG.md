@@ -1,3 +1,7 @@
+## TEMPVS 1.3.2-beta.4 — Riepilogo delle sessioni nel Timer
+
+Descrizioni, risorse navigabili e task visibili nelle schede e nei gruppi chiusi. Restano i limiti funzionali della beta.3.
+
 ## TEMPVS 1.3.2-beta.1 — Agenda per task e ricorrenze
 
 - Nel pannello giornaliero le task aperte sostituiscono la riga generica della sessione: orari individuali nell’ordine delle quote già assegnate, con le pause rispettate nelle sequenze di lavoro. I controlli della sessione rimangono accessibili.

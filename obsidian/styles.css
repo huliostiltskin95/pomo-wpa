@@ -339,3 +339,11 @@
 .tempvs-agenda-task-time{font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:var(--font-ui-small);overflow-wrap:anywhere}
 .tempvs-agenda-task-label{display:flex;align-items:flex-start;gap:.35em;flex:1;min-width:0;overflow-wrap:anywhere}
 .tempvs-agenda-task-label input{flex-shrink:0;margin-top:.2em}
+
+.tempvs-timer-summary,.tempvs-group-summary{min-width:0;overflow-wrap:anywhere}
+.tempvs-timer-summary{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.tempvs-timer-description{font-weight:600;white-space:pre-wrap}
+.tempvs-timer-task-summary,.tempvs-timer-summary small{font-size:var(--font-ui-small);color:var(--text-muted)}
+.tempvs-timer-reference{cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.tempvs-group-summary{border-inline-start:2px solid var(--background-modifier-border);padding-inline-start:8px}
+.tempvs-session-group button{max-width:100%;white-space:normal}

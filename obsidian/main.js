@@ -1,3 +1,4 @@
+import {timerSessionSummary} from './timer-session-summary.js';
 import {activateResourceRoutine,routineCandidate} from './resource-routine.js';
 import {isResourceSession} from './resource-task-ui.js';
 import {DAILY_AUTHORITY} from './pilot-profile.js';
@@ -468,6 +469,18 @@ class TempvsView extends ItemView {
         if(calendarConflict(event,this.day,sessions))item.createEl("small",{cls:"tempvs-daily-warning",text:"Sovrapposizione con TEMPVS · evento invariato"});
       }
     }
+    const renderSummary=(parent,session,record)=>{
+      const source=plugin.daily.bindings[block]?.path||'';
+      const summary=timerSessionSummary(session,record,note=>plugin.taskSync?.resourceTasks(note,source,session.date||this.day));
+      const content=parent.createDiv({cls:'tempvs-timer-summary'});
+      if(summary.description)content.createDiv({cls:'tempvs-timer-description',text:summary.description});
+      for(const ref of summary.references){
+        const link=content.createEl('a',{cls:'tempvs-timer-reference',text:ref.label,attr:{href:ref.path}});
+        link.onclick=e=>{e.preventDefault();plugin.app.workspace.openLinkText(ref.path,source,false);};
+      }
+      if(summary.unassigned)content.createEl('small',{text:'Nessuna risorsa associata'});
+      if(summary.tasks.length)content.createDiv({cls:'tempvs-timer-task-summary',text:'Task · '+summary.tasks.map(t=>t.title+(t.done?' (completata)':t.availability==='blocked'?' (bloccata)':t.availability==='future'?' (futura)':'')).join(' · ')});
+    };
     let body;
     for(const {record,group} of timeline){
       if(record){
@@ -501,6 +514,7 @@ class TempvsView extends ItemView {
         }catch{/* An invalid allocation remains accessible through the original session controls. */}
       }
       if(tasks.length){
+        renderSummary(info,first,taskRecord);
         info.createEl("small",{cls:"tempvs-muted",text:(first.area||first.title)+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
         for(const {member,task} of tasks){
           const line=info.createDiv({cls:"tempvs-agenda-task"});
@@ -521,10 +535,13 @@ class TempvsView extends ItemView {
         const heading=info.createDiv({cls:"tempvs-session-heading"});
         heading.createEl("strong",{text:preciseClock(start)+"–"+preciseClock(end)});
         heading.createSpan({text:first.area||first.title});
-        if(isResourceSession(taskRecord))for(const note of taskRecord.linkedNotes||[]){
-          const resource=plugin.taskSync.resourceTasks(note,plugin.daily.bindings[block]?.path||'');
-          const scope=note.path.split('#').slice(1).join('#');
-          info.createEl('small',{text:(resource?.title||note.label||note.path)+(scope?' · '+scope:'')});
+        if(ids.length===1)renderSummary(info,first,taskRecord);
+        else {
+          for(const s of group.sessions){
+            const entry=info.createDiv({cls:'tempvs-group-summary'});
+            entry.createEl('small',{text:preciseClock(sessionBounds(s).start)+'–'+preciseClock(sessionBounds(s).end)});
+            renderSummary(entry,s,rows.get(s.id));
+          }
         }
         const done=group.sessions.filter(s=>s.finished).length;
         info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});

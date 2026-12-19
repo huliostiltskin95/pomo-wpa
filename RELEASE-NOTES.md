@@ -1,3 +1,12 @@
+## TEMPVS 1.3.2-beta.4 — Riferimenti visibili nel Timer
+
+- Le schede mostrano descrizione, collegamenti alle risorse e task contestuali direttamente all’apertura. Nei gruppi chiusi ogni sessione resta identificabile.
+- Collegamenti navigabili con destinazione file o heading, titolo della nota e riepilogo delle task senza duplicazioni.
+- Test del riepilogo e correzione di un controllo di test dipendente dal fuso orario.
+
+### Limiti e collaudo
+Restano i limiti della beta.3, inclusi durata automatica delle routine, riesame delle task bloccate e riordinamento della coda attiva. Provare gruppi chiusi, risorse con heading, testi lunghi e aggiornamenti delle task su una daily di prova. Conservare un backup. La stabile 1.3.1 resta invariata.
+
 ## TEMPVS 1.3.2-beta.3 — Modello risorsa-first e routine (prerelease di collaudo)
 
 ### Funzionalità disponibili
