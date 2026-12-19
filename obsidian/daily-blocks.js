@@ -108,7 +108,12 @@ export class DailyBlocks {
     this.plugin.registerEvent(cache.on(event,()=>{
      this.creditAliases=null;
      clearTimeout(this.creditRefresh);
-     this.creditRefresh=setTimeout(()=>this.queue(()=>this.syncLedgers()).catch(()=>{}),350);
+     this.creditRefresh=setTimeout(()=>{
+      // Tasks and heading indexes can settle after the vault modify event.
+      // Refresh the Timer once the Obsidian metadata cache has caught up.
+      if(!this.destroyed&&this.plugin.taskSync?.files.size)this.plugin.refresh?.(true);
+      this.queue(()=>this.syncLedgers()).catch(()=>{});
+     },350);
     }));
    }
   }
@@ -648,7 +653,11 @@ export class DailyBlocks {
    }
    const wasUnread=this.unreadDays?.delete(path);
    this.errors.delete(path);
-   await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();else if(!this.indexing)await this.syncLedgers(path);return;
+   await this.syncEstimate(null,path);if(id||hadPartial||wasUnread)await this.syncLedgers();else if(!this.indexing)await this.syncLedgers(path);
+   // Ordinary resource notes have no TEMPVS block. Their task index was
+   // updated by context(), so notify Timer views before returning.
+   if(!this.indexing)this.plugin.refresh?.(true);
+   return;
   }
   if(context.kind==='ledger'){
    await this.syncEstimate(null,path);

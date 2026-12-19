@@ -1,3 +1,14 @@
+## TEMPVS 1.3.2-beta.5 — Aggiornamento dello stato delle task
+
+- Il Timer aggiorna il riepilogo dopo la modifica di una nota ordinaria e dopo l’aggiornamento della cache Obsidian.
+- Test di regressione sul completamento e sulla notifica alle viste.
+
+### Collaudo BRAT
+Selezionare 1.3.2-beta.5. Su una daily di prova completare una task della risorsa e controllare che il Timer mostri il nuovo stato senza riaprire la vista. Verificare anche la riapertura della task e la modifica del titolo. Conservare un backup della daily e delle note con task.
+
+### Limiti
+Restano i limiti funzionali della beta.4 sulle routine. La stabile 1.3.1 resta invariata.
+
 ## TEMPVS 1.3.2-beta.4 — Riferimenti visibili nel Timer
 
 - Le schede mostrano descrizione, collegamenti alle risorse e task contestuali direttamente all’apertura. Nei gruppi chiusi ogni sessione resta identificabile.

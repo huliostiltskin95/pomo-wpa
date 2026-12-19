@@ -1,3 +1,7 @@
+## TEMPVS 1.3.2-beta.5 — Aggiornamento task nel Timer
+
+Aggiorna il riepilogo dopo modifiche alle risorse e aggiornamenti della cache Obsidian.
+
 ## TEMPVS 1.3.2-beta.4 — Riepilogo delle sessioni nel Timer
 
 Descrizioni, risorse navigabili e task visibili nelle schede e nei gruppi chiusi. Restano i limiti funzionali della beta.3.

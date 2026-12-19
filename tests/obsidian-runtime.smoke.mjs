@@ -1370,3 +1370,17 @@ test('UI-I007 protected break resource picker assigns future resource without mo
  await assert.rejects(p.confirmBreakResource(active,phase,target,{path:note.path,heading:'Lettura'},()=>false),/pausa/);
  await p.onunload();
 });
+
+test('ordinary resource edits refresh the Timer after reindexing',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();
+ await p.onload();
+ const file=await p.app.vault.create('Prova.md','- [ ] Leggere ⌚️1x30m');
+ await p.daily.syncFile(file.path);
+ let refreshed=false;
+ p.refresh=full=>{if(full&&p.taskSync.files.get(file.path)?.[0]?.done)refreshed=true;};
+ file.text='- [x] Leggere ⌚️1x30m';
+ await p.daily.syncFile(file.path);
+ assert.equal(p.taskSync.files.get(file.path)[0].done,true);
+ assert.equal(refreshed,true);
+ await p.onunload();
+});

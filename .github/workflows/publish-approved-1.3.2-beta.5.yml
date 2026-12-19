@@ -1,0 +1,41 @@
+name: Publish approved TEMPVS 1.3.2-beta.5
+on:
+  push:
+    branches: ['obsidian-release/1.3.2-beta.5']
+permissions:
+  contents: read
+concurrency:
+  group: tempvs-prerelease-1.3.2-beta.5
+  cancel-in-progress: false
+jobs:
+  verify:
+    uses: ./.github/workflows/verify-obsidian.yml
+  publish:
+    needs: verify
+    if: needs.verify.result == 'success' && github.ref_name == 'obsidian-release/1.3.2-beta.5'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tempvs-obsidian-verified
+          path: release
+      - name: Publish new prerelease only after successful verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 1.3.2-beta.5
+        run: |
+          set -eu
+          test "$GITHUB_REF_NAME" = "obsidian-release/$VERSION"
+          test "$(node -p "require('./manifest.json').version")" = "$VERSION"
+          test "$(node -p "require('./release/manifest.json').version")" = "$VERSION"
+          for file in main.js manifest.json styles.css; do test -s "release/$file"; done
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$VERSION" release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --prerelease --latest=false --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
