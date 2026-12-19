@@ -63,7 +63,7 @@ try {
     const create=vault.create;
     vault.create=async(path,text)=>{const file=await create(path,text);files.set(path,file);return file;};
     vault.getMarkdownFiles=()=>[...files.values()];
-    plugin.app.metadataCache={getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
+    plugin.app.metadataCache={getFileCache:()=>({headings:[],listItems:[]}),getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
     plugin.app.workspace.openLinkText=async(...args)=>{window.openedResource=args;};
   });
 
@@ -135,6 +135,31 @@ try {
     assert.equal(await page.locator('.tempvs-agenda-task').count(),0);
     assert.match(await panel.textContent(),/Stima residua/);
     assert.doesNotMatch(await page.evaluate(()=>resourceDaily.text),/tempvs-tasks:|#\^/);
+    // UI-CP-N17: external completion and reopening refresh the visible card.
+    await page.evaluate(()=>{window.resourceSnapshot=()=>({daily:resourceDaily.text,history:JSON.stringify(plugin.state.history),
+      sessions:JSON.stringify(plugin.state.sessions.map(({id,start,end,minutes,continuous,breakEnabled,actualSeconds})=>({id,start,end,minutes,continuous,breakEnabled,actualSeconds})))});});
+    const beforeResourceRoundTrip=await page.evaluate(()=>resourceSnapshot());
+    await page.evaluate(async()=>{
+      plugin.app.plugins.plugins['obsidian-tasks-plugin'].apiV1.queryTasks=query=>{
+        const line=resourceNote.text.split('\n')[0],done=line.includes('[x]');
+        const entry={path:resourceNote.path,lineNumber:0,originalMarkdown:line,status:{type:done?'DONE':'TODO'},id:'',dependsOn:[]};
+        return query.endsWith('sort by priority')||query.endsWith('not done')&&!done?[entry]:[];
+      };
+      resourceNote.text=resourceNote.text.replace('[ ]','[x]');
+      await plugin.daily.syncFile(resourceNote.path);
+    });
+    const summary=page.locator('.tempvs-timer-task-summary');
+    await summary.getByText(/Lettura.*completata/).waitFor();
+    await page.evaluate(async()=>{
+      resourceNote.text=resourceNote.text.replace('[x]','[ ]').replace('Lettura','Lettura '+('titolo molto lungo '.repeat(18)).trim());
+      await plugin.daily.syncFile(resourceNote.path);
+    });
+    await summary.getByText(/Lettura.*titolo molto lungo/).waitFor();
+    assert.doesNotMatch(await summary.textContent(),/completata/);
+    await page.setViewportSize({width:320,height:750});
+    assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Long task title must wrap');
+    // UI-CP-N18: task display changes leave the daily, schedule and ledger intact.
+    assert.deepEqual(await page.evaluate(()=>resourceSnapshot()),beforeResourceRoundTrip);
     assert.deepEqual(errors,[]);
     console.log('Pilot bundle: default daily sync, D004 text preview, D005/Q07 task command passed.');
   }else{

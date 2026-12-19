@@ -347,3 +347,19 @@
 .tempvs-timer-reference{cursor:pointer;max-width:100%;overflow-wrap:anywhere}
 .tempvs-group-summary{border-inline-start:2px solid var(--background-modifier-border);padding-inline-start:8px}
 .tempvs-session-group button{max-width:100%;white-space:normal}
+
+/* Timer cards stay readable in narrow panes and with long task titles. */
+.tempvs-session-group{display:flex;flex-wrap:wrap;gap:6px;min-width:0;padding:8px 10px}
+.tempvs-session-group .tempvs-session-info{flex:1 1 100%;gap:4px;min-width:0}
+.tempvs-session-heading{min-width:0;gap:4px 10px}
+.tempvs-session-heading span,.tempvs-timer-task-summary,.tempvs-timer-description{min-width:0;overflow-wrap:anywhere}
+.tempvs-timer-summary{max-width:100%;line-height:1.35}
+.tempvs-timer-task-summary{white-space:normal}
+.tempvs-session-group > button{width:auto;min-width:36px;max-width:100%;height:auto;min-height:36px;overflow-wrap:anywhere}
+.tempvs-session-group > details{min-width:0;max-width:100%;flex:1 1 100%}
+.tempvs-resource-task-panel .tempvs-member-list,.tempvs-resource-task-panel .tempvs-member-list > div{min-width:0;max-width:100%}
+.tempvs-resource-task-panel .tempvs-member-list label{min-width:0;overflow-wrap:anywhere}
+.tempvs-resource-task-panel .tempvs-member-list label span{overflow-wrap:anywhere}
+@media (pointer:coarse){
+  .tempvs-session-group > button,.tempvs-timer-reference{min-height:44px}
+}

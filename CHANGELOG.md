@@ -1,3 +1,7 @@
+## TEMPVS 1.3.2-beta.6 — Layout Timer e riapertura task
+
+Schede leggibili a larghezze ridotte, test di riapertura e conservazione dei consuntivi.
+
 ## TEMPVS 1.3.2-beta.5 — Aggiornamento task nel Timer
 
 Aggiorna il riepilogo dopo modifiche alle risorse e aggiornamenti della cache Obsidian.

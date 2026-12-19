@@ -1,3 +1,12 @@
+## TEMPVS 1.3.2-beta.6 — Layout e riapertura delle task
+
+- Schede Timer adattate a pannelli stretti e titoli lunghi, con controlli accessibili al tocco.
+- Test di completamento e riapertura delle task, con verifica che daily, pianificazione e consuntivi restino invariati.
+- Collaudo personale riferito positivo per la tranche layout e riapertura.
+
+### BRAT
+Selezionare 1.3.2-beta.6. Conservare un backup della daily e delle note con task e aggiornare i lettori del vault. Restano aperti i limiti funzionali delle routine già documentati.
+
 ## TEMPVS 1.3.2-beta.5 — Aggiornamento dello stato delle task
 
 - Il Timer aggiorna il riepilogo dopo la modifica di una nota ordinaria e dopo l’aggiornamento della cache Obsidian.
