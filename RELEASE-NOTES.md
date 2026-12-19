@@ -4,6 +4,9 @@
 - Collegamenti navigabili con destinazione file o heading, titolo della nota e riepilogo delle task senza duplicazioni.
 - Test del riepilogo e correzione di un controllo di test dipendente dal fuso orario.
 
+### Installazione BRAT
+Selezionare esplicitamente la versione 1.3.2-beta.4 in BRAT e aggiornare tutti i lettori del vault dopo un backup della daily.
+
 ### Limiti e collaudo
 Restano i limiti della beta.3, inclusi durata automatica delle routine, riesame delle task bloccate e riordinamento della coda attiva. Provare gruppi chiusi, risorse con heading, testi lunghi e aggiornamenti delle task su una daily di prova. Conservare un backup. La stabile 1.3.1 resta invariata.
 
