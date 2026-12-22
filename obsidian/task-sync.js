@@ -1,4 +1,5 @@
-import {queryResourceTaskState} from './resource-task-state.js';
+import {queryResourceTaskState,markdownResourceTaskState} from './resource-task-state.js';
+import {headingTiming} from './cycle-attribution.js';
 import {resourceTaskModel} from './resource-task-model.js';
 import {PILOT_PROFILE} from './pilot-profile.js';
 import {completedOccurrence} from './task-agenda.js';
@@ -21,7 +22,7 @@ export class TaskSync {
  }
  get daily(){return this.plugin.daily;}
  // No writes or scheduling: resolve the permanent file/heading association.
- resourceTasks(note,source='',day){
+ resourceTasks(note,source='',day,allowMarkdown=false){
   const [raw,...parts]=String(note?.path||'').split('#');
   if(!raw||parts[0]?.startsWith('^'))return null;
   const app=this.plugin.app;
@@ -29,7 +30,10 @@ export class TaskSync {
   if(!file||file.extension!=='md')return null;
   const cache=app.metadataCache?.getFileCache?.(file);
   const indexed=this.files.get(file.path)||[];
-  const state=day?queryResourceTaskState(this.tasksApi(),file.path,day,indexed):{tasks:indexed,issues:[]};
+  const installed=this.plugin.app.plugins;
+  const hasTasks=['obsidian-tasks-plugin','obsidian-tasks'].some(id=>installed?.getPlugin?.(id)||installed?.plugins?.[id]);
+  const state=!day?{tasks:indexed,issues:[]}:allowMarkdown&&!hasTasks?
+   markdownResourceTaskState(this.files,indexed,day):queryResourceTaskState(this.tasksApi(),file.path,day,indexed);
   const model=resourceTaskModel(state.tasks,cache?.headings||[],cache?.listItems||[],parts.length?parts.join('#'):undefined);
   return {path:file.path,title:String(cache?.frontmatter?.title||file.basename||note.label||file.path),...model,issues:[...model.issues,...state.issues]};
  }
@@ -120,6 +124,7 @@ export class TaskSync {
  }
  async identify(task){
   const current=(await this.refreshTask(task)).task;
+  if(current.line!==task.line)throw Error('La task è cambiata prima dell’associazione.');
   if(current.done&&!task.actionable)throw Error('La task è già completata.');
   return current.id?current:this.edit(current,line=>markTask(line,makeId()));
  }
@@ -158,7 +163,7 @@ export class TaskSync {
    seen.add(r.sessionId);
    if(area&&area!==r.area||day&&day!==r.registerDay)continue;
    const s=byId.get(r.sessionId);
-   if(r.continuous||r.actualWorkSeconds!==undefined||r.cycleAttributions!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
+   if(s?.headingTimer||r.continuous||r.actualWorkSeconds!==undefined||r.cycleAttributions!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
    else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.completedSeconds??Math.round(r.minutes*60));
   }
   for(const s of sessions){
@@ -308,7 +313,9 @@ export class TaskSync {
  }
  async reflect(task){
   const {rows}=this.stats(task);
-  const list=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
+  const scheduled=rows.filter(r=>!headingTiming(r.cycleAttributions));
+  if(rows.length&&!scheduled.length)return;
+  const list=scheduled.sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
   const full=list.length===task.count&&list.every((r,i)=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===taskSlotMinutes(task,i)&&r.registerDay===list[0].registerDay);
   let clocks=[];
   if(full){

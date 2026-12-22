@@ -1,3 +1,7 @@
+## 1.3.2-beta.7
+
+- Timer individuali per le task di un heading, sospensione manuale, sforamento esplicito e consuntivo nella daily.
+
 ## TEMPVS 1.3.2-beta.6 — Layout Timer e riapertura task
 
 Schede leggibili a larghezze ridotte, test di riapertura e conservazione dei consuntivi.

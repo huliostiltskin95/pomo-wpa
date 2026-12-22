@@ -363,3 +363,7 @@
 @media (pointer:coarse){
   .tempvs-session-group > button,.tempvs-timer-reference{min-height:44px}
 }
+.tempvs-task-sequence { overflow-wrap: anywhere; }
+.tempvs-sequence-context, .tempvs-sequence-next { font-size: var(--font-ui-small); }
+.tempvs-sequence-current:not(:empty) { margin-block: .4em; font-weight: 600; }
+.tempvs-task-sequence .tempvs-controls { justify-content: center; }

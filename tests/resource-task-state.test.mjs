@@ -29,3 +29,10 @@ test('missing or failing Tasks API never enables a checkbox',()=>{
   assert.ok(result.tasks.every(t=>t.availability==='unknown'));
  }
 });
+test('Tasks cache may lag behind only the TEMPVS identity added while starting a segment',()=>{
+ const indexedLine={...indexed[0],id:'tv-new',line:indexed[0].line+' ^tv-new'};
+ const api={queryTasks:q=>q.endsWith('sort by priority')||q.endsWith('not done')?[snapshots[0]]:[]};
+ assert.equal(queryResourceTaskState(api,path,day,[indexedLine]).tasks[0].availability,'ready');
+ const changed={...indexedLine,line:indexedLine.line.replace('[ ]','[-]')};
+ assert.equal(queryResourceTaskState(api,path,day,[changed]).tasks[0].availability,'unknown');
+});

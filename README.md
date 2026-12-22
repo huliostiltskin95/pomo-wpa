@@ -49,3 +49,5 @@ La daily determina il tempo lordo trascorso e le attribuzioni: una correzione o 
 ## Documentazione e storico
 
 Le specifiche del plugin sono in `obsidian/` e `docs/OBSIDIAN_DAILY_TEMPVS.md`. I changelog e le istruzioni precedenti, anche quelli relativi alla PWA dismessa, sono conservati nel [tag 1.3.0](https://github.com/huliostiltskin95/pomo-wpa/tree/1.3.0) e nella cronologia Git. Non applicare le procedure storiche come istruzioni correnti.
+
+Con un collegamento a un heading, la prerelease 1.3.2-beta.7 offre timer individuali e una fine prevista aggiornabile. [Esempio completo e controlli del Timer](obsidian/TASK-SEQUENCES.md#timer-delle-task-di-un-heading).

@@ -1,3 +1,6 @@
+import {durationLabel, mmss, sessionBounds} from '../core/tempo-core.js';
+import {preciseClock} from './plain-syntax.js';
+
 // Read-only summary of the references actually associated with a session.
 export function timerSessionSummary(session,row,resolveResource){
  const notes=row?.linkedNotes??session?.linkedNotes??[];
@@ -25,4 +28,29 @@ export function timerSessionSummary(session,row,resolveResource){
   if(!seenRefs.has(member.path))addTask(member.path,member.label?.replace(/^⌚\s*/,''),false,undefined);
  }
  return {description,references,tasks,unassigned:!references.length};
+}
+
+// Build the visible projection from the timer observation and the read-only daily.
+export function headingTimerSummary(session, timer, sessions) {
+ const end = Number(timer.forecastEnd);
+ const plannedEnd = Number(timer.plannedEnd);
+ const total = timer.plannedSeconds + Math.max(0, (end - plannedEnd) / 1000);
+ const percent = Math.min(100, Math.max(0, Math.floor(100 * timer.elapsedSeconds / Math.max(1, total))));
+ const duration = seconds => durationLabel(seconds / 60);
+ const label = task => (task.label || task.path).replace(/^⌚\uFE0F?\s*/, '');
+ const changed = end - plannedEnd >= 1000;
+ const conflicts = changed ? sessions.filter(other => {
+   if (other.id === session.id || other.finished || other.dailyRetired || other.manualSuperseded || other.registerMinutes) return false;
+   const bounds = sessionBounds(other);
+   return +bounds.start < end && +bounds.end > plannedEnd && +bounds.start >= +sessionBounds(session).start;
+ }).map(other => (other.area || other.title) + ' (' + preciseClock(sessionBounds(other).start) + ')') : [];
+ return {
+   context: (session.linkedNotes || []).filter(n => n.path.includes('#') && !n.path.includes('#^')).map(n => n.path.replace(/\.md#/i, '#').split('#').join(' › ')).join(' · '),
+   current: timer.current ? label(timer.current) + ' · Tempo trascorso ' + mmss(timer.elapsed) : 'Tempo produttivo non assegnato',
+   upcoming: timer.next.map(task => label(task) + ' (' + duration(task.seconds) + ')').join(' · '),
+   progress: percent,
+   hint: 'Sessione prevista ' + duration(timer.plannedSeconds) + (changed ? ' · aggiornata ' + duration(total) : '') +
+     ' · ' + percent + '% · fine alle ' + preciseClock(new Date(end)),
+   conflict: conflicts.length ? 'Sovrapposizione con ' + conflicts.join(', ') : ''
+ };
 }

@@ -1,4 +1,4 @@
-import {validateCycles} from './cycle-attribution.js';
+import {headingTiming,validateCycles} from './cycle-attribution.js';
 import {fileCredits,recordedShares,pausePolicy,validateSequence} from './shared-sessions.js';
 import {isReminder,preciseClock} from './plain-syntax.js';
 import {grossCycle} from '../core/tempo-simple.js';
@@ -48,7 +48,24 @@ export function parseRegister(source,areas){
  });
 }
 
-export function registerPlan({source,date,blockId,state,id,planningKey,candidateGrammar=false,dailyAuthority=false,sourceAuthority=false,now=new Date()}){
+function plannedTimerFields(slot,start,defaults){
+ if(!start)return null;
+ const cycleMinutes=slot.singleCycle?slot.minutes:slot.cycleMinutes;
+ const cycleFocus=slot.singleCycle?slot.minutes*5/6:
+  cycleMinutes!==undefined?grossCycle(cycleMinutes).focusMinutes:null;
+ const end=new Date(+start+Math.round(slot.minutes*60000));
+ const fields=cycleFocus!==null?{cycleMinutes,workMinutes:cycleFocus,breakEnabled:true}:
+  {workMinutes:slot.focusMinutes??defaults.workMinutes,breakEnabled:defaults.breakEnabled,
+   ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})};
+ const policy=pausePolicy(slot);
+ if(policy!==undefined){
+  fields.breakEnabled=policy;
+  if(!policy||slot.customBreakMinutes===0)delete fields.customBreakMinutes;
+ }
+ return {...fields,timerStartedAt:start.toISOString(),timerEndsAt:end.toISOString()};
+}
+
+export function registerPlan({source,date,blockId,state,id,planningKey,candidateGrammar=false,dailyAuthority=false,sourceAuthority=false,keepHeadingOpen,now=new Date()}){
  const areas=state.defaults.simple.areas;
  const {slots,budgets,warnings=[]}=isAreaRegister(source,areas)?parseAreaRegister(source,areas,state.defaults,{candidate:candidateGrammar}):{slots:parseRegister(source,areas),budgets:[]};
  let sessions=[];const records=[],claimed=new Set(),numbered=new Set(),retainObservationIds=[];
@@ -70,7 +87,15 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   // was closed. Explicit done= remains the user's optional precise correction.
   // Task/cycle attribution with an explicit observed-work contract retains
   // its legacy finalization path; never fabricate measured focus.
-  const elapsedFromDaily=Boolean(dailyAuthority&&slot.canonical&&slot.planned&&start&&
+  const fields=plannedTimerFields(slot,start,state.defaults);
+  const candidate={...fields,date:dayText,area:slot.area,noteBlockId:blockId,linkedNotes:slot.linkedNotes,members:slot.members,cycleAttributions:slot.cycleAttributions,continuous:slot.continuous};
+  const heading=slot.linkedNotes?.some(n=>n.path.includes('#')&&!n.path.includes('#^'));
+  const sameHeadingClock=s=>s.headingTimer&&!s.completed&&s.noteBlockId===blockId&&s.areaId===slot.areaId&&
+   ['timerStartedAt','timerEndsAt','workMinutes','cycleMinutes','customBreakMinutes','breakEnabled'].every(k=>s[k]===fields[k])&&
+   JSON.stringify(s.linkedNotes)===JSON.stringify(slot.linkedNotes)&&JSON.stringify(s.members)===JSON.stringify(slot.members);
+  const activeHeading=heading&&slot.planned&&start&&!slot.locked&&!slot.members?.length&&
+   (state.sessions.some(sameHeadingClock)||keepHeadingOpen?.(candidate));
+  const elapsedFromDaily=Boolean(!activeHeading&&dailyAuthority&&slot.canonical&&slot.planned&&start&&
    +start+Math.round(slot.minutes*60000)<=+now&&!slot.continuous&&slot.actualWorkSeconds===undefined&&slot.cycleAttributions===undefined);
   if(elapsedFromDaily)slot={...slot,planned:false,completed:true,completedSeconds:Math.round(slot.minutes*60)};
   const exact=s=>s.date===dayText&&+sessionBounds(s).start===+start&&s.areaId===slot.areaId&&
@@ -108,20 +133,14 @@ export function registerPlan({source,date,blockId,state,id,planningKey,candidate
   if((record.continuous||record.actualWorkSeconds!==undefined||record.cycleAttributions!==undefined)&&record.completed)recordedShares(record,record.completedSeconds);
    if(slot.numbered){record.sessionNumber=slot.sessionNumber;numbered.add(sessionId);}
   records.push(record);
-  const cycleMinutes=slot.singleCycle?slot.minutes:slot.cycleMinutes;
-  const cycleFocus=slot.singleCycle?slot.minutes*5/6:
-   cycleMinutes!==undefined?grossCycle(cycleMinutes).focusMinutes:null;
   if(slot.start){
-   const end=new Date(+start+Math.round(slot.minutes*60000));
+   const end=new Date(fields.timerEndsAt);
    if(slot.end||slot.showEnd)record.end=preciseClock(end);
-   const precise={timerStartedAt:start.toISOString(),timerEndsAt:end.toISOString()};
+   const timing=headingTiming(slot.cycleAttributions);
+   if(timing&&slot.completed)record.end=preciseClock(new Date(+start+timing.wallMs));
    const cycle=Number.isInteger(slot.minutes)&&slot.minutes<1440?{cycleMinutes:slot.minutes,workMinutes:slot.minutes*5/6}:{workMinutes:25};
-   const plannedCycle=slot.planned?(cycleFocus!==null?
-    {cycleMinutes,workMinutes:cycleFocus,breakEnabled:true}:
-    {workMinutes:slot.focusMinutes??state.defaults.workMinutes,breakEnabled:state.defaults.breakEnabled,
-     ...(slot.customBreakMinutes!==undefined?{customBreakMinutes:slot.customBreakMinutes}:{})}):null;
    sessions.push({id:sessionId,title:slot.area,area:slot.area,areaId:slot.areaId,date:dayText,start:startTime.slice(0,5),end:preciseClock(end).slice(0,5),
-    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{}),...precise,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(plannedCycle?{...plannedCycle,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {}),...(elapsedFromDaily?{elapsedFromDaily:true}:{}),...(slot.continuous?{continuous:true}:{}),...(pausePolicy(slot)===false?{breakEnabled:false,customBreakMinutes:undefined}:pausePolicy(slot)===true?{breakEnabled:true,...(slot.customBreakMinutes===0?{customBreakMinutes:undefined}:{})}: {})});
+    ...(slot.members?{members:slot.members,locked:slot.locked}:{}),...(slot.cycleAttributions!==undefined?{cycleAttributions:slot.cycleAttributions}:{}),timerStartedAt:fields.timerStartedAt,timerEndsAt:fields.timerEndsAt,breakEnabled:true,noteBlockId:blockId,linkedNotes:slot.linkedNotes,...(slot.planned?{...fields,registerPlanned:true}:{...cycle,registerMinutes:slot.minutes}),...(slot.completed?{completed:true,completedSeconds:slot.completedSeconds,finished:true}: {}),...(elapsedFromDaily?{elapsedFromDaily:true}:{}),...(slot.continuous?{continuous:true}:{}),...(pausePolicy(slot)===false?{breakEnabled:false,customBreakMinutes:undefined}:pausePolicy(slot)===true?{breakEnabled:true,...(slot.customBreakMinutes===0?{customBreakMinutes:undefined}:{})}: {})});
   }
  }
  const other=state.sessions.filter(s=>!claimed.has(s.id)&&s.noteBlockId!==blockId&&!s.dailyRetired&&!s.manualSuperseded);
@@ -167,7 +186,7 @@ export function applyRegister(state,plan,preserved=new Set()){
   }
   const confirmed=s.cycleAttributions?.reduce((n,c)=>n+c.work,0)||0;
   return {...s,...(old&&plan.registerEdit?.kind==='attribution'&&plan.registerEdit.id===s.id?{actualSource:old.actualSource}:{}),actualSeconds:Math.max(confirmed,old?.completed?0:old?.actualSeconds||0),
-   ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,noteWork:old.noteWork,phaseSchedule:old.continuous===s.continuous&&old.breakEnabled===s.breakEnabled?old.phaseSchedule:undefined,sequenceState:old.continuous===s.continuous?old.sequenceState:undefined,observedCycles:old.observedCycles}: {})};
+   ...(sameTime&&!old?.completed?{finished:old.finished,paused:old.paused,headingTimer:old.headingTimer,noteWork:old.noteWork,phaseSchedule:old.continuous===s.continuous&&old.breakEnabled===s.breakEnabled?old.phaseSchedule:undefined,sequenceState:old.continuous===s.continuous?old.sequenceState:undefined,observedCycles:old.observedCycles}: {})};
  }));
  const obsolete=state.history.filter(h=>(h.registerBlock===plan.blockId||replaced.has(h.sessionId))&&!plan.records.some(r=>r.sessionId===h.sessionId)).map(h=>h.sessionId);
  state.history=state.history.filter(h=>h.registerBlock!==plan.blockId&&!replaced.has(h.sessionId)).concat(plan.records);

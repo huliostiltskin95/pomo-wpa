@@ -22,6 +22,13 @@ export class ParserGuide extends Modal {
   };
   section(PILOT_PROFILE?'Daily · sintassi corrente':'Daily · sintassi ordinaria',dailyGuideExamples.filter(e=>!e.candidate&&!e.coordinated&&(!PILOT_PROFILE||!e.title.startsWith('Riferimenti ·'))));
   if(PILOT_PROFILE)root.createEl('p',{text:'Associa risorsa: scegli un file o heading nella sessione. Le task ordinarie sono consultabili e completabili nel pannello Task; non ricevono quote individuali. L’ordine temporaneo appartiene alla sessione. Una sola risorsa composta da task con ! avvia una routine senza pause. Imposta la fascia nella daily; durante la pausa puoi associare una risorsa alla prossima sessione senza aprire il vault.'});
+  if(PILOT_PROFILE){
+   root.createEl('h3',{text:'Timer delle task di un heading'});
+   root.createEl('pre').createEl('code',{text:'@Studio = 1h\n+09:00 1h (1h) [[Storia#La rivoluzione francese]]'});
+   root.createEl('p',{text:'Il Timer cerca le task stimate nell’heading e nei sotto-heading. Usa le task disponibili, l’ordine della sessione e le priorità applicabili. Una stima può occupare solo il residuo della fascia. Il tempo libero resta disponibile per il lavoro.'});
+   root.createEl('p',{text:'Sospendi ferma il lavoro e Riprendi riavvia lo stesso segmento. A zero scegli Prosegui per misurare lo sforamento oppure Task successiva per chiudere il segmento. Puoi passare oltre anche in anticipo. La checkbox si completa separatamente.'});
+   root.createEl('p',{text:'Pause programmate e task successive conservano le proprie durate. Controlla la fine aggiornata e l’avviso di sovrapposizione prima di decidere se modificare la daily.'});
+  }
   section('Task Markdown · sintassi ordinaria',taskGuideExamples.filter(e=>!e.candidate));
   root.createEl('h3',{text:'Programmazione e diagnostica'});
   root.createEl('p',{text:'TEMPVS: Pianifica task sotto il cursore. L’avvio preciso e la programmazione del residuo richiedono un registro per area (anche legacy) o una daily vuota. Le vecchie fasce senza registro restano leggibili e non sono convertite automaticamente (Q10).'});

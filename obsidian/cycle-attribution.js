@@ -36,11 +36,22 @@ export function observeCycleWork(s,from,to,maxGap=15000,isDone=()=>false){
 }
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const ref=n=>n&&typeof n.path==='string'&&n.path.length>0&&!/[\[\]|\r\n]/.test(n.path)&&typeof n.label==='string';
+// A measured heading session keeps its original reservation in the daily row.
+export function headingTiming(cycles){
+ return cycles?.[0]?.headingTiming;
+}
 export function validateCycles(cycles,gross){
  if(!Array.isArray(cycles))throw Error('Consuntivi dei cicli non validi.');
  let total=0;const keys=new Set();
  for(const c of cycles){
   if(!c||!integer(c.end)||keys.has(c.end)||!integer(c.work)||!Array.isArray(c.tasks)||c.note!==null&&!ref(c.note))throw Error('Consuntivo di ciclo non valido.');
+  if(c.headingTiming!==undefined){
+   const t=c.headingTiming;
+   if(c!==cycles[0]||!t||!['wallMs','suspendedMs','waitingMs','breakMs','budget'].every(k=>Number.isFinite(t[k])&&t[k]>=0)||
+      !Array.isArray(t.segments)||!t.segments.every(segment=>segment&&typeof segment.label==='string'&&
+       [segment.seconds,segment.elapsed,segment.actual].every(n=>Number.isFinite(n)&&n>=0)))
+    throw Error('Tempi della sessione con heading non validi.');
+  }
   keys.add(c.end);total+=c.work;
   const seen=new Set();let sum=0;
   for(const t of c.tasks){

@@ -343,7 +343,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  return preserved;
 }
 
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,dailyAuthority=DAILY_AUTHORITY,sourceAuthority=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,keepHeadingOpen,dailyAuthority=DAILY_AUTHORITY,sourceAuthority=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  // Only a dedicated, side-effect-free edit preflight may defer the gate.
  // Its caller supplies the explicit edit descriptor to commit, which
  // reparses and verifies again before any mutation.
@@ -358,7 +358,7 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
-  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar,dailyAuthority,sourceAuthority,now}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar,dailyAuthority,sourceAuthority,authorityNow:now};
+  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar,dailyAuthority,sourceAuthority,keepHeadingOpen,now}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar,dailyAuthority,sourceAuthority,authorityNow:now};
   if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
   return proposal;
  }

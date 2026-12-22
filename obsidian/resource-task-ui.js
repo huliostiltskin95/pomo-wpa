@@ -1,7 +1,9 @@
 import {routineDraft} from './resource-routine.js';
 import {orderedResourceNodes,moveResourceNode} from './resource-task-order.js';
 import {Modal,Notice} from 'obsidian';
-import {localDateString} from '../core/tempo-core.js';
+import {headingTaskCandidate,planHeadingTasks} from './heading-task-plan.js';
+import {remainingHeadingBudget} from './heading-clock.js';
+import {localDateString,sessionBounds} from '../core/tempo-core.js';
 import {readableDuration} from './area-register.js';
 import {membersOf} from './shared-sessions.js';
 import {taskTarget} from './task-syntax.js';
@@ -92,18 +94,22 @@ export function renderResourcePanel(parent,p,row,id,session,view){
   if(content)return;
   content=details.createDiv({cls:'tempvs-member-list'});
   const day=row.date||binding.date,seen=new Set();
+  const start=session && +sessionBounds(session).start;
+  const preview=headingTaskCandidate(row)&&start>Date.now()
+   ?planHeadingTasks(p,row,binding.path,remainingHeadingBudget(session,start)):null;
+  const allocations=new Map((preview?.segments||[]).map(segment=>[segment.task.path+'\0'+segment.task.index,segment]));
   const toggle=content.createEl('label',{text:'Mostra task non disponibili '}).createEl('input',{attr:{type:'checkbox'}});
   toggle.checked=showUnavailable;toggle.onchange=()=>{showUnavailable=toggle.checked;content.remove();content=null;draw();};
   const saveOrder=order=>memberEdit(p.daily,id,binding.source,update=>update(row.sessionId,draft=>{if(draft.locked||!isResourceSession(draft))throw Error('Sessione non disponibile.');draft.resourceOrder=order;}),()=>allowed(p));
   if(canEdit&&!row.locked&&row.resourceOrder?.length)action(content,'Ripristina ordine originale',()=>saveOrder([]));
   for(const note of row.linkedNotes){
-   const model=p.taskSync.resourceTasks(note,binding.path,day);
+   const model=p.taskSync.resourceTasks(note,binding.path,day,Boolean(note.path.includes('#')));
    const group=content.createDiv();
    group.createEl('strong',{text:model?.title||note.label||note.path});
    if(!model){group.createEl('small',{text:'Risorsa non trovata.'});continue;}
    const suffix=note.path.split('#').slice(1).join('#');if(suffix)group.createEl('small',{text:suffix});
    group.createEl('small',{text:'Stima residua · '+readableDuration(model.remainingSeconds)});
-   if(model.mode==='routine'&&row.linkedNotes.length===1){
+   if(model.mode==='routine'&&row.linkedNotes.length===1&&!suffix){
     const draft=routineDraft(model,row.resourceOrder);
     group.createEl('small',{text:'Routine · acquisizione all’avvio · '+readableDuration(draft.seconds)+' stimate'});
     if(draft.seconds>Math.round(row.minutes*60))group.createEl('small',{text:'Stima superiore alla fascia: estensione automatica se necessaria e compatibile con le sessioni successive.',attr:{role:'alert'}});
@@ -122,10 +128,12 @@ export function renderResourcePanel(parent,p,row,id,session,view){
      const line=host.createDiv(),label=line.createEl('label');
      const check=label.createEl('input',{attr:{type:'checkbox','aria-label':'Completa '+task.title}});
      check.checked=task.done;
-     check.disabled=task.done||task.availability!=='ready'||day!==localDateString()||Boolean(p.breakOverlay?.visible);
+     check.disabled=task.done||!p.taskSync.tasksApi()?.executeToggleTaskDoneCommand||task.availability!=='ready'||day!==localDateString()||Boolean(p.breakOverlay?.visible);
      label.createSpan({text:task.title+(task.done?' · completata':task.availability==='blocked'?' · bloccata':task.availability==='future'?' · futura':task.availability==='unknown'?' · stato non verificato':'')+(task.overdue?' · scaduta':'')});
      if(canEdit&&!row.locked)for(const [delta,label] of [[-1,'↑'],[1,'↓']])if(ordered[index+delta])action(line,label,()=>saveOrder(moveResourceNode(ordered,index,delta,row.resourceOrder)));
-     if(n.seconds!=null)line.createEl('small',{text:readableDuration(n.workUnit?n.seconds:n.remainingSeconds)});
+     const slot=allocations.get(k);
+     if(slot)line.createEl('small',{text:'In sessione '+readableDuration(slot.seconds)+' · residuo stimato '+readableDuration(slot.remainingSeconds)});
+     else if(n.seconds!=null)line.createEl('small',{text:readableDuration(n.workUnit?n.seconds:n.remainingSeconds)});
      check.onchange=async()=>{if(!check.checked)return;check.disabled=true;try{await p.taskSync.completeResource(task,day);}catch(e){check.checked=false;check.disabled=false;new Notice(e.message);}};
      if(n.children.some(visible)){
       const child=line.createEl('details');child.createEl('summary',{text:'Sottotask'});child.open=true;render(n.children,child);
@@ -134,6 +142,7 @@ export function renderResourcePanel(parent,p,row,id,session,view){
    }
    render(model.roots,group);
   }
+  if(allocations.size&&preview.unassignedSeconds>0)content.createEl('small',{text:'Tempo produttivo non assegnato · '+readableDuration(preview.unassignedSeconds)});
  }
  details.ontoggle=()=>{if(!details.isConnected)return;if(details.open)opened.add(key);else opened.delete(key);draw();};draw();
  return true;

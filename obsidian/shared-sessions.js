@@ -1,6 +1,6 @@
 import {encodeResourceOrder,decodeResourceOrder} from './resource-task-order.js';
 import {resourceCredits} from './resource-credits.js';
-import {decodeCycles,encodeCycles,cycleShares,cycleFileCredits,validateCycles} from './cycle-attribution.js';
+import {headingTiming,decodeCycles,encodeCycles,cycleShares,cycleFileCredits,validateCycles} from './cycle-attribution.js';
 // The daily keeps the source links, their order and the explicit seconds.
 // Computed shares are derived from that snapshot, including after a restart.
 import {taskTarget,taskGrossMinutes,taskSlotMinutes} from './task-syntax.js';
@@ -161,7 +161,7 @@ export function distributeParts(row,lengths){
 // unassigned residual, without exceeding it or inventing credited seconds.
 export function recordedShares(row,gross){
  const planned=Math.round(row.minutes*60),members=membersOf(row);
- if(!Number.isSafeInteger(gross)||gross<0||gross>planned)throw Error('Consuntivo non valido.');
+ if(!Number.isSafeInteger(gross)||gross<0||gross>planned&&!headingTiming(row.cycleAttributions))throw Error('Consuntivo non valido.');
  if(row.cycleAttributions!==undefined)return cycleShares(row,gross);
  if(row.continuous||row.actualWorkSeconds!==undefined){
   let residual=row.actualWorkSeconds??gross;

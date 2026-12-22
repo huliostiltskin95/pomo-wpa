@@ -161,6 +161,38 @@ try {
     // UI-CP-N18: task display changes leave the daily, schedule and ledger intact.
     assert.deepEqual(await page.evaluate(()=>resourceSnapshot()),beforeResourceRoundTrip);
     assert.deepEqual(errors,[]);
+    // Exercise the heading controls in the actual Timer view on a narrow e-ink screen.
+    await page.evaluate(()=>{
+      const now=Date.now();
+      window.headingFixture={id:'ui-heading',area:'Studio',linkedNotes:[{path:'Storia#Rivoluzione'}],
+        timerStartedAt:now-600000,timerEndsAt:now+3000000};
+      window.observation={phase:{kind:'work',label:'Concentrazione'},current:{path:'Storia#^a',label:'Lettura',seconds:600},
+        next:[{path:'Storia#^b',label:'Elaborazione',seconds:1200}],elapsed:600,remaining:0,overrun:0,awaiting:true,
+        elapsedSeconds:600,plannedSeconds:3600,forecastEnd:now+3000000,plannedEnd:now+3000000};
+      plugin.active=()=>headingFixture;
+      plugin.headingTimerView=()=>observation;
+      plugin.taskClock=()=>observation.awaiting?'00:00':'+00:01';
+      plugin.headingTimerAction=(action,id)=>{
+        (window.clickedHeadingActions??=[]).push([action,id]);
+        if(action==='continue'){observation.awaiting=false;observation.hold=true;observation.elapsed++;}
+        view.update();
+      };
+      Object.defineProperty(plugin,'eink',{value:true,configurable:true});
+      view.update();
+    });
+    const timer=page.locator('.tempvs-timer');
+    assert.equal(await timer.getAttribute('data-style'),'digits');
+    assert.match(await timer.textContent(),/Storia › Rivoluzione/);
+    assert.match(await timer.textContent(),/Tempo trascorso 10:00/);
+    assert.match(await timer.textContent(),/Elaborazione \(20 min\)/);
+    assert.equal(await timer.getByRole('button',{name:'Completa',exact:true}).isVisible(),false);
+    assert.equal(await timer.getByRole('button',{name:'Task successiva'}).isVisible(),true);
+    await timer.getByRole('button',{name:'Prosegui'}).click();
+    assert.equal(await timer.locator('.tempvs-clock').textContent(),'+00:01');
+    await timer.getByRole('button',{name:'Termina segmento'}).click();
+    assert.deepEqual(await page.evaluate(()=>clickedHeadingActions),[['continue','Storia#^a'],['next','Storia#^a']]);
+    assert.ok(await page.getByRole('button',{name:'Sospendi',exact:true}).isVisible());
+    assert.deepEqual(errors,[]);
     console.log('Pilot bundle: default daily sync, D004 text preview, D005/Q07 task command passed.');
   }else{
   await page.getByRole('button',{name:'+ Nuova sessione',exact:true}).click();

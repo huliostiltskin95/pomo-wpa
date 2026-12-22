@@ -1,3 +1,9 @@
+## TEMPVS 1.3.2-beta.7 — Timer delle task di un heading
+
+In una sessione associata a un heading, il Timer propone le task idonee in sequenza. Ogni task ha un conto alla rovescia. A zero puoi proseguire con il cronometro o passare alla successiva. Puoi sospendere il lavoro o chiudere un segmento in anticipo. Il Timer aggiorna la fine prevista e segnala eventuali sovrapposizioni.
+
+Per il collaudo con BRAT seleziona la versione 1.3.2-beta.7. La guida interna e la sezione “Timer delle task di un heading” nel repository contengono un esempio completo.
+
 ## TEMPVS 1.3.2-beta.6 — Layout e riapertura delle task
 
 - Schede Timer adattate a pannelli stretti e titoli lunghi, con controlli accessibili al tocco.

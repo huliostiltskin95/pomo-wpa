@@ -1,12 +1,21 @@
 // An order override is a presentation preference scoped to a daily session.
 // Unidentified tasks use exact original Markdown, never a mutable line number.
 export function resourceOrderKey(task){
- return JSON.stringify([task.path,task.id?'block:'+task.id:task.tasksId?'tasks:'+task.tasksId:'line:'+task.line]);
+ const tasksId=task.tasksId||task.taskId;
+ return JSON.stringify([task.path,task.id?'block:'+task.id:tasksId?'tasks:'+tasksId:'line:'+task.line]);
 }
 export function orderedResourceNodes(nodes,order=[],routine=false){
  const rank=new Map(order.map((key,i)=>[key,i]));
+ function position(task){
+  const current=rank.get(resourceOrderKey(task));
+  if(current!==undefined||!task.id)return current;
+  // A timer can append a block ID after the daily's manual order was saved.
+  const line=task.line?.replace(/\s+\^[\w-]+\s*$/,'');
+  return rank.get(resourceOrderKey({...task,id:undefined,line}))??
+   rank.get(JSON.stringify([task.path,'line:'+line]));
+ }
  return [...nodes].sort((a,b)=>{
-  const x=rank.get(resourceOrderKey(a.task)),y=rank.get(resourceOrderKey(b.task));
+  const x=position(a.task),y=position(b.task);
   if(x!==undefined||y!==undefined)return (x??Infinity)-(y??Infinity);
   return routine?a.task.index-b.task.index:(a.task.priorityRank??Infinity)-(b.task.priorityRank??Infinity)||a.task.index-b.task.index;
  });

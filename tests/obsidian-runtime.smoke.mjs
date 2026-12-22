@@ -1384,3 +1384,52 @@ test('ordinary resource edits refresh the Timer after reindexing',async()=>{
  assert.equal(refreshed,true);
  await p.onunload();
 });
+
+test('heading timer runtime resumes a suspended overrun past the original end and writes one measured daily record',
+ {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+ const {PluginClass,context,notices}=mockPlugin(false);
+ const start=+new Date('2099-12-29T09:00:00');
+ let now=start-10000;
+ context.Date=class extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ let plugin=new PluginClass();
+ const vault=plugin.app.vault;
+ const content='# Capitolo\n- [ ] Lettura ⌚️1m ^let\n- [ ] Sintesi ⌚️1m ^sin';
+ const note=await vault.create('Storia.md',content);
+ const daily=await vault.create('2099-12-29.md','~~~TEMPVS\n@Studio = 1h\n+09:00 2m! (2m) [[Storia#Capitolo]]\n+09:02 5m\n~~~');
+ const cache={getFileCache:()=>({headings:[{heading:'Capitolo',level:1,position:{start:{line:0}}}],listItems:[]}),
+  getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ async function load(){
+  plugin.app.metadataCache=cache;
+  await plugin.onload();await plugin.daily.initialize();
+ }
+ await load();
+ try{
+  now=start;plugin.record();await plugin.headingWrite;
+  assert.equal(plugin.active()?.headingTimer?.current.path,'Storia.md#^let',notices.join(' | '));
+  for(let second=1;second<=60;second++){now+=1000;plugin.record(false);}
+  assert.equal(plugin.headingTimerView(plugin.active()).awaiting,true);
+  await plugin.headingTimerAction('continue','Storia.md#^let');
+  now+=7000;plugin.record(false);
+  await plugin.togglePause();
+  await plugin.onunload();
+  now+=75000;
+  plugin=new PluginClass();await load();
+  const restored=plugin.active();
+  assert.ok(restored?.paused);
+  assert.equal(restored.headingTimer.current.path,'Storia.md#^let');
+  await plugin.togglePause();
+  assert.equal(plugin.active().actualSeconds,67);
+  await plugin.headingTimerAction('next','Storia.md#^let');
+  assert.equal(plugin.active().headingTimer.current.path,'Storia.md#^sin');
+  assert.equal(plugin.active().headingTimer.current.seconds,60);
+  now+=9000;plugin.record(false);
+  await plugin.finish();
+  assert.match(daily.text,/done=76s/);
+  assert.match(daily.text,/\+09:02 5m/);
+  assert.equal(note.text,content);
+  const completed=plugin.state.history.filter(r=>r.actualWorkSeconds!==undefined);
+  assert.equal(completed.length,1);
+  assert.equal(completed[0].actualWorkSeconds,76);
+  assert.equal(completed[0].cycleAttributions[0].headingTiming.suspendedMs,75000);
+ }finally{await plugin.onunload();}
+});
