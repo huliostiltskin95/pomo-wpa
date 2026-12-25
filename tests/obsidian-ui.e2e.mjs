@@ -183,8 +183,18 @@ try {
     assert.match(await panel.textContent(),/Stima residua/);
     assert.doesNotMatch(await page.evaluate(()=>resourceDaily.text),/tempvs-tasks:|#\^/);
     // UI-CP-N17: external completion and reopening refresh the visible card.
-    await page.evaluate(()=>{window.resourceSnapshot=()=>({daily:resourceDaily.text,history:JSON.stringify(plugin.state.history),
-      sessions:JSON.stringify(plugin.state.sessions.map(({id,start,end,minutes,continuous,breakEnabled,actualSeconds})=>({id,start,end,minutes,continuous,breakEnabled,actualSeconds})))});});
+    await page.evaluate(()=>{
+      // Reindexing can swap days. Preserve order within each day and every credit.
+      const byDay=(a,b)=>a.date.localeCompare(b.date);
+      window.resourceSnapshot=()=>({
+        daily:resourceDaily.text,
+        history:JSON.stringify([...plugin.state.history].sort(byDay)),
+        sessions:JSON.stringify([...plugin.state.sessions].sort(byDay).map(
+          ({id,start,end,minutes,continuous,breakEnabled,actualSeconds})=>
+            ({id,start,end,minutes,continuous,breakEnabled,actualSeconds})
+        ))
+      });
+    });
     const beforeResourceRoundTrip=await page.evaluate(()=>resourceSnapshot());
     await page.evaluate(async()=>{
       plugin.app.plugins.plugins['obsidian-tasks-plugin'].apiV1.queryTasks=query=>{
