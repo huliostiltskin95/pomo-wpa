@@ -1,3 +1,35 @@
+## TEMPVS 1.3.2-beta.8 — Routine native
+
+- Inserisci un blocco `tempvs-routine` sotto un titolo e collega il titolo nella daily. La durata deriva dalla somma delle attività.
+- Il timer registra scadenza, completamento anticipato e interruzione. Alla ripresa sposta solo gli impegni sovrapposti.
+- Il supporto alle task individuali è stato rimosso. Per le stime dei file usa il blocco `tempvs`. Conserva una copia del vault prima della prova e verifica le vecchie pianificazioni in un vault separato.
+- Versione di collaudo. Il formato delle routine richiede la stessa versione su tutti i dispositivi.
+
+## 1.3.2-beta.7
+
+- Timer individuali per le task di un heading, sospensione manuale, sforamento esplicito e consuntivo nella daily.
+
+## TEMPVS 1.3.2-beta.6 — Layout Timer e riapertura task
+
+Schede leggibili a larghezze ridotte, test di riapertura e conservazione dei consuntivi.
+
+## TEMPVS 1.3.2-beta.5 — Aggiornamento task nel Timer
+
+Aggiorna il riepilogo dopo modifiche alle risorse e aggiornamenti della cache Obsidian.
+
+## TEMPVS 1.3.2-beta.4 — Riepilogo delle sessioni nel Timer
+
+Descrizioni, risorse navigabili e task visibili nelle schede e nei gruppi chiusi. Restano i limiti funzionali della beta.3.
+
+## TEMPVS 1.3.2-beta.1 — Agenda per task e ricorrenze
+
+- Nel pannello giornaliero le task aperte sostituiscono la riga generica della sessione: orari individuali nell’ordine delle quote già assegnate, con le pause rispettate nelle sequenze di lavoro. I controlli della sessione rimangono accessibili.
+- Completamento manuale tramite checkbox e API ufficiale di Obsidian Tasks. La ricorrenza successiva conserva stima e regola di ripetizione, ma non eredita il riferimento TEMPVS, i suoi orari o il suo marcatore di pianificazione. La daily e il consuntivo rimangono invariati.
+- Quando non restano task aperte, riappare la sessione ordinaria. Nessun arresto del timer o completamento implicito. Nessuna nuova grammatica o migrazione.
+- Richiede Obsidian Tasks attivo e compatibile con apiV1.executeToggleTaskDoneCommand; una transizione di stato non riconosciuta viene rifiutata senza salvare. I riferimenti storici rimangono consultabili nel dettaglio.
+
+**Prerelease BRAT per il collaudo personale.** La stabile 1.3.1 resta invariata. Provare una sessione singola, più task in una sessione, una ricorrenza e la riapertura del vault; controllare che le ore e i consuntivi non cambino. Backup consigliato.
+
 ## TEMPVS 1.3.1 — Sessioni daily senza pause
 
 - Suffisso `!` dopo la durata canonica: `+10:55 15m!`, `+08:00 1h! (1h)`, `+08:00 2h!`. Disattiva le pause automatiche senza cambiare durata lorda, orario o suddivisione.

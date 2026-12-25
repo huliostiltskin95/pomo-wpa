@@ -4,7 +4,7 @@ const read=path=>JSON.parse(readFileSync(path,"utf8"));
 const root=read("manifest.json"), plugin=read("obsidian/manifest.json"), dist=read("obsidian/dist/manifest.json");
 assert.deepEqual(root,plugin);assert.deepEqual(dist,plugin);
 assert.equal(root.id,"tempo-pomodoro");assert.equal(root.isDesktopOnly,false);
-assert.match(root.version,/^\d+\.\d+\.\d+$/);
+assert.match(root.version,/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/);
 assert.equal(read("versions.json")[root.version],root.minAppVersion);
 assert.equal(read("package.json").version,root.version);
 assert.equal(read("obsidian/package.json").version,root.version);

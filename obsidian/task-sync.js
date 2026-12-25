@@ -1,5 +1,9 @@
+import {queryResourceTaskState,markdownResourceTaskState} from './resource-task-state.js';
+import {headingTiming} from './cycle-attribution.js';
+import {resourceTaskModel} from './resource-task-model.js';
 import {PILOT_PROFILE} from './pilot-profile.js';
-import {membersOf,splitCredit,fileCredits,recordedShares} from './shared-sessions.js';
+import {completedOccurrence} from './task-agenda.js';
+import {membersOf,splitCredit,fileCredits,recordedShares,reservationShares,individualTaskShares} from './shared-sessions.js';
 // @ts-check
 import {Notice} from 'obsidian';
 import {localDateString,formatTime,sessionBounds} from '../core/tempo-core.js';
@@ -17,6 +21,41 @@ export class TaskSync {
   this.plugin=plugin;this.candidateTaskGrammar=PILOT_PROFILE;this.files=new Map();this.timers=new Map();this.errors=new Map();this.ledgerAreas=new Map();this.chain=Promise.resolve();
  }
  get daily(){return this.plugin.daily;}
+ // No writes or scheduling: resolve the permanent file/heading association.
+ resourceTasks(note,source='',day,allowMarkdown=false){
+  const [raw,...parts]=String(note?.path||'').split('#');
+  if(!raw||parts[0]?.startsWith('^'))return null;
+  const app=this.plugin.app;
+  const file=app.vault.getAbstractFileByPath(raw)||app.vault.getAbstractFileByPath(raw.replace(/(?:\.md)?$/i,'.md'))||app.metadataCache?.getFirstLinkpathDest?.(raw,source);
+  if(!file||file.extension!=='md')return null;
+  const cache=app.metadataCache?.getFileCache?.(file);
+  const indexed=this.files.get(file.path)||[];
+  const installed=this.plugin.app.plugins;
+  const hasTasks=['obsidian-tasks-plugin','obsidian-tasks'].some(id=>installed?.getPlugin?.(id)||installed?.plugins?.[id]);
+  const state=!day?{tasks:indexed,issues:[]}:allowMarkdown&&!hasTasks?
+   markdownResourceTaskState(this.files,indexed,day):queryResourceTaskState(this.tasksApi(),file.path,day,indexed);
+  const model=resourceTaskModel(state.tasks,cache?.headings||[],cache?.listItems||[],parts.length?parts.join('#'):undefined);
+  return {path:file.path,title:String(cache?.frontmatter?.title||file.basename||note.label||file.path),...model,issues:[...model.issues,...state.issues]};
+ }
+ tasksApi(){return this.plugin.app.plugins?.getPlugin?.('obsidian-tasks-plugin')?.apiV1||
+  this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1||this.plugin.app.plugins?.getPlugin?.('obsidian-tasks')?.apiV1||this.plugin.app.plugins?.plugins?.['obsidian-tasks']?.apiV1;}
+ async completeResource(task,day){
+  return this.enqueue(async()=>{
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   const current=await this.refreshTask(task),api=this.tasksApi();
+   if(current.task.line!==task.line)throw Error('La task è cambiata. Riapri la sessione.');
+   const state=queryResourceTaskState(api,current.file.path,day,[current.task]).tasks[0];
+   if(state?.availability!=='ready'||typeof api?.executeToggleTaskDoneCommand!=='function')
+    throw Error('Obsidian Tasks non conferma che la task sia eseguibile.');
+   const output=api.executeToggleTaskDoneCommand(current.task.line,current.file.path);
+   const replacement=completedOccurrence(current.task,output,this.candidateTaskGrammar,true);
+   const lines=current.text.split(/\r?\n/);lines.splice(current.task.index,1,...replacement);
+   const after=lines.join(current.text.includes('\r\n')?'\r\n':'\n');
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   await this.daily.replaceAllocationText(current.file,current.text,after);
+   this.index(current.file.path,after);this.daily.refresh(current.file.path);this.plugin.refresh?.(true);
+  });
+ }
  index(path,text){
   const tasks=fileTasks(text,true,{candidate:this.candidateTaskGrammar}).map(t=>({...t,path}));
   if(tasks.length){
@@ -63,8 +102,29 @@ export class TaskSync {
   if(!updated||'error' in updated)throw Error('Parametro non valido dopo la modifica.');
   return updated;
  }
+ async complete(task){
+  return this.enqueue(async()=>{
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   const current=await this.refreshTask(task);
+   if(current.task.line!==task.line||current.task.done)throw Error('La task è cambiata. Riapri la sessione.');
+   const api=this.plugin.app.plugins?.getPlugin?.('obsidian-tasks-plugin')?.apiV1||
+    this.plugin.app.plugins?.plugins?.['obsidian-tasks-plugin']?.apiV1;
+   if(typeof api?.executeToggleTaskDoneCommand!=='function')throw Error('Attiva o aggiorna Obsidian Tasks per completare la task da TEMPVS.');
+   this.plugin.record?.(false);
+   const output=api.executeToggleTaskDoneCommand(current.task.line,current.file.path);
+   const replacement=completedOccurrence(current.task,output,this.candidateTaskGrammar);
+   const lines=current.text.split(/\r?\n/);
+   lines.splice(current.task.index,1,...replacement);
+   const after=lines.join(current.text.includes('\r\n')?'\r\n':'\n');
+   if(this.plugin.breakOverlay?.visible)throw Error('Durante la pausa immersiva non puoi completare task.');
+   await this.daily.replaceAllocationText(current.file,current.text,after);
+   this.index(current.file.path,after);
+   this.plugin.taskCompletionChanged?.();this.daily.refresh(current.file.path);
+  });
+ }
  async identify(task){
   const current=(await this.refreshTask(task)).task;
+  if(current.line!==task.line)throw Error('La task è cambiata prima dell’associazione.');
   if(current.done&&!task.actionable)throw Error('La task è già completata.');
   return current.id?current:this.edit(current,line=>markTask(line,makeId()));
  }
@@ -90,7 +150,7 @@ export class TaskSync {
   const seen=new Set(),now=Date.now();
   const add=(row,source,gross)=>{
    if(!path){seconds+=gross;return;}
-   for(const c of fileCredits(row,Math.round(gross))){
+   for(const c of fileCredits(row,Math.round(gross),raw=>this.daily.resolveCreditPath(raw,source))){
     const raw=c.path?.split('#')[0];
     if(raw&&(raw===path||this.daily.resolveCreditPath(raw,source)===path))seconds+=c.seconds;
    }
@@ -103,8 +163,8 @@ export class TaskSync {
    seen.add(r.sessionId);
    if(area&&area!==r.area||day&&day!==r.registerDay)continue;
    const s=byId.get(r.sessionId);
-   if(r.continuous||r.actualWorkSeconds!==undefined||r.cycleAttributions!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
-   else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.minutes*60);
+   if(r.resourceSequence||s?.headingTimer||r.continuous||r.actualWorkSeconds!==undefined||r.cycleAttributions!==undefined){if(r.completed)add(r,source,r.completedSeconds??Math.round(r.minutes*60));}
+   else if(!r.planned||s&&(s.finished||+sessionBounds(s).end<=now))add(r,source,r.completedSeconds??Math.round(r.minutes*60));
   }
   for(const s of sessions){
    const source=this.daily.bindings[s.noteBlockId]?.path;
@@ -125,7 +185,7 @@ export class TaskSync {
     const binding=this.daily.bindings[id];if(!binding||isRegister(binding.source,this.plugin.config.areas))continue;
     records.push(...legacyRecords(binding,this.plugin.config.areas,this.lastState.sessions.filter(s=>s.noteBlockId===id)));
    }
-   for(const r of records)for(const m of (r.completed?recordedShares(r,r.completedSeconds??Math.round(r.minutes*60)):splitCredit(Math.round(r.minutes*60),membersOf(r))).shares){
+   for(const r of records)for(const m of individualTaskShares(r,r.completed?(r.completedSeconds??Math.round(r.minutes*60)):Math.round(r.minutes*60))){
     const ref=this.resolve(m,this.daily.bindings[r.registerBlock]?.path);if(!ref||!r.registerBlock)continue;
     const key=ref.path+'#'+ref.id;
     if(!this.byTask.has(key))this.byTask.set(key,[]);
@@ -144,8 +204,9 @@ export class TaskSync {
   for(const task of tasks){
    try{
     if('error' in task)throw Error(task.error);
+    if(task.done)continue;
     if(task.id)await this.daily.syncMemberEstimate?.(task);
-    if(task.done||task.unestimated)continue;
+    if(task.unestimated)continue;
     if(task.token===task.signature){await this.reflect(task);continue;}
     if(task.times.length||task.day&&task.signature?.includes(','))await this.apply(task);
     else if(task.day){
@@ -156,7 +217,7 @@ export class TaskSync {
    }catch(e){issue=e.message;}
   }
   if(issue)this.notify(path,issue);else this.errors.delete(path);
-  this.daily.refresh(path);
+  this.daily.refresh(path);this.plugin.refresh?.(true);
  }
  // The task-specific transform is the only route that appends ordinary
  // task links; writeAllocations keeps its generic area-only guard.
@@ -252,7 +313,9 @@ export class TaskSync {
  }
  async reflect(task){
   const {rows}=this.stats(task);
-  const list=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
+  const scheduled=rows.filter(r=>!headingTiming(r.cycleAttributions));
+  if(rows.length&&!scheduled.length)return;
+  const list=scheduled.sort((a,b)=>a.date.localeCompare(b.date)||(a.start||'').localeCompare(b.start||''));
   const full=list.length===task.count&&list.every((r,i)=>r.start&&r.start.length===5&&(r.grossMinutes??r.minutes)===taskSlotMinutes(task,i)&&r.registerDay===list[0].registerDay);
   let clocks=[];
   if(full){

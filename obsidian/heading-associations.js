@@ -91,12 +91,18 @@ export async function materializeHeadings(daily,plan,context,warn){
    warn?.('Riga '+(r.sourceRow+1)+': associazione automatica delle task dell’heading omessa per preservare il marker di assegnazione storico.');
    continue;
   }
+  // During the resource-first transition only an unambiguous single routine may use the old sequence materializer.
+  if(r.linkedNotes.length!==1)continue;
   const found=[],seen=new Set();
   for(const note of r.linkedNotes){
    const ref=headingRef(note);if(!ref)continue;
    const file=p.app.metadataCache?.getFirstLinkpathDest?.(ref.path,context.file.path)||p.app.vault.getAbstractFileByPath(ref.path)||p.app.vault.getAbstractFileByPath(ref.path+'.md');
    if(!file||!docs.has(file.path))throw Error('Nota del riferimento non trovata: '+ref.path);
-   let tasks=headingTasks(docs.get(file.path),ref.heading,{candidate:sync.candidateTaskGrammar===true}).map(t=>({...t,path:file.path}));
+   const source=docs.get(file.path),range=headingRange(source,ref.heading);
+   const scoped=fileTasks(source,false,{candidate:sync.candidateTaskGrammar===true}).filter(t=>t.index>=range.from&&t.index<range.to);
+   // Do not turn ordinary/mixed resources into task quotas, even if ordinary tasks are done.
+   if(!scoped.length||scoped.some(t=>t.error||t.noBreak!==true))continue;
+   let tasks=scoped.map(t=>({...t,path:file.path}));
    if(native!==null)tasks=semanticTasks(native,lineMap,tasks).tasks;
    for(const t of tasks){
     const key=t.path+'#'+(t.id||t.index);

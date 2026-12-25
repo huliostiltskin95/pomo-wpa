@@ -52,8 +52,10 @@ try {
           const f={path,basename:path.split('/').at(-1).slice(0,-3),extension:'md',text}; files.set(path,f); return f;}};
       await plugin.onload();const view=plugin.factory({});leaves.push({view});await view.onOpen();window.plugin=plugin;window.view=view;};
   });
-  await page.addScriptTag({content:readFileSync('obsidian/dist/main.js','utf8')});
   const pilot=process.env.TEMPVS_PILOT_TEST==='1';
+  const legacy=process.env.TEMPVS_LEGACY_UI==='1';
+  const code=legacy?await (await import('./historical-build.mjs')).historicalCode(pilot):readFileSync('obsidian/dist/main.js','utf8');
+  await page.addScriptTag({content:code});
   await page.evaluate(value=>{window.tempvsPilotTest=value;},pilot);
   await page.evaluate(()=>window.mount());
   await page.evaluate(()=>{
@@ -63,11 +65,56 @@ try {
     const create=vault.create;
     vault.create=async(path,text)=>{const file=await create(path,text);files.set(path,file);return file;};
     vault.getMarkdownFiles=()=>[...files.values()];
-    plugin.app.metadataCache={getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
+    plugin.app.metadataCache={getFileCache:()=>({headings:[],listItems:[]}),getFirstLinkpathDest:target=>vault.getAbstractFileByPath(target.replace(/\.md$/,'')+'.md')};
     plugin.app.workspace.openLinkText=async(...args)=>{window.openedResource=args;};
   });
 
-  if(pilot){
+  if(process.env.TEMPVS_ROUTINE_TEST==='1'){
+    await page.evaluate(async()=>{
+      const RealDate=Date;
+      let time=+new RealDate('2099-11-06T08:59:59');
+      window.Date=class extends RealDate{
+        constructor(...args){super(...(args.length?args:[time]));}
+        static now(){return time;}
+      };
+      plugin.app.internalPlugins={getPluginById:()=>({instance:{options:{folder:'Daily'}}})};
+      const vault=plugin.app.vault;
+      await vault.create('Studio.md','## Prova\n~~~tempvs-routine\n2m Lettura\n1m Elaborazione\n3m Ripasso a voce\n~~~\n- [ ] Checkbox');
+      const file=await vault.create('Daily/2099-11-06.md','~~~TEMPVS\n@Studio = 1h\n+09:00 [[Studio#Prova]]\n+09:06 10m! (10m)\n~~~');
+      window.dailyNote=file;
+      window.tickRoutine=async ms=>{
+        time+=ms;
+        plugin.record();
+        await plugin.routines.pending;
+        plugin.refresh(true);
+      };
+      await plugin.daily.syncFile(file.path,{force:true});
+      view.selectDay('2099-11-06');
+      await window.tickRoutine(1000);
+    });
+    const sequence=page.locator('.tempvs-task-sequence');
+    await sequence.getByText('Lettura',{exact:true}).waitFor({timeout:3000});
+    await page.evaluate(()=>tickRoutine(40000));
+    assert.equal(await page.locator('.tempvs-clock').first().textContent(),'01:20');
+    await page.locator('.tempvs-pause-button').first().click();
+    await page.evaluate(async()=>{await plugin.routines.pending;await tickRoutine(180000);});
+    assert.equal(await page.locator('.tempvs-clock').first().textContent(),'01:20');
+    await page.locator('.tempvs-pause-button').first().click();
+    await page.evaluate(async()=>{await plugin.routines.pending;await tickRoutine(5000);});
+    await sequence.getByRole('button',{name:'Completa',exact:true}).click();
+    await sequence.getByText('Elaborazione',{exact:true}).waitFor({timeout:3000});
+    await page.evaluate(()=>tickRoutine(3000));
+    await sequence.getByRole('button',{name:'Avanti',exact:true}).click();
+    await sequence.getByText('Ripasso a voce',{exact:true}).waitFor({timeout:3000});
+    await page.evaluate(()=>tickRoutine(180000));
+    const result=await page.evaluate(()=>({time:dailyNote.text,alerts:window.notices,steps:plugin.state.history.find(r=>r.nativeRoutine).nativeRoutine.results}));
+    assert.deepEqual(result.steps.map(r=>r.ms),[45000,3000,180000]);
+    assert.match(result.time,/done=228s/);
+    assert.match(result.time,/\+09:09 10m!/);
+    assert.deepEqual(errors,[]);
+    console.log('Routine DOM and protected daily writes passed',result.alerts);
+
+  }else if(pilot&&legacy){
     await page.evaluate(async()=>{
       if(plugin.taskSync.candidateTaskGrammar!==true)throw Error('Pilot task reader inactive');
       const vault=plugin.app.vault;
@@ -87,7 +134,7 @@ try {
     assert.match(await modal.locator('summary').textContent(),/2 sessioni/);
     await modal.getByRole('button',{name:'Chiudi anteprima'}).click();
     await page.evaluate(async()=>{
-      window.pilotNote=await plugin.app.vault.create('PilotTask.md','- [ ] Routine ⌚️40m! @Studio ^pilot-task');
+      window.pilotNote=await plugin.app.vault.create('PilotTask.md','- [ ] Routine ⌚️40m! @Studio 🔁 every day ^pilot-task');
       await plugin.commands['plan-task-at-cursor'].editorCallback({getValue:()=>pilotNote.text,getCursor:()=>({line:0,ch:0})},{file:pilotNote});
     });
     await page.getByLabel('Giorno',{exact:true}).fill('2099-11-06');
@@ -97,6 +144,101 @@ try {
     await page.waitForFunction(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').length===4);
     assert.deepEqual(await page.evaluate(()=>plugin.state.history.filter(r=>r.registerDay==='2099-11-06').map(r=>r.minutes)),[30,30,30,10]);
     assert.ok(await page.evaluate(()=>pilotNote.text.startsWith('- [ ]')&&plugin.taskSync.candidateTaskGrammar));
+    await page.evaluate(()=>{
+      plugin.taskSync.index(pilotNote.path,pilotNote.text);
+      view.selectDay('2099-11-06');plugin.refresh(true);
+      plugin.app.plugins={plugins:{'obsidian-tasks-plugin':{apiV1:{
+        executeToggleTaskDoneCommand:(line,path)=>{
+          if(path!==pilotNote.path)throw Error('wrong task file');
+          return line.replace(/\s+\^pilot-task$/,'')+'\n'+line.replace('[ ]','[x]');
+        }
+      }}}};
+    });
+    const taskRows=page.locator('.tempvs-agenda-task');
+    await taskRows.first().waitFor();
+    assert.equal(await taskRows.count(),2);
+    const beforeTaskDone=await page.evaluate(()=>({daily:pilotDaily.text,history:JSON.stringify(plugin.state.history)}));
+    await taskRows.first().getByRole('checkbox').click();
+    await page.waitForFunction(()=>document.querySelectorAll('.tempvs-agenda-task').length===0&&pilotNote.text.includes('[x]'));
+    assert.equal(await page.evaluate(()=>pilotNote.text.split('\n').filter(l=>l.includes('[ ]')).length),1);
+    assert.doesNotMatch(await page.evaluate(()=>pilotNote.text.split('\n').find(l=>l.includes('[ ]'))),/tempvs:|\+\d\d:\d\d|\^pilot-task/);
+    assert.deepEqual(await page.evaluate(()=>({daily:pilotDaily.text,history:JSON.stringify(plugin.state.history)})),beforeTaskDone);
+    assert.deepEqual(errors,[]);
+    await page.evaluate(async()=>{
+      const v=plugin.app.vault;
+      window.resourceNote=await v.create('Risorsa.md','- [ ] Lettura ⌚️30m\n- [ ] Plain');
+      plugin.taskSync.index(resourceNote.path,resourceNote.text);
+      plugin.app.plugins.plugins['obsidian-tasks-plugin'].apiV1.queryTasks=query=>{
+        const entry={path:resourceNote.path,lineNumber:0,originalMarkdown:resourceNote.text.split('\n')[0],status:{type:'TODO'},id:'',dependsOn:[]};
+        return query.endsWith('sort by priority')||query.endsWith('not done')?[entry]:[];
+      };
+      window.resourceDaily=await v.create('2099-11-07.md','~~~TEMPVS\n@Studio = 1h\n+18:00 30m [[Risorsa]]\n~~~');
+      await plugin.daily.syncFile(resourceDaily.path);view.selectDay('2099-11-07');plugin.refresh(true);
+    });
+    const panel=page.locator('.tempvs-resource-task-panel');
+    await panel.waitFor();await panel.locator('summary').first().click();
+    await panel.getByText('Lettura',{exact:true}).waitFor();
+    assert.equal(await panel.getByText('Plain',{exact:true}).count(),0);
+    assert.equal(await page.locator('.tempvs-agenda-task').count(),0);
+    assert.match(await panel.textContent(),/Stima residua/);
+    assert.doesNotMatch(await page.evaluate(()=>resourceDaily.text),/tempvs-tasks:|#\^/);
+    // UI-CP-N17: external completion and reopening refresh the visible card.
+    await page.evaluate(()=>{window.resourceSnapshot=()=>({daily:resourceDaily.text,history:JSON.stringify(plugin.state.history),
+      sessions:JSON.stringify(plugin.state.sessions.map(({id,start,end,minutes,continuous,breakEnabled,actualSeconds})=>({id,start,end,minutes,continuous,breakEnabled,actualSeconds})))});});
+    const beforeResourceRoundTrip=await page.evaluate(()=>resourceSnapshot());
+    await page.evaluate(async()=>{
+      plugin.app.plugins.plugins['obsidian-tasks-plugin'].apiV1.queryTasks=query=>{
+        const line=resourceNote.text.split('\n')[0],done=line.includes('[x]');
+        const entry={path:resourceNote.path,lineNumber:0,originalMarkdown:line,status:{type:done?'DONE':'TODO'},id:'',dependsOn:[]};
+        return query.endsWith('sort by priority')||query.endsWith('not done')&&!done?[entry]:[];
+      };
+      resourceNote.text=resourceNote.text.replace('[ ]','[x]');
+      await plugin.daily.syncFile(resourceNote.path);
+    });
+    const summary=page.locator('.tempvs-timer-task-summary');
+    await summary.getByText(/Lettura.*completata/).waitFor();
+    await page.evaluate(async()=>{
+      resourceNote.text=resourceNote.text.replace('[x]','[ ]').replace('Lettura','Lettura '+('titolo molto lungo '.repeat(18)).trim());
+      await plugin.daily.syncFile(resourceNote.path);
+    });
+    await summary.getByText(/Lettura.*titolo molto lungo/).waitFor();
+    assert.doesNotMatch(await summary.textContent(),/completata/);
+    await page.setViewportSize({width:320,height:750});
+    assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Long task title must wrap');
+    // UI-CP-N18: task display changes leave the daily, schedule and ledger intact.
+    assert.deepEqual(await page.evaluate(()=>resourceSnapshot()),beforeResourceRoundTrip);
+    assert.deepEqual(errors,[]);
+    // Exercise the heading controls in the actual Timer view on a narrow e-ink screen.
+    await page.evaluate(()=>{
+      const now=Date.now();
+      window.headingFixture={id:'ui-heading',area:'Studio',linkedNotes:[{path:'Storia#Rivoluzione'}],
+        timerStartedAt:now-600000,timerEndsAt:now+3000000};
+      window.observation={phase:{kind:'work',label:'Concentrazione'},current:{path:'Storia#^a',label:'Lettura',seconds:600},
+        next:[{path:'Storia#^b',label:'Elaborazione',seconds:1200}],elapsed:600,remaining:0,overrun:0,awaiting:true,
+        elapsedSeconds:600,plannedSeconds:3600,forecastEnd:now+3000000,plannedEnd:now+3000000};
+      plugin.active=()=>headingFixture;
+      plugin.headingTimerView=()=>observation;
+      plugin.taskClock=()=>observation.awaiting?'00:00':'+00:01';
+      plugin.headingTimerAction=(action,id)=>{
+        (window.clickedHeadingActions??=[]).push([action,id]);
+        if(action==='continue'){observation.awaiting=false;observation.hold=true;observation.elapsed++;}
+        view.update();
+      };
+      Object.defineProperty(plugin,'eink',{value:true,configurable:true});
+      view.update();
+    });
+    const timer=page.locator('.tempvs-timer');
+    assert.equal(await timer.getAttribute('data-style'),'digits');
+    assert.match(await timer.textContent(),/Storia › Rivoluzione/);
+    assert.match(await timer.textContent(),/Tempo trascorso 10:00/);
+    assert.match(await timer.textContent(),/Elaborazione \(20 min\)/);
+    assert.equal(await timer.getByRole('button',{name:'Completa',exact:true}).isVisible(),false);
+    assert.equal(await timer.getByRole('button',{name:'Avanti'}).isVisible(),true);
+    await timer.getByRole('button',{name:'Prosegui'}).click();
+    assert.equal(await timer.locator('.tempvs-clock').textContent(),'+00:01');
+    await timer.getByRole('button',{name:'Avanti'}).click();
+    assert.deepEqual(await page.evaluate(()=>clickedHeadingActions),[['continue','Storia#^a'],['next','Storia#^a']]);
+    assert.ok(await page.getByRole('button',{name:'Sospendi',exact:true}).isVisible());
     assert.deepEqual(errors,[]);
     console.log('Pilot bundle: default daily sync, D004 text preview, D005/Q07 task command passed.');
   }else{
@@ -218,6 +360,15 @@ try {
   await page.locator('.tempvs-parser-guide').getByText('Sessione conclusa',{exact:true}).click();
   assert.match(await page.locator('.tempvs-parser-guide details[open]').textContent(),/done/);
   const guide=page.locator('.tempvs-parser-guide');
+  if(!legacy){
+    await guide.getByRole('heading',{name:'File e routine native',exact:true}).waitFor({timeout:3000});
+    assert.match(await guide.textContent(),/tempvs-routine/);
+    assert.match(await guide.textContent(),/Studio#Lettura/);
+    assert.match(await guide.textContent(),/Avanti interrompe, Completa chiude in anticipo/);
+    assert.doesNotMatch(code,/obsidian-tasks-plugin|plan-task-at-cursor/);
+    assert.equal(await page.evaluate(()=>Boolean(plugin.taskSync||plugin.commands['plan-task-at-cursor'])),false);
+    console.log('Native guide, daily and timer without individual task commands passed.');
+  }else{
   for(const heading of ['Daily · sintassi ordinaria','Task Markdown · sintassi ordinaria','Grammatica candidata · non ancora attivata','Precisione · aggiornamento coordinato necessario'])assert.equal(await guide.getByRole('heading',{name:heading,exact:true}).count(),1);
   await guide.getByText('Riferimenti · lettura ordinaria',{exact:true}).click();
   assert.match(await guide.locator('details[open]').filter({hasText:'Riferimenti · lettura ordinaria'}).textContent(),/una sola sessione/);
@@ -228,7 +379,7 @@ try {
   console.log('Parser guide: ordinary, candidate and coordinated examples remain distinct.');
 
   // Exercise the command registered by the real plugin bundle, without a second bundle.
-  assert.ok(readFileSync('obsidian/dist/main.js','utf8').includes('Programma nella daily'));
+  assert.ok(code.includes('Programma nella daily'));
   await page.evaluate(async()=>{
     const RealDate=Date;window.fixtureClock=+new RealDate('2099-11-05T14:00:00');
     window.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[window.fixtureClock]));}static now(){return window.fixtureClock;}};
@@ -305,6 +456,7 @@ try {
   assert.ok(await page.evaluate(()=>explicitNote.text===oldSnapshot.note&&oldDaily.text===oldSnapshot.daily&&JSON.stringify(plugin.state.history)===oldSnapshot.history));
   console.log('Q10 contextual command: explicit task, immersive visibility guard and historical source rejection without writes passed.');
 
+  }
   assert.deepEqual(errors,[]);
   console.log('Obsidian 1.1 actual bundle UI: timer, controls, daily, retrospective links, independent ledger, guide and responsive layout passed.');
   }

@@ -1,6 +1,34 @@
 # TEMPVS — Plugin per Obsidian
 
-TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e task nelle note quotidiane di Obsidian. La PWA separata non è più sviluppata; non utilizzare le vecchie istruzioni Dropbox o GitHub Pages. I dati del vault e le release esistenti non vengono cancellati.
+TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e routine nelle note quotidiane di Obsidian. La PWA separata non è più sviluppata; non utilizzare le vecchie istruzioni Dropbox o GitHub Pages. I dati del vault e le release esistenti non vengono cancellati.
+
+## 1.3.2-beta.8 · Routine native
+
+Nella nota Studio.md inserisci il blocco direttamente sotto il titolo.
+
+````markdown
+## Lettura
+```tempvs-routine
+2m Leggi
+1m Elabora
+3m Ripeti a voce
+```
+````
+
+Nella nota giornaliera usa il blocco seguente.
+
+```tempvs
+@Studio = 1h
++09:00 [[Studio#Lettura]]
+```
+
+La sequenza dura sei minuti. Senza orario la voce resta da programmare. Un link alla sezione madre lascia la sessione libera. Per una stima del file usa il suo blocco `tempvs`. Le task individuali Markdown escono dal flusso di pianificazione a partire dalla beta.8.
+
+Alla scadenza parte l’attività successiva. **Completa** registra la conclusione anticipata e **Avanti** l’interruzione. Una pausa posticipa gli impegni sovrapposti fino al primo spazio sufficiente. Il tempo guadagnato rimane libero. Dopo una modifica alla routine controlla l’avviso e correggi gli orari nella daily.
+
+Per il collaudo copia main.js, manifest.json e styles.css nella cartella del plugin tempo-pomodoro di un vault di prova con Obsidian chiuso.
+
+## Documentazione delle versioni precedenti
 
 ## Installazione
 
@@ -49,3 +77,5 @@ La daily determina il tempo lordo trascorso e le attribuzioni: una correzione o 
 ## Documentazione e storico
 
 Le specifiche del plugin sono in `obsidian/` e `docs/OBSIDIAN_DAILY_TEMPVS.md`. I changelog e le istruzioni precedenti, anche quelli relativi alla PWA dismessa, sono conservati nel [tag 1.3.0](https://github.com/huliostiltskin95/pomo-wpa/tree/1.3.0) e nella cronologia Git. Non applicare le procedure storiche come istruzioni correnti.
+
+Con un collegamento a un heading, la prerelease 1.3.2-beta.7 offre timer individuali e una fine prevista aggiornabile. [Esempio completo e controlli del Timer](obsidian/TASK-SEQUENCES.md#timer-delle-task-di-un-heading).

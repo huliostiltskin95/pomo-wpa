@@ -66,7 +66,7 @@ test('baseline P09: replay an unmarked long plan and a completed precise row wit
  applyDailyPlan(state,plan());
  assert.deepEqual(snapshot(),original);
  assert.equal(totals().get('B.md').get('Studio'),3599);
- assert.match(state.sessions.find(s=>s.id==='history').timerStartedAt,/11:00:12\.345/);
+ assert.equal(new Date(state.sessions.find(s=>s.id==='history').timerStartedAt).getTime(),new Date(date+'T11:00:12.345').getTime());
 });
 test('baseline P09: current linked writer omits a 30m cycle and reparses it as 60m',()=>{
  const line=formatCanonicalRow({minutes:60,cycleMinutes:30,linkedNotes:[{path:'A'}]});

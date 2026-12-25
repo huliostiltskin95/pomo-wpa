@@ -27,10 +27,7 @@ jobs:
       - run: npm install --no-package-lock
       - run: npm test
       - run: npm run typecheck
-      - name: Historical runtime profile
-        env:
-          TEMPVS_HISTORICAL_BUILD: '1'
-        run: npm run build:obsidian
+      - run: npm run build:all
       - run: node --test --test-timeout=20000 tests/obsidian-runtime.smoke.mjs
       - name: Actual baseline writer interoperability
         env:
@@ -43,6 +40,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node tests/obsidian-ui.e2e.mjs
       - run: node tests/immersive-break.e2e.mjs
+      - run: TEMPVS_LEGACY_UI=1 node tests/obsidian-ui.e2e.mjs
+      - run: TEMPVS_LEGACY_UI=1 TEMPVS_PILOT_TEST=1 node tests/obsidian-ui.e2e.mjs
   stable:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -55,17 +54,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-package-lock
       - run: npm run build:all
-      - name: Stable profile runtime
-        env:
-          TEMPVS_PILOT_TEST: '1'
-          TZ: Europe/Rome
-        run: node --test --test-timeout=20000 --test-name-pattern='pilot (opens|activates)|R008 pilot:|manual task scheduling|Q07 abbreviated|Q08 candidate partial|Q08 exact manual|Q08 one-second|Q09 exact|Q09 split|Q10 historical' tests/obsidian-runtime.smoke.mjs
+      - run: npm run test:routines
       - run: npm install --no-save --no-package-lock playwright@1.56.1
       - run: npx playwright install --with-deps chromium
-      - name: Stable UI
-        env:
-          TEMPVS_PILOT_TEST: '1'
-        run: node tests/obsidian-ui.e2e.mjs
+      - run: npm run test:routines:ui
       - run: sha256sum obsidian/dist/main.js obsidian/dist/manifest.json obsidian/dist/styles.css
       - uses: actions/upload-artifact@v4
         with:

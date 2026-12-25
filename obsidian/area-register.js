@@ -1,6 +1,7 @@
+import {readResourceSequenceRow} from './resource-sequence-syntax.js';
 import {PILOT_PROFILE} from './pilot-profile.js';
 import {completionSuffix,completedSlot} from './retrospective.js';
-import {bareSessionRow,readMembers,splitCredit} from './shared-sessions.js';
+import {bareSessionRow,readMembers,splitCredit,reservationShares} from './shared-sessions.js';
 import {dailyInterval,expandDailyLine,isReminder,timeFirstRow} from './plain-syntax.js';
 import {DEFAULTS,sourceDiagnostic} from '../core/tempo-core.js';
 import {focusCycle,parseQuick} from '../core/tempo-simple.js';
@@ -155,7 +156,13 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
  for(const [index,raw] of source.split(/\r?\n/).entries()){
   const lineOffset=offset;
   offset+=raw.length+(source.slice(offset+raw.length,offset+raw.length+2)==='\r\n'?2:1);
-  const clean=bareSessionRow(raw).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
+  let resourceRow;
+  const bare=bareSessionRow(raw);
+  let sequenceError;
+  if(/^\s*\+/.test(bare)){
+   try{resourceRow=readResourceSequenceRow(bare);}catch(error){sequenceError=error;}
+  }
+  const clean=(resourceRow?.planning??bare).replace(/\s+<!-- tempvs-allocation:[\w-]+ -->\s*$/,'').trim();
   const precision=/\s+<!-- tempvs-start:(\d+) -->$/.exec(clean);
   const line=precision?clean.slice(0,precision.index).trim():clean;
   const offsetMs=precision?Number(precision[1]):0;
@@ -165,6 +172,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
   if(diagnostics&&invalidHeading&&!headingRow)continue;
   const firstSlot=slots.length;
   try{
+   if(sequenceError)throw sequenceError;
    if(headingRow){
     const heading=canonicalBudget(line);
     if(!heading)throw Error('Usa @Area = 5h.');
@@ -182,7 +190,7 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
     if(compactArea.some(slot=>slot.areaId!==budget.areaId))throw Error('L’area della riga deve coincidere con il budget soprastante.');
     if(precision)throw Error('Usa una riga canonica per un orario con precisione in secondi.');
     const meta=readMembers(raw);
-    if(meta.members){if(compactArea.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');splitCredit(Math.round(compactArea[0].minutes*60),meta.members);}
+    if(meta.members){if(compactArea.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');reservationShares({...compactArea[0],...meta,linkedNotes:completion?.linkedNotes?.length?completion.linkedNotes:compactArea[0].linkedNotes},Math.round(compactArea[0].minutes*60));}
     if(meta.locked&&compactArea.length!==1)throw Error('Blocca una singola sessione alla volta.');
     if(completion&&compactArea.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
     for(const slot of compactArea)slots.push({... (completion?completedSlot(slot,completion):slot),...meta,canonical:true});
@@ -190,19 +198,20 @@ function parseCanonicalAreaRegister(source,areas,candidate=false,diagnostics=nul
     continue;
    }
    // Metadata and completed rows retain their historical interpretation. No fallback on errors.
-   const historical=Boolean(completion||precision||/<!-- tempvs-(?:allocation|tasks):/.test(raw));
+   const historical=Boolean(resourceRow||completion||precision||/<!-- tempvs-(?:allocation|tasks):/.test(raw));
    const parsed=canonicalRow(planning,{candidate:candidate&&!historical});
    if(precision&&(!Number.isSafeInteger(offsetMs)||offsetMs<0||offsetMs>=60000||parsed.start===null||parsed.start*60000+Math.round(parsed.minutes*60)*1000+offsetMs>2880*60000))throw Error('Precisione temporale non valida.');
    const linkedNotes=parsed.linkedNotes||[];
    const cycles=canonicalSlots(parsed);
+   if(resourceRow&&cycles.length!==1)throw Error('La sequenza richiede una sola sessione.');
    if(completion&&cycles.length!==1)throw Error('Usa una riga per ogni sessione conclusa.');
    const meta=readMembers(raw);
 
    if(meta.members){
     if(cycles.length!==1)throw Error('Ogni sessione condivisa richiede una riga distinta.');
-    splitCredit(Math.round(cycles[0].minutes*60),meta.members);
+    reservationShares({...cycles[0],...meta,linkedNotes:completion?.linkedNotes?.length?completion.linkedNotes:linkedNotes},Math.round(cycles[0].minutes*60));
    }
-   for(const cycle of cycles){const slot={...cycle,...meta,...(cycle.visibleNoBreak?{pauseMode:'off'}:{}),offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
+   for(const cycle of cycles){const slot={...cycle,...meta,...(resourceRow?{resourceSequence:resourceRow.sequence}:{}),...(cycle.visibleNoBreak?{pauseMode:'off'}:{}),offset:(cycle.offset||0)+offsetMs/1000,canonical:true,area:budget.area,areaId:budget.areaId,sourceRow:index,linkedNotes};slots.push(completion?completedSlot(slot,completion):slot);}
    budget.assigned+=Math.round(parsed.minutes*60);
   }catch(error){
    if(!diagnostics)throw Error('Riga '+(index+1)+': '+error.message);
@@ -385,7 +394,7 @@ export function parseAreaRegister(source,areas,defaults=DEFAULTS,{candidate=PILO
   if(meta.members){
    if(markedRows.has(slot.sourceRow))throw Error('Ogni sessione condivisa richiede una riga distinta.');
    markedRows.add(slot.sourceRow);
-   splitCredit(Math.round(slot.minutes*60),meta.members);
+   reservationShares({...slot,...meta},Math.round(slot.minutes*60));
    Object.assign(slot,meta);
   }
  }

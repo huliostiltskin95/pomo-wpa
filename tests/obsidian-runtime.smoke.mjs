@@ -4,6 +4,15 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import {webcrypto} from "node:crypto";
 
+// The old Markdown API and the pilot used incompatible daily writers.
+// Exercise both against current sources, isolated from the shipped plugin.
+import {historicalCode} from './historical-build.mjs';
+import {AsyncLocalStorage} from 'node:async_hooks';
+const profile=new AsyncLocalStorage();
+const legacy=await historicalCode(false),previousPilot=await historicalCode(true);
+const historical=(name,fn)=>test(name,()=>profile.run(legacy,fn));
+const legacyPilot=(name,fn)=>test(name,()=>profile.run(previousPilot,fn));
+
 function mockPlugin(mobile) {
   let saved=null;
   const storage=new Map(),intervals=new Map(),notices=[];let clockId=0;
@@ -49,7 +58,7 @@ function mockPlugin(mobile) {
     window:{localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},setInterval:fn=>{intervals.set(++clockId,fn);return clockId;},clearInterval:id=>intervals.delete(id),setTimeout,clearTimeout},
     document:{hidden:false}
   };
-  const code=readFileSync("obsidian/dist/main.js","utf8");
+  const code=profile.getStore()??readFileSync("obsidian/dist/main.js","utf8");
   vm.runInNewContext(code,context,{filename:"tempvs-obsidian.cjs"});
   const PluginClass=context.module.exports.default;
   assert.equal(typeof PluginClass,"function");
@@ -61,7 +70,10 @@ for(const mobile of [false,true])test("Obsidian "+(mobile?"mobile":"desktop")+" 
   await p.onload();
   assert.ok(p.commands.some(c=>c.id==="open-tempvs"));
   assert.ok(p.commands.some(c=>c.id==="toggle-compact-view"));
-  assert.ok(p.commands.some(c=>c.id==="plan-task-at-cursor"&&typeof c.editorCallback==="function"));
+  assert.equal(p.commands.some(c=>c.id==="plan-task-at-cursor"),false);
+  assert.equal(p.taskSync,undefined);
+  assert.equal(p.prepareBreakTasks,undefined);
+  assert.equal(p.prepareBreakAttribution,undefined);
   await p.start("Studio",30,25,5);
   assert.equal(p.state.sessions.length,1);
   assert.equal(p.state.sessions[0].customBreakMinutes,5);
@@ -271,7 +283,7 @@ test('legacy timed ranges retain duration and can be reordered without convertin
 
 
 
-test('retrospective runtime 1.0: daily expansion, editing, reload and deletion',async()=>{
+historical('retrospective runtime 1.0: daily expansion, editing, reload and deletion',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
  const day=await vault.create('2026-12-10.md','~~~TEMPVS\n@Studio = 2h\n+09:00 2h\n~~~');
  const a=await vault.create('A.md','~~~TEMPVS\nT: 7h @Studio\n~~~'),b=await vault.create('B.md','Testo B');
@@ -296,7 +308,7 @@ test('retrospective runtime 1.0: daily expansion, editing, reload and deletion',
  await next.onunload();
 });
 
-test('retrospective runtime 1.0: timer boundary, unobserved slots, rename and rebuild',async()=>{
+historical('retrospective runtime 1.0: timer boundary, unobserved slots, rename and rebuild',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
  const realDate=Date;let time=+new Date('2026-12-10T09:29:59');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
@@ -329,7 +341,7 @@ test('immersive settings runtime: new install, existing data and persisted dismi
  await existing.onload();assert.equal(existing.breakSettings.enabled,false);await existing.onunload();
 });
 
-test('break selection persists task membership in daily and reloads without completing the task',async()=>{
+historical('break selection persists task membership in daily and reloads without completing the task',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15';
  await p.schedule('Studio +09:00-10:00 -30m',date);
@@ -352,7 +364,7 @@ test('break selection persists task membership in daily and reloads without comp
  assert.match(note.text,/- \[ \]/);await q.onunload();
 });
 
-test('a sync change during selection rejects stale task data and retains existing plan',async()=>{
+historical('a sync change during selection rejects stale task data and retains existing plan',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15';await p.schedule('Studio +09:00-10:00 -30m',date);
  const note=await p.app.vault.create('Studio.md','- [ ] Leggere ⌚️2x30m 📅 2099-12-14 ^read');
@@ -364,7 +376,7 @@ test('a sync change during selection rejects stale task data and retains existin
  await p.onunload();
 });
 
-test('internal pause splits only the next cycle, preserves cadence and records task credit',async()=>{
+historical('internal pause splits only the next cycle, preserves cadence and records task credit',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const realDate=Date;let time=+new Date('2026-12-14T09:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
@@ -393,7 +405,7 @@ test('internal pause splits only the next cycle, preserves cadence and records t
 });
 
 
-test('explicit exemption persists for one of three units, and removing ! restores the standard pause',async()=>{
+historical('explicit exemption persists for one of three units, and removing ! restores the standard pause',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15';
  await p.schedule('Studio +09:00-10:00 -30m',date);
@@ -414,7 +426,7 @@ test('explicit exemption persists for one of three units, and removing ! restore
 });
 
 
-test('heading association materializes eligible tasks in one flexible session and persists exemption',async()=>{
+historical('heading association materializes eligible tasks in one flexible session and persists exemption',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15',vault=p.app.vault;
  await vault.create('Routine.md','# Mattina\n- [ ] A ⌚️1x3m! ^a\n## Figlia\n- [ ] B ⌚️1x5m! ^b\n- [x] C ⌚️1x1m! ^c\n- [>] D ⌚️1x1m! ^d\n# Sera\n- [ ] E ⌚️1x5m! ^e');
@@ -450,7 +462,7 @@ test('replan a flexible canonical session without duplicates; overlap and stale 
 });
 
 
-test('retrospective final break attribution preserves clock, actual work, checkbox and daily credit',async()=>{
+historical('retrospective final break attribution preserves clock, actual work, checkbox and daily credit',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const realDate=Date;let time=+new Date('2026-12-15T09:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
@@ -480,7 +492,7 @@ test('retrospective final break attribution preserves clock, actual work, checkb
 });
 
 
-test('internal pauses attribute each observed cycle without fragmenting the daily or doubling credits',async()=>{
+historical('internal pauses attribute each observed cycle without fragmenting the daily or doubling credits',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const realDate=Date;let time=+new Date('2026-12-15T09:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
@@ -516,7 +528,7 @@ test('internal pauses attribute each observed cycle without fragmenting the dail
  await p.onunload();
 });
 
-test('register replay rolls back a preview when the timer becomes active during the note write',async()=>{
+historical('register replay rolls back a preview when the timer becomes active during the note write',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');await p.onload();
  await p.daily.syncFile(vault.file.path);
  const original=vault.text(),id=p.state.sessions[0].id;
@@ -531,7 +543,7 @@ test('register replay rolls back a preview when the timer becomes active during 
  await p.onunload();
 });
 
-test('startup reconciliation of a missing daily protects its active register timer and binding',async()=>{
+historical('startup reconciliation of a missing daily protects its active register timer and binding',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');await p.onload();
  await p.daily.syncFile(vault.file.path);
  const id=p.state.sessions[0].id;
@@ -545,7 +557,7 @@ test('startup reconciliation of a missing daily protects its active register tim
  await p.onunload();
 });
 
-test('missing daily delete and recovery preserve a finished timer until explicit completion succeeds',async()=>{
+historical('missing daily delete and recovery preserve a finished timer until explicit completion succeeds',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 1h\n+09:00 1h [[A]]');
  const callbacks=new Map(),api=p.app.vault;
  api.on=(event,callback)=>{const entries=callbacks.get(event)||[];entries.push(callback);callbacks.set(event,entries);return {};};
@@ -593,7 +605,7 @@ test('completion writer protects another live session and keeps measured metadat
 });
 
 
-test('planning allocation rejects a collateral register change before writing the daily',async()=>{
+historical('planning allocation rejects a collateral register change before writing the daily',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[A]]');
  await p.onload();await p.daily.syncFile(vault.file.path);
  const live=p.state.sessions[0];Object.assign(live,{actualSeconds:420,paused:true,actualSource:'timer',noteWork:{estimate:420}});
@@ -625,7 +637,7 @@ test('future register reordering and undo preserve an unrelated running timer',a
 });
 
 
-test('canonical split writer keeps original ID and unrelated paused timer',async()=>{
+historical('canonical split writer keeps original ID and unrelated paused timer',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[A]]\n+10:00 30m [[B]]');
  await p.onload();await p.daily.syncFile(vault.file.path);
  const first=p.state.sessions.find(s=>s.start==='09:00'),other=p.state.sessions.find(s=>s.start==='10:00');
@@ -677,11 +689,11 @@ test('replan writer rolls back if selected timer starts during the note write',a
 // The clock is fixed in the bundle; no elapsed work is fabricated by the
 // fixture's record callback. The prospective caller itself uses real source
 // code, and commits through the actual bundled DailyBlocks implementation.
-async function sequenceSplitFixture(time){
+async function sequenceSplitFixture(time,extra=''){
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const realDate=Date,now=+new Date('2099-11-06T'+time);
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
- const vault=dailyVault(p,'@Studio = 1h\n+09:00 1h (1h) <!-- tempvs-tasks: seq [[A.md#^a|A]]=600s [[B.md#^b|B]]=600s --> <!-- tempvs-allocation:slot-sequence-fixture -->');
+ const vault=dailyVault(p,'@Studio = 1h\n+09:00 1h (1h) <!-- tempvs-tasks: seq [[A.md#^a|A]]=600s [[B.md#^b|B]]=600s --> <!-- tempvs-allocation:slot-sequence-fixture -->'+extra);
  await p.onload();await p.daily.syncFile(vault.file.path);
  p.record=()=>{};
  const live=p.state.sessions.find(s=>s.id==='sequence-fixture');
@@ -715,7 +727,7 @@ test('unrepresentable historical sequence split restores daily, binding and meas
  await p.onunload();
 });
 
-test('candidate task sync writes variable individual slots with task links and reflects without expanding estimate',async()=>{
+historical('candidate task sync writes variable individual slots with task links and reflects without expanding estimate',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-15',vault=p.app.vault;
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
@@ -747,7 +759,7 @@ test('candidate task sync writes variable individual slots with task links and r
  await p.onunload();
 });
 
-test('manual task scheduling uses task-specific guarded daily writer and keeps residual slot',async()=>{
+historical('manual task scheduling uses task-specific guarded daily writer and keeps residual slot',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-16',vault=p.app.vault;
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n~~~');
@@ -770,10 +782,10 @@ test('manual task scheduling uses task-specific guarded daily writer and keeps r
  await p.onunload();
 });
 
-test('opt-in daily heading materialization rolls back a concurrent live timer and then replays individual slots',async()=>{
+historical('opt-in daily heading materialization rolls back a concurrent live timer and then replays individual slots',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-17',vault=p.app.vault;
- const routine=await vault.create('HeadingCandidate.md','# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b');
+ const routine=await vault.create('HeadingCandidate.md','# Mattina\n- [ ] A ⌚️1x35m! ^a\n- [ ] B ⌚️1x10m! ^b');
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 2h\n+09:00 1h\n+11:00 30m\n~~~');
  await p.daily.syncFile(day.path);
  const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
@@ -800,7 +812,7 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
  assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
  assert.deepEqual(Array.from(rows,r=>r.minutes),[30,30,30]);
  assert.deepEqual(Array.from(rows.slice(0,2),r=>Array.from(r.members,m=>[m.path,m.seconds])),[
-  [['HeadingCandidate.md#^a',1500]],[['HeadingCandidate.md#^a',300],['HeadingCandidate.md#^b',900]]]);
+  [['HeadingCandidate.md#^a',1800]],[['HeadingCandidate.md#^a',300],['HeadingCandidate.md#^b',600]]]);
  assert.ok(rows.every(r=>r.planned&&!r.completed));
  assert.match(routine.text,/^- \[ \] A/m);
  const written=day.text;
@@ -810,7 +822,7 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
  await p.onunload();
 });
 
- test('manual candidate scheduling uses the remaining slot and allows explicit extra work',async()=>{
+ historical('manual candidate scheduling uses the remaining slot and allows explicit extra work',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-18',vault=p.app.vault;
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 3h\n~~~');
@@ -836,21 +848,21 @@ test('opt-in daily heading materialization rolls back a concurrent live timer an
  await p.onunload();
 });
 
-test('heading IDs survive a concurrent note edit and failed daily commit without duplication',async()=>{
+historical('heading IDs survive a concurrent note edit and failed daily commit without duplication',async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-19',vault=p.app.vault;
- const a=await vault.create('HeadingA.md','# Mattina\n- [ ] A ⌚️1x25m');
- const b=await vault.create('HeadingB.md','# Mattina\n- [ ] B ⌚️1x25m');
+ const a=await vault.create('HeadingA.md','# Mattina\n- [ ] A ⌚️1x30m!\n- [ ] B ⌚️1x30m!');
+ const b=a;
  const day=await vault.create(date+'.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h\n~~~');
  await p.daily.syncFile(day.path);
  const first=p.state.sessions.find(s=>s.date===date&&s.start==='09:00'),key=first.noteBlockId;
  const ids=Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId);
  const source=p.daily.bindings[key].source;
- day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingA#Mattina]] [[HeadingB#Mattina]]');
+ day.text=day.text.replace('+09:00 1h','+09:00 1h [[HeadingA#Mattina]]');
  const edited=day.text,process=vault.process;
  let concurrent=true,armed=false;
  vault.process=async(file,edit)=>{
-  if(concurrent&&file.path===b.path){concurrent=false;b.text+=' changed';}
+  if(concurrent&&file.path===b.path&&file.text.includes(' ^tv-')){concurrent=false;b.text+=' changed';}
   await process(file,edit);
   if(armed&&file.path===day.path&&file.text.includes('tempvs-tasks:')){
    armed=false;Object.assign(p.state.sessions.find(s=>s.id===first.id),{actualSeconds:420,paused:true});
@@ -859,14 +871,14 @@ test('heading IDs survive a concurrent note edit and failed daily commit without
  await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/nota sta cambiando/);
  const taskA=p.taskSync.index(a.path,a.text)[0],textA=a.text;
  assert.ok(taskA.id);
- assert.equal(b.text,'# Mattina\n- [ ] B ⌚️1x25m changed');
+ assert.match(b.text,/B ⌚️1x30m! changed/);
  assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
  assert.deepEqual(Array.from(p.state.history.filter(r=>r.registerDay===date),r=>r.sessionId),ids);
  armed=true;
  await assert.rejects(p.daily.syncFile(day.path,{candidateGrammar:true}),/sessione TEMPVS è in corso|sessioni sono cambiate/);
  assert.equal(armed,false);
- const taskB=p.taskSync.index(b.path,b.text)[0],textB=b.text;
- assert.ok(taskB.id);assert.equal(a.text,textA);assert.match(b.text,/changed/);
+ const taskB=p.taskSync.index(b.path,b.text)[1],textB=b.text;
+ assert.ok(taskB.id);assert.equal(p.taskSync.index(a.path,a.text)[0].id,taskA.id);assert.match(b.text,/changed/);
  assert.equal(day.text,edited);assert.equal(p.daily.bindings[key].source,source);
  const live=p.state.sessions.find(s=>s.id===first.id);
  assert.equal(live.actualSeconds,420);assert.equal(live.paused,true);
@@ -876,14 +888,14 @@ test('heading IDs survive a concurrent note edit and failed daily commit without
  const rows=p.state.history.filter(r=>r.registerDay===date);
  assert.deepEqual(Array.from(rows,r=>r.sessionId),ids);
  assert.deepEqual(Array.from(rows,r=>Array.from(r.members,m=>[m.path,m.seconds])),[
-  [['HeadingA.md#^'+taskA.id,1500]],[['HeadingB.md#^'+taskB.id,1500]]]);
- assert.equal(a.text,textA);assert.equal(b.text,textB);
+  [['HeadingA.md#^'+taskA.id,1800]],[['HeadingA.md#^'+taskB.id,1800]]]);
+ assert.equal(a.text,textB);assert.equal(b.text,textB);
  assert.ok(rows.every(r=>r.planned&&!r.completed));
  assert.ok(!p.state.syncDeleted.sessions.includes(first.id));assert.ok(!p.state.syncDeleted.history.includes(first.id));
  await p.onunload();
 });
 
-test('candidate immediate start consumes the remaining slot after real completion and retains exact time and task',async()=>{
+historical('candidate immediate start consumes the remaining slot after real completion and retains exact time and task',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-20',realDate=Date;let now=+new Date(date+'T14:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -921,7 +933,7 @@ test('candidate immediate start consumes the remaining slot after real completio
  await p.onunload();
 });
 
-test('Q08 candidate partial recorded credit produces an exact residual without changing historical credit',async()=>{
+historical('Q08 candidate partial recorded credit produces an exact residual without changing historical credit',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-21',realDate=Date;let now=+new Date(date+'T14:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -966,7 +978,7 @@ test('Q08 candidate partial recorded credit produces an exact residual without c
 });
 
 
-test('Q07 abbreviated noBreak survives scheduling and precise immediate start in the actual bundle',async()=>{
+historical('Q07 abbreviated noBreak survives scheduling and precise immediate start in the actual bundle',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-22',realDate=Date;let now=+new Date(date+'T14:00:12.345');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -998,7 +1010,7 @@ test('Q07 abbreviated noBreak survives scheduling and precise immediate start in
  await p.onunload();
 });
 
-test('Q06 ordinary daily sync skips only the historical import heading and keeps credit and ordinary associations',async()=>{
+historical('Q06 ordinary daily sync skips only the historical import heading and keeps credit and ordinary associations',async()=>{
  const {PluginClass,notices}=mockPlugin(false),p=new PluginClass();await p.onload();
  const date='2099-12-23',vault=p.app.vault;
  const routine=await vault.create('OrdinaryQ06.md','# Mattina\n- [ ] A ⌚️1x20m ^a');
@@ -1009,7 +1021,8 @@ test('Q06 ordinary daily sync skips only the historical import heading and keeps
  const rows=()=>p.state.history.filter(r=>r.registerDay===date);
  assert.equal(rows().length,3);assert.equal(rows().reduce((n,r)=>n+r.minutes*60,0),7200);
  assert.ok(day.text.includes(historic));assert.ok(day.text.includes(credit));
- assert.ok(rows().find(r=>r.start==='11:00').members.some(m=>m.path==='OrdinaryQ06.md#^a'));
+ assert.equal(rows().find(r=>r.start==='11:00').members,undefined);
+ assert.equal(rows().find(r=>r.start==='11:00').linkedNotes[0].path,'OrdinaryQ06#Mattina');
  assert.equal(rows().find(r=>r.sessionId==='q06-credit').completedSeconds,750);
  assert.ok(notices.some(n=>/marker di assegnazione storico/.test(n)));
  const written=day.text,ids=Array.from(rows(),r=>r.sessionId);
@@ -1020,15 +1033,15 @@ test('Q06 ordinary daily sync skips only the historical import heading and keeps
 });
 
 
-test('task modal is reachable from the ordinary Obsidian bundle entry point',async()=>{
+test('production entry point excludes individual task planning',async()=>{
  const {build}=await import('esbuild');
  const result=await build({entryPoints:['obsidian/main.js'],bundle:true,platform:'browser',format:'cjs',target:'es2020',external:['obsidian','electron','@codemirror/*','@lezer/*'],write:false,metafile:true,logLevel:'silent'});
  const inputs=Object.keys(result.metafile.inputs);
- assert.ok(inputs.includes('obsidian/task-sync.js'));
- assert.ok(inputs.includes('obsidian/task-ui.js'));
+ assert.ok(!result.outputFiles[0].text.includes('obsidian-tasks-plugin'));
+ assert.ok(!inputs.includes('obsidian/task-ui.js'));
 });
 
-test('Q10 historical non-register rejects precise task start without identifying the task',async()=>{
+historical('Q10 historical non-register rejects precise task start without identifying the task',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-24',realDate=Date,now=+new Date(date+'T14:00:12.345');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1049,7 +1062,7 @@ test('Q10 historical non-register rejects precise task start without identifying
 });
 
 
-test('Q08 exact manual residual can be scheduled in a legacy register without converting it',async()=>{
+historical('Q08 exact manual residual can be scheduled in a legacy register without converting it',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-25',next='2099-12-26',realDate=Date;let now=+new Date(date+'T14:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1085,7 +1098,7 @@ test('Q08 exact manual residual can be scheduled in a legacy register without co
  await p.onunload();
 });
 
-test('Q08 one-second residual starts in a previously empty daily without rounding',async()=>{
+historical('Q08 one-second residual starts in a previously empty daily without rounding',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-27',next='2099-12-28',realDate=Date;let now=+new Date(date+'T14:00:00');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1132,7 +1145,7 @@ test('Q08 one-second residual starts in a previously empty daily without roundin
  await p.onunload();
 });
 
-test('Q10 historical template rejects before creating daily or identifying task',async()=>{
+historical('Q10 historical template rejects before creating daily or identifying task',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-29',realDate=Date,now=+new Date(date+'T14:00:12.345');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1205,7 +1218,7 @@ test('Q09 split preserves exact whole seconds and original ID',async()=>{
  await p.onunload();
 });
 
-test('explicit task starts associated with grammar flag disabled',async()=>{
+historical('explicit task starts associated with grammar flag disabled',async()=>{
  const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
  const date='2099-12-22',realDate=Date,now=+new Date(date+'T14:00:12.345');
  context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
@@ -1225,7 +1238,7 @@ test('explicit task starts associated with grammar flag disabled',async()=>{
 });
 
 
-test('pilot opens an existing ordinary vault on desktop and mobile', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+legacyPilot('pilot opens an existing ordinary vault on desktop and mobile', async()=>{
  for(const mobile of [false,true]){
   const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
   const vault=dailyVault(p,'@Studio = 2h\n+09:00 30m done=1500s\n+10:00 30m');
@@ -1243,7 +1256,7 @@ test('pilot opens an existing ordinary vault on desktop and mobile', {skip:proce
   await p.onunload();
  }
 });
-test('pilot activates both readers through ordinary entry points', {skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+legacyPilot('pilot activates both readers through ordinary entry points', async()=>{
  const {PluginClass}=mockPlugin(false),p=new PluginClass(),vault=dailyVault(p,'@Studio = 2h\n+09:00 1h [[Nota]]');
  p.app.vault.getName=()=> 'Production';await p.onload();
  assert.equal(p.taskSync.candidateTaskGrammar,true);
@@ -1255,7 +1268,7 @@ test('pilot activates both readers through ordinary entry points', {skip:process
  await p.onunload();
 });
 
-test('pilot opens beta.3 daily without shadow archive, removes only old markers, and replays retroactive edits and deletion',{skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+test('pilot opens beta.3 daily without shadow archive, removes only old markers, and replays retroactive edits and deletion',async()=>{
  for(const mobile of [false,true]){
   const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
   const marker=' <!-- tempvs-group:1f1522a7-b46b-48b3-ab98-e4bd343092fb -->';
@@ -1281,7 +1294,7 @@ test('pilot opens beta.3 daily without shadow archive, removes only old markers,
  }
 });
 
-test('R008 pilot: timer-only daily and edits coexist with canonical work, with no writes to the source',{skip:process.env.TEMPVS_PILOT_TEST!=='1'},async()=>{
+test('R008 pilot: timer-only daily and edits coexist with canonical work, with no writes to the source',async()=>{
  for(const mobile of [false,true]){
   const {PluginClass}=mockPlugin(mobile),p=new PluginClass();
   const vault=dailyVault(p,'~20:00 16h Digiuno\n@Studio = 8h\n+20:00 1h (30m) [[A]]');
@@ -1298,4 +1311,809 @@ test('R008 pilot: timer-only daily and edits coexist with canonical work, with n
   assert.ok(Object.values(p.dailyNotes).some(b=>b.source.includes('~21:00 18h Digiuno')));
   await p.onunload();
  }
+});
+
+// Actual bundled writer, not a pure preview: extend focus before the break and
+// shift the next canonical slot while preserving live observations.
+test('elastic task timer commits an extension and cascade in the actual daily writer',async()=>{
+ const {p,vault,live}=await sequenceSplitFixture('09:49:58','\n+10:00 30m (30m)');
+ const s=p.state.sessions.find(s=>s.id===live.id),next=p.state.sessions.find(s=>s.start==='10:00');
+ assert.ok(next);assert.equal(p.taskClock(s,{kind:'work',remaining:2}),'08:20');
+ const snapshot=JSON.parse(JSON.stringify(s.sequenceState));
+ p.maybeExtend(s,+new Date('2099-11-06T09:49:58'));assert.ok(p.elasticWrite);
+ await p.elasticWrite;
+ const extended=p.state.sessions.find(s=>s.id===live.id),shifted=p.state.sessions.find(s=>s.id===next.id);
+ assert.equal(extended.end,'10:01');assert.equal(shifted.start,'10:01');assert.equal(shifted.end,'10:31');
+ assert.equal(extended.actualSeconds,700);assert.deepEqual(JSON.parse(JSON.stringify(extended.sequenceState)),snapshot);
+ assert.match(vault.text(),/\+09:00 1h1m/);assert.match(vault.text(),/\+10:01 30m/);
+ await p.onunload();
+});
+
+legacyPilot('UI-I007 automatic routine acquires latest occurrences at start and retains snapshot', async()=>{
+ const {PluginClass,context,notices}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2099-12-27T08:55:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();
+ const vault=p.app.vault;
+ const note=await vault.create('RoutineStart.md','- [ ] A ⌚️5m! ^a\n- [ ] B ⌚️10m! ^b');
+ p.app.metadataCache={getFileCache:()=>({headings:[],listItems:[]}),getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ p.app.plugins={plugins:{'obsidian-tasks-plugin':{apiV1:{queryTasks(query){
+  const entries=note.text.split('\n').flatMap((line,index)=>/^- \[ \]/.test(line)?[{path:note.path,lineNumber:index,originalMarkdown:line,status:{type:'TODO'},id:'',dependsOn:[]}]:[]);
+  return query.endsWith('sort by priority')||query.endsWith('not done')?entries:[];
+ }}}}};
+ const day=await vault.create('2099-12-27.md','~~~TEMPVS\n@Personale = 1h\n+09:00 15m [[RoutineStart]]\n~~~');
+ await p.daily.syncFile(day.path);
+ let row=p.state.history.find(r=>r.registerDay==='2099-12-27');
+ assert.equal(row.members,undefined);assert.doesNotMatch(day.text,/tempvs-tasks:/);
+ note.text=note.text.replace('5m!','6m!');p.taskSync.index(note.path,note.text);
+ time=+new Date('2099-12-27T09:00:00');p.record();
+ assert.ok(p.routineWrite);assert.equal(await p.routineWrite,true,notices.join(' | '));
+ row=p.state.history.find(r=>r.registerDay==='2099-12-27');
+ assert.deepEqual(Array.from(row.members,m=>[m.path,m.seconds]),[['RoutineStart.md#^a',360],['RoutineStart.md#^b',600]]);
+ assert.equal(row.minutes,15);assert.equal(row.continuous,true);assert.equal(p.state.sessions.find(s=>s.id===row.sessionId).breakEnabled,false);
+ assert.match(day.text,/tempvs-tasks: seq pause=off/);
+ note.text+='\n- [ ] New ⌚️5m! ^new';p.taskSync.index(note.path,note.text);
+ await p.daily.syncFile(day.path,{force:true});
+ assert.equal(p.state.history.find(r=>r.sessionId===row.sessionId).members.length,2);
+ await p.onunload();
+});
+
+test('UI-I007 protected break resource picker assigns future resource without modifying task source', async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass();
+ const realDate=Date;let time=+new Date('2099-12-28T08:55:00');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ await p.onload();
+ const vault=p.app.vault,note=await vault.create('BreakResource.md','# Lettura\n- [ ] A ⌚️5m');
+ p.app.metadataCache={getFileCache:()=>({frontmatter:{title:'Lettura'},headings:[{heading:'Lettura'}]}),getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ const day=await vault.create('2099-12-28.md','~~~TEMPVS\n@Studio = 1h\n+09:00 30m\n+09:30 30m\n~~~');
+ await p.daily.syncFile(day.path);
+ time=+new Date('2099-12-28T09:26:00');
+ const active=p.active(),phase={kind:'break',end:new realDate('2099-12-28T09:30:00')};
+ const target=p.breakResourceOptions(active,phase).find(o=>o.row.start==='09:30');
+ assert.ok(target);
+ const before=note.text;
+ await p.confirmBreakResource(active,phase,target,{path:note.path,heading:'Lettura'});
+ assert.equal(note.text,before);
+ const row=p.state.history.find(r=>r.sessionId===target.key);
+ assert.equal(row.linkedNotes[0].path,'BreakResource.md#Lettura');
+ assert.equal(row.members.length,0);
+ assert.equal(row.minutes,30);
+ assert.match(day.text,/BreakResource.md#Lettura/);
+ await assert.rejects(p.confirmBreakResource(active,phase,target,{path:note.path,heading:'Lettura'},()=>false),/pausa/);
+ await p.onunload();
+});
+
+legacyPilot('ordinary resource edits refresh the Timer after reindexing',async()=>{
+ const {PluginClass}=mockPlugin(false),p=new PluginClass();
+ await p.onload();
+ const file=await p.app.vault.create('Prova.md','- [ ] Leggere ⌚️1x30m');
+ await p.daily.syncFile(file.path);
+ let refreshed=false;
+ p.refresh=full=>{if(full&&p.taskSync.files.get(file.path)?.[0]?.done)refreshed=true;};
+ file.text='- [x] Leggere ⌚️1x30m';
+ await p.daily.syncFile(file.path);
+ assert.equal(p.taskSync.files.get(file.path)[0].done,true);
+ assert.equal(refreshed,true);
+ await p.onunload();
+});
+
+legacyPilot('heading timer runtime resumes a suspended overrun past the original end and writes one measured daily record',
+ async()=>{
+ const {PluginClass,context,notices}=mockPlugin(false);
+ const start=+new Date('2099-12-29T09:00:00');
+ let now=start-10000;
+ context.Date=class extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ let plugin=new PluginClass();
+ const vault=plugin.app.vault;
+ const content='# Capitolo\n- [ ] Lettura ⌚️1m ^let\n- [ ] Sintesi ⌚️1m ^sin';
+ const note=await vault.create('Storia.md',content);
+ const daily=await vault.create('2099-12-29.md','~~~TEMPVS\n@Studio = 1h\n+09:00 2m! (2m) [[Storia#Capitolo]]\n+09:02 5m\n~~~');
+ const cache={getFileCache:()=>({headings:[{heading:'Capitolo',level:1,position:{start:{line:0}}}],listItems:[]}),
+  getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ async function load(){
+  plugin.app.metadataCache=cache;
+  await plugin.onload();await plugin.daily.initialize();
+ }
+ await load();
+ try{
+  now=start;plugin.record();await plugin.headingWrite;
+  assert.equal(plugin.active()?.headingTimer?.current.path,'Storia.md#^let',notices.join(' | '));
+  for(let second=1;second<=60;second++){now+=1000;plugin.record(false);}
+  assert.equal(plugin.headingTimerView(plugin.active()).awaiting,true);
+  await plugin.headingTimerAction('continue','Storia.md#^let');
+  now+=7000;plugin.record(false);
+  await plugin.togglePause();
+  await plugin.onunload();
+  now+=75000;
+  plugin=new PluginClass();await load();
+  const restored=plugin.active();
+  assert.ok(restored?.paused);
+  assert.equal(restored.headingTimer.current.path,'Storia.md#^let');
+  await plugin.togglePause();
+  assert.equal(plugin.active().actualSeconds,67);
+  await plugin.headingTimerAction('next','Storia.md#^let');
+  assert.equal(plugin.active().headingTimer.current.path,'Storia.md#^sin');
+  assert.equal(plugin.active().headingTimer.current.seconds,60);
+  now+=9000;plugin.record(false);
+  await plugin.finish();
+  assert.match(daily.text,/done=76s/);
+  assert.match(daily.text,/\+09:02 5m/);
+  assert.equal(note.text,content);
+  const completed=plugin.state.history.filter(r=>r.actualWorkSeconds!==undefined);
+  assert.equal(completed.length,1);
+  assert.equal(completed[0].actualWorkSeconds,76);
+  assert.equal(completed[0].cycleAttributions[0].headingTiming.suspendedMs,75000);
+
+  // Heading observations credit the resource, not individual tasks.
+  const tasks=plugin.taskSync.index(note.path,note.text);
+  assert.equal(tasks.length,2);
+  for(const task of tasks){
+   assert.equal(plugin.taskSync.stats(task).seconds,0);
+   assert.equal(plugin.taskSync.stats(task).scheduled,0);
+  }
+  assert.equal(plugin.taskSync.totals(note.path,'Studio','2099-12-29'),76);
+  assert.equal(note.text,content);
+ }finally{await plugin.onunload();}
+});
+
+legacyPilot('heading routine retains individual credits after suspension, completion and reload',
+ async()=>{
+ const {PluginClass,context,notices}=mockPlugin(false);
+ const start=+new Date('2099-12-29T09:00:00');
+ let now=start-10000;
+ context.Date=class extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+ let plugin=new PluginClass();
+ const vault=plugin.app.vault;
+ const content='# Capitolo\n- [ ] Lettura ⌚️1m! ^let\n- [ ] Sintesi ⌚️1m! ^sin';
+ const note=await vault.create('Storia.md',content);
+ const daily=await vault.create('2099-12-29.md','~~~TEMPVS\n@Studio = 1h\n+09:00 2m! (2m) [[Storia#Capitolo]]\n+09:02 5m\n~~~');
+ const cache={getFileCache:()=>({headings:[{heading:'Capitolo',level:1,position:{start:{line:0}}}],listItems:[]}),
+  getFirstLinkpathDest:raw=>vault.getAbstractFileByPath(raw.replace(/\.md$/,'')+'.md')};
+ async function load(){
+  plugin.app.metadataCache=cache;
+  await plugin.onload();await plugin.daily.initialize();
+ }
+ await load();
+ try{
+  now=start;plugin.record();await plugin.headingWrite;
+  assert.equal(plugin.active()?.headingTimer?.current.path,'Storia.md#^let',notices.join(' | '));
+  for(let second=1;second<=60;second++){now+=1000;plugin.record(false);}
+  assert.equal(plugin.headingTimerView(plugin.active()).awaiting,true);
+  await plugin.headingTimerAction('continue','Storia.md#^let');
+  now+=7000;plugin.record(false);
+  await plugin.togglePause();
+  await plugin.onunload();
+  now+=75000;
+  plugin=new PluginClass();await load();
+  const restored=plugin.active();
+  assert.ok(restored?.paused);
+  assert.equal(restored.headingTimer.current.mode,'routine');
+  assert.equal(restored.headingTimer.current.path,'Storia.md#^let');
+  await plugin.togglePause();
+  assert.equal(plugin.active().actualSeconds,67);
+  await plugin.headingTimerAction('next','Storia.md#^let');
+  assert.equal(plugin.active().headingTimer.current.path,'Storia.md#^sin');
+  assert.equal(plugin.active().headingTimer.current.seconds,60);
+  now+=9000;plugin.record(false);
+  await plugin.finish();
+  assert.match(daily.text,/done=76s/);
+  assert.match(daily.text,/\+09:02 5m/);
+  assert.equal(note.text,content);
+  const completed=plugin.state.history.filter(r=>r.actualWorkSeconds!==undefined);
+  assert.equal(completed.length,1);
+  assert.equal(completed[0].actualWorkSeconds,76);
+  assert.equal(completed[0].cycleAttributions[0].headingTiming.suspendedMs,75000);
+
+  // Routine observations retain individual credits.
+  const tasks=plugin.taskSync.index(note.path,note.text);
+  assert.equal(tasks.length,2);
+  assert.deepEqual(
+   Array.from(tasks,t=>Math.round(plugin.taskSync.stats(t).seconds)),
+   [67,9]
+  );
+  for(const task of tasks)
+   assert.equal(plugin.taskSync.stats(task).scheduled,0);
+  assert.ok(completed[0].cycleAttributions[0].headingTiming.segments
+   .every(s=>s.mode==='routine'));
+  assert.equal(plugin.taskSync.totals(note.path,'Studio','2099-12-29'),76);
+  assert.equal(note.text,content);
+
+  const saved=daily.text;
+  await plugin.onunload();
+  plugin=new PluginClass();
+  await load();
+
+  const reloaded=plugin.taskSync.index(note.path,note.text);
+  assert.deepEqual(
+   Array.from(reloaded,t=>Math.round(plugin.taskSync.stats(t).seconds)),
+   [67,9]
+  );
+  assert.equal(plugin.taskSync.totals(note.path,'Studio','2099-12-29'),76);
+  assert.equal(daily.text,saved);
+  assert.equal(note.text,content);
+ }finally{await plugin.onunload();}
+});
+
+test('resource sequence runtime preserves measured time through transitions and restart',async()=>{
+ const {PluginClass,context,getSaved}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const realDate=Date;let time=+new Date('2098-01-03T08:59:59');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const day=await vault.create('2098-01-03.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h (1h)\n~~~');
+ await p.onload();await p.daily.initialize();
+ const row=p.state.history[0],id=row.sessionId,block=row.registerBlock;
+ await p.daily.editResourceSequence(block,id,{note:{path:'A.md',label:'A'}});
+ time+=3000;p.record();
+ await p.daily.editResourceSequence(block,id,{complete:true});
+ assert.match(day.text,/\[\[A.md\|A\]\] rdone=2s/);
+ const savedBudget=p.active().resourceClock.remainingMs;
+ time+=3000;p.record();
+ assert.equal(p.active().resourceClock.remainingMs,savedBudget);
+ await p.daily.editResourceSequence(block,id,{note:{path:'B.md',label:'B'}});
+ time+=2000;p.record();await p.persist();
+ assert.equal(p.active().actualSeconds,4,JSON.stringify(p.active()));
+ assert.equal(Object.values(getSaved().timerFlags)[0].actualSeconds,4);
+ await p.onunload();
+ const next=new PluginClass();await next.onload();await next.daily.initialize();
+ assert.equal(next.active().id,id);
+ assert.equal(next.active().actualSeconds,4);
+ await next.daily.editResourceSequence(block,id,{complete:true});
+ await next.finish();
+ assert.match(day.text,/rdone=2s \[\[B.md\|B\]\] rdone=2s done=4s/);
+ assert.equal(next.state.history[0].completedSeconds,4);
+ await next.onunload();
+});
+
+test('resource task cursor starts, pauses, resumes and moves to the next task from the bundle',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const realDate=Date;let time=+new Date('2098-01-03T08:59:59');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const day=await vault.create('2098-01-03.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h (1h)\n~~~');
+ await p.onload();await p.daily.initialize();
+ const row=p.state.history[0];
+ await p.daily.editResourceSequence(row.registerBlock,row.sessionId,{note:{path:'R.md',label:'Routine'}});
+ const tasks=['prima','seconda'].map((id,index)=>({id,index,path:'R.md',title:id,availability:'ready',done:false}));
+ // Inject a legacy cursor to verify that existing measured time can still
+ // be read without indexing a real vault or loading the removed provider.
+ p.taskSync={files:new Map(),index:()=>[],resourceTasks:()=>({mode:'routine',units:tasks.map(task=>({task,seconds:3})),issues:[]})};
+ p.taskSync.resolve=note=>({path:'R.md',id:note.path.split('#^')[1]});
+ p.taskSync.files.set('R.md',tasks);
+ p.taskSync.completeResource=async task=>{task.done=true;};
+ time+=3000;p.record();
+ assert.equal(p.active().resourceClock.task.path,'R.md#^prima');
+ await p.togglePause();
+ time+=5000;p.record();
+ assert.equal(p.active().resourceClock.task.elapsedMs,2000);
+ await p.togglePause();
+ time+=1000;p.record();
+ assert.equal(p.active().resourceClock.task.elapsedMs,3000);
+ await p.resourceTaskAction('complete','R.md#^prima');
+ time+=2000;p.record();
+ assert.equal(p.active().resourceClock.task.path,'R.md#^seconda');
+ assert.equal(p.active().resourceClock.cadenceMs,0);
+ await p.finish();
+ assert.match(day.text,/rdone=5s/);
+ const observations=Array.from(p.state.history[0].resourceSequence.observations);
+ assert.equal(observations.filter(o=>o.task==='R.md#^prima').reduce((n,o)=>n+o.ms,0),3000);
+ assert.equal(observations.filter(o=>o.task==='R.md#^seconda').reduce((n,o)=>n+o.ms,0),2000);
+ assert.equal(tasks[0].done,true);
+ await p.onunload();
+});
+
+for(const cut of ['before-journal','journal','daily','archive','clear','completion-daily','conflict'])test('resource journal recovers runtime interruption after '+cut,async()=>{
+ const {PluginClass,context,getSaved}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const realDate=Date;let time=+new Date('2098-01-03T08:59:59');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const day=await vault.create('2098-01-03.md','~~~TEMPVS\n@Studio = 1h\n+09:00 1h (1h)\n~~~');
+ await p.onload();await p.daily.initialize();
+ const {registerBlock,sessionId}=p.state.history[0];
+ await p.daily.editResourceSequence(registerBlock,sessionId,{note:{path:'R.md',label:'R'}});
+ const task={id:'recupero',path:'R.md',index:0,title:'Recupero',availability:'ready',done:false};
+ // Recovery uses a historical resource fixture, isolated from production
+ // indexing. Install only the model that the simulated interruption needs.
+ p.taskSync={index:()=>[],resourceTasks:()=>({mode:'routine',units:[{task,seconds:60}],issues:[]})};
+ time+=3000;p.record();await p.persist();
+ if(['daily','completion-daily','conflict'].includes(cut)){
+  const write=p.daily.writeSource.bind(p.daily);
+  p.daily.writeSource=async(...args)=>{await write(...args);throw Error('interruzione simulata');};
+ }else if(cut==='archive'){
+  const commit=p.daily.commit.bind(p.daily);
+  p.daily.commit=async(...args)=>{await commit(...args);throw Error('interruzione simulata');};
+ }else{
+  const save=p.saveData.bind(p);
+  p.saveData=async data=>{
+   if(cut==='before-journal'&&data.resourceJournal)throw Error('interruzione simulata');
+   await save(data);
+   if(Boolean(data.resourceJournal)===(cut==='journal'))throw Error('interruzione simulata');
+  };
+ }
+ await assert.rejects(cut==='completion-daily'?p.finish():p.daily.editResourceSequence(registerBlock,sessionId,{complete:true}),/interruzione simulata/);
+ p.clockStopped=true;p.daily.destroy();
+ const next=new PluginClass();await next.onload();
+ if(cut==='conflict'){
+  const changed=day.text.replace('@Studio = 1h','@Studio = 2h');
+  day.text=changed;
+  await assert.rejects(next.daily.initialize(),/Daily modificata/);
+  assert.equal(day.text,changed);
+  assert.ok(getSaved().resourceJournal);
+  await next.onunload();
+  return;
+ }
+ await next.daily.initialize();
+ if(cut==='before-journal'){
+  assert.doesNotMatch(day.text,/rdone=/);
+  assert.equal(next.active().actualSeconds,2);
+  await next.daily.editResourceSequence(registerBlock,sessionId,{complete:true});
+ }
+ assert.match(day.text,/rdone=2s/);
+ assert.equal(next.state.history.filter(r=>r.sessionId===sessionId).length,1);
+ const credits=Array.from(next.state.history.find(r=>r.sessionId===sessionId).resourceSequence.observations);
+ assert.equal(credits.filter(o=>o.task==='R.md#^recupero').reduce((n,o)=>n+o.ms,0),2000);
+ if(cut==='completion-daily')assert.equal(next.state.history[0].completedSeconds,2);
+ else assert.equal(next.active().actualSeconds,2);
+ assert.equal(getSaved().resourceJournal,null);
+ const snapshot=day.text;
+ await next.daily.initialize();
+ assert.equal(day.text,snapshot);
+ assert.equal(next.state.history.filter(r=>r.sessionId===sessionId).length,1);
+ if(cut==='completion-daily')assert.equal(next.state.history[0].completedSeconds,2);
+ else assert.equal(next.active().actualSeconds,2);
+ await next.onunload();
+});
+
+test('explicit legacy adaptation keeps the existing timer ID and credits and rejects ambiguous work',async()=>{
+ const {PluginClass,context}=mockPlugin(false),p=new PluginClass(),vault=p.app.vault;
+ const realDate=Date;let time=+new Date('2098-01-03T08:59:59');
+ context.Date=class extends realDate {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const day=await vault.create('2098-01-03.md','~~~TEMPVS\n@Studio = 2h\n+09:00 1h (1h) [[A.md#Lettura|A]]\n+10:00 1h (1h) [[B.md]] [[C.md]]\n~~~');
+ await p.onload();await p.daily.initialize();
+ const [first,second]=p.state.history;
+ time+=3000;
+ const legacy=p.state.sessions.find(s=>s.id===first.sessionId);
+ legacy.actualSeconds=2;
+ legacy.observedCycles={[time+3000000]:{work:2,tasks:{}}};
+ legacy.headingTimer={cursor:time,lastAt:time,history:[],current:null,breakMs:0,suspendedMs:0};
+ p.lastTick=time;
+ await p.daily.editResourceSequence(first.registerBlock,first.sessionId,{note:first.linkedNotes[0],adapt:true});
+ assert.equal(p.active().id,first.sessionId);
+ assert.equal(p.active().actualSeconds,2);
+ await p.finish();
+ assert.match(day.text,/rdone=2s done=2s/);
+ const secondLegacy=p.state.sessions.find(s=>s.id===second.sessionId);
+ secondLegacy.actualSeconds=2;
+ secondLegacy.observedCycles={[time+3600000]:{work:2,tasks:{}}};
+ const before=day.text;
+ await assert.rejects(p.daily.editResourceSequence(second.registerBlock,second.sessionId,{note:second.linkedNotes[0],adapt:true}),/attribuzione ambigua/);
+ assert.equal(day.text,before);
+ assert.equal(secondLegacy.actualSeconds,2);
+ await p.onunload();
+});
+
+for(const cut of ['journal','daily','refused','expired'])test('pending legacy adaptation protects newer paused observations '+cut,async()=>{
+ const {PluginClass,context,getSaved}=mockPlugin(false),p=new PluginClass();
+ let time=+new Date('2098-01-03T08:59:59');
+ context.Date=class extends Date {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const day=await p.app.vault.create('2098-01-03.md','~~~TEMPVS\n@Studio = 30m\n+09:00 30m! (30m) [[A]] [[B]]\n~~~');
+ await p.onload();await p.daily.initialize();
+ const row=p.state.history[0],source=day.text;
+ time+=3000;
+ const live=p.active();
+ live.actualSeconds=185.063;
+ time+=185063;
+ live.observedCycles={[+new Date('2098-01-03T09:30:00')]:{work:185.063,tasks:{}}};
+ p.lastTick=time;
+ const write=p.daily.writeSource.bind(p.daily);
+ p.daily.writeSource=async(...args)=>{
+  if(cut==='daily')await write(...args);
+  throw Error('interruzione simulata');
+ };
+ if(cut==='journal'||cut==='expired'){
+  const save=p.saveData.bind(p);
+  p.saveData=async data=>{await save(data);if(data.resourceJournal)throw Error('interruzione simulata');};
+ }
+ await assert.rejects(p.daily.editResourceSequence(row.registerBlock,row.sessionId,{
+  note:row.linkedNotes[0],adapt:true,reason:'Destinazione di prova'
+ }),/interruzione simulata/);
+ const journal=getSaved().resourceJournal;
+ if(cut==='refused'){
+  assert.equal(journal,null);
+  assert.equal(day.text,source);
+  assert.equal(live.actualSeconds,185.063);
+  await p.onunload();
+  return;
+ }
+ assert.ok(journal);
+ // Emulate the older bundle continuing to measure after the journal snapshot.
+ const flags=Object.values(getSaved().timerFlags)[0];
+ flags.actualSeconds=233.357;
+ flags.observedCycles[Object.keys(flags.observedCycles)[0]].work=233.357;
+ flags.paused=true;
+ flags.observedAt=time+=48294;
+ p.clockStopped=true;p.daily.destroy();
+ const next=new PluginClass();await next.onload();
+ if(cut==='daily'||cut==='expired'){
+  if(cut==='expired')time+=3600000;
+  const before=day.text;
+  await assert.rejects(next.daily.initialize(),/osservazioni legacy/);
+  assert.equal(day.text,before);
+  await assert.rejects(next.persist(),/Recupero bloccato/);
+  assert.deepEqual(getSaved().resourceJournal,journal);
+  assert.equal(flags.actualSeconds,233.357);
+  return;
+ }
+ await next.daily.initialize();
+ assert.equal(day.text,source);
+ assert.equal(next.active().actualSeconds,233.357);
+ assert.equal(next.active().paused,true);
+ assert.equal(getSaved().resourceJournal,null);
+ await next.daily.initialize();
+ assert.equal(day.text,source);
+ assert.equal(next.active().actualSeconds,233.357);
+ const current=next.state.history[0];
+ await next.daily.editResourceSequence(current.registerBlock,current.sessionId,{
+  note:current.linkedNotes[0],adapt:true,reason:'Nuova scelta documentata'
+ });
+ assert.equal(next.active().resourceSequence.observations[0].ms,233357);
+ assert.equal(next.active().resourceSequence.observations.length,1);
+ assert.equal(next.active().paused,true);
+ await next.onunload();
+});
+
+async function nativeFixture(input='+09:00 [[Studio#Lettura]]',body='1m Uno\n2m Due\n3m Tre'){
+ const {PluginClass,context,notices,getSaved}=mockPlugin(false);
+ let time=+new Date('2099-11-06T08:59:59');
+ context.Date=class extends Date {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}};
+ const p=new PluginClass(),v=dailyVault(p,'@Studio = 1h\n'+input);
+ const file={path:'Studio.md',extension:'md',text:'## Madre\n### Lettura\n~~~tempvs-routine\n'+body+'\n~~~\n- [ ] Non eseguire'};
+ const vault=p.app.vault,read=vault.read,get=vault.getAbstractFileByPath;
+ vault.getAbstractFileByPath=path=>path===file.path?file:get(path);
+ vault.read=async f=>f===file?file.text:read(f);
+ vault.getMarkdownFiles=()=>[v.file,file];
+ await p.onload();
+ await p.daily.syncFile(v.file.path,{force:true});
+ return {p,v,file,notices,PluginClass,getSaved,context,async advance(ms){time+=ms;p.record();await p.routines.pending;
+  if(notices.length)throw Error(notices.join('; '));}};
+}
+test('native routine: daily link, timer and real register writes without Tasks',async()=>{
+ const {p,v,file,advance,notices}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)\n+09:18 5m! (5m)\n+09:25 5m! (5m)');
+ assert.equal(p.taskSync,undefined);
+ assert.match(v.text(),/\+09:00 6m! \(6m\)/);
+ await advance(1000);
+ assert.equal(p.routines.view(p.active()).task.label,'Uno');
+ await advance(40000);
+ await p.togglePause();
+ assert.ok(p.active().paused);
+ await advance(180000);
+ await p.togglePause();
+ if(notices.length)throw Error(notices.join("; "));
+ assert.equal(p.routines.view(p.active()).remaining,20);
+ assert.match(v.text(),/\+09:09 10m!/);
+ assert.match(v.text(),/\+09:19 5m!/);
+ assert.match(v.text(),/\+09:25 5m!/);
+ await advance(20000);
+ assert.equal(p.routines.view(p.active()).task.label,'Due');
+ await advance(10000);
+ await p.routines.perform(p.active(),'next');
+ await advance(5000);
+ await p.routines.perform(p.active(),'complete');
+ assert.equal(p.active(),null);
+ assert.match(v.text(),/\+09:09 10m!/);
+ const row=p.state.history.find(r=>r.nativeRoutine);
+ assert.equal(row.completedSeconds,75);
+ assert.deepEqual(Array.from(row.nativeRoutine.results,r=>r.ms),[60000,10000,5000]);
+ assert.equal(row.nativeRoutine.pause,180000);
+ assert.match(v.text(),/done=75s/);
+ assert.match(file.text,/- \[ \] Non eseguire/);
+ await p.onunload();
+});
+test('native routine: unscheduled link, immediate planning and heading changes',async()=>{
+ const {p,v,file,advance,notices}=await nativeFixture('[[Studio#Lettura]]');
+ const row=p.state.history.find(x=>x.nativeRoutine);
+ assert.equal(row.minutes,6);
+ assert.equal(p.state.sessions.length,0);
+ const b=p.daily.bindings[row.registerBlock],before=v.text();
+ file.text=file.text.replace('2m Due','4m Due');
+ await p.daily.syncFile(file.path,{force:true});
+ assert.equal(v.text(),before);
+ assert.match(notices.join(' '),/2 min/);
+ await p.onunload();
+});
+test('native routine: ordinary heading ignores children and checkboxes',async()=>{
+ const {p,v,advance}=await nativeFixture('+09:00 6m! (6m) [[Studio#Madre]]');
+ const source=v.text();
+ await advance(1000);await advance(4000);
+ assert.equal(p.active().nativeRoutine,undefined);
+ assert.equal(p.active().headingTimer,undefined);
+ assert.equal(v.text(),source);
+ await p.onunload();
+});
+test('native routine: next starts automatically and only once after expiry',async()=>{
+ const {p,v,advance}=await nativeFixture();
+ await advance(1000);
+ await advance(60000);
+ assert.equal(p.routines.view(p.active()).task.label,'Due');
+ await advance(300000);
+ assert.equal(p.active(),null);
+ assert.match(v.text(),/done=360s/);
+ const source=v.text();
+ await p.daily.initialize();
+ assert.equal(v.text(),source);
+ assert.equal(p.state.history.find(r=>r.nativeRoutine).nativeRoutine.results.length,3);
+ await p.onunload();
+});
+test('native routine: reload paused and apply a single exact cascade',async()=>{
+ const {p,advance,v,PluginClass,context,getSaved,notices}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)');
+ await advance(1000);
+ await advance(8555);
+ await p.togglePause();
+ await p.onunload();
+ const q=new PluginClass();
+ q.app=p.app;
+ await q.onload();
+ await q.daily.initialize();
+ q.record();await q.routines.pending;
+ if(notices.length)throw Error(notices.join('; '));
+ assert.equal(q.active().paused,true);
+ assert.equal(q.routines.view(q.active()).remaining,52);
+ assert.equal(q.active().actualSeconds,8.555);
+ const real=context.Date;
+ context.Date=class extends real {static now(){return real.now()+35000;}};
+ await q.togglePause();
+ if(notices.length)throw Error(notices.join('; '));
+ assert.equal(q.active().paused,false);
+ assert.equal(q.active().nativeRoutine.pause,35000);
+ assert.equal(q.active().actualSeconds,8.555);
+ assert.match(v.text(),/tempvs-start:35000/);
+ assert.equal(getSaved().resourceJournal,null);
+ await q.onunload();
+});
+test('native routine: file block estimates are sufficient with no checkbox indexing',async()=>{
+ const {p,v,file}=await nativeFixture();
+ file.text='~~~tempvs\n@Studio 15m\n~~~\n- [ ] ABC';
+ v.edit(v.text().replace(/^\+09:00 .*$/m,'+10:00 [[Studio]]'));
+ await p.daily.syncFile(v.file.path,{force:true});
+ assert.match(v.text(),/\+10:00 15m \(15m\) \[\[Studio\]\]/);
+ assert.equal(p.state.sessions[0].nativeRoutine,undefined);
+ await p.onunload();
+});
+test('native routine: writes protect a concurrent manual edit',async()=>{
+ const {p,v,advance,notices}=await nativeFixture();
+ await advance(1000);
+ await advance(5000);
+ const edited=v.text().replace('Altre note.', 'Testo personale.').replace('@Studio = 1h','@Studio = 2h');
+ v.edit(edited);
+ await p.routines.perform(p.active(),'complete');
+ assert.equal(v.text(),edited);
+ assert.equal(p.active().paused,true);
+ assert.equal(notices.length,1);
+ await p.onunload();
+});
+test('native routine: multiple blocks and invalid durations keep the daily intact',async()=>{
+ const {p,v,file}=await nativeFixture();
+ const before=v.text().replace(/^\+09:00 .*$/m,'+09:00 [[Studio#Lettura]]');
+ v.edit(before);
+ const source=file.text;
+ file.text=source+'\n~~~tempvs-routine\n3m Ancora\n~~~';
+ await assert.rejects(p.daily.syncFile(v.file.path,{force:true}),/routine/);
+ assert.equal(v.text(),before);
+ file.text=source.replace('2m Due','-2m Due');
+ await assert.rejects(p.daily.syncFile(v.file.path,{force:true}),/durata/);
+ assert.equal(v.text(),before);
+ await p.onunload();
+});
+test('native routine: interrupted and completed statuses remain distinct after reload',async()=>{
+ const {p,v,advance}=await nativeFixture();
+ await advance(1000);
+ await advance(40000);
+ const token=p.routines.view(p.active()).token;
+ await p.routines.perform(p.active(),'next',undefined,token);
+ await p.routines.perform(p.active(),'next',undefined,token);
+ assert.equal(p.routines.view(p.active()).task.label,'Due');
+ await advance(120000);
+ await advance(20000);
+ await p.routines.perform(p.active(),'complete');
+ const history=()=>p.state.history.find(r=>r.nativeRoutine).nativeRoutine.results;
+ assert.deepEqual(Array.from(history(),r=>r.outcome),['interrotta','completata','completata in anticipo']);
+ assert.equal(history().reduce((n,r)=>n+r.ms,0),180000);
+ const snapshot=v.text();
+ await p.daily.initialize();
+ assert.equal(v.text(),snapshot);
+ assert.equal(history().length,3);
+ await p.onunload();
+});
+test('native routine: duration edit reports the impact and does not move scheduled rows',async()=>{
+ const {p,v,file,notices}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:08 10m! (10m)');
+ const before=v.text();
+ file.text=file.text.replace('2m Due','5m Due');
+ await p.daily.syncFile(file.path,{force:true});
+ assert.equal(v.text(),before);
+ assert.match(notices.join(' '),/09:09/);
+ assert.match(notices.join(' '),/09:08/);
+ await p.onunload();
+});
+test('native routine: resumed after early completion without moving following rows',async()=>{
+ const {p,v,advance}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)');
+ await advance(1000);
+ await advance(8000);
+ await p.routines.perform(p.active(),'complete');
+ await advance(4000);
+ await p.togglePause();
+ await advance(5200);
+ await p.togglePause();
+ await advance(17000);
+ await p.finish();
+ assert.match(v.text(),/done=29s/);
+ const slot=p.state.sessions.find(t=>t.start==='09:06');
+ assert.equal(new Date(slot.timerStartedAt).getSeconds(),6);
+ assert.equal(slot.actualSeconds,0);
+ assert.equal(p.active(),null);
+ await p.onunload();
+});
+test('native routine: no implicit child lookup, duplicate headings or integration commands',async()=>{
+ const {p,v,file,advance}=await nativeFixture('+09:00 6m! (6m) [[Studio#Madre]]');
+ assert.ok(!p.commands.some(c=>c.id==='plan-task-at-cursor'));
+ file.text+='\n### Lettura\n';
+ const before=v.text().replace(/^\+09:00 .*$/m,'+09:00 [[Studio#Lettura]]');
+ v.edit(before);
+ await assert.rejects(p.daily.syncFile(v.file.path,{force:true}),/ambiguo/);
+ assert.equal(v.text(),before);
+ await p.onunload();
+});
+test('native routine: heading missing a routine remains free when duration supplied',async()=>{
+ const {p,v,advance}=await nativeFixture('+09:00 10m! (10m) [[Studio#Madre]]');
+ await advance(1000);
+ assert.equal(p.active().nativeRoutine,undefined);
+ assert.ok(!p.active().headingTimer);
+ assert.ok(!p.active().resourceSequence);
+ await p.onunload();
+});
+test('native routine: planned duration is reduced only by explicit daily changes',async()=>{
+ const {p,v,file,notices}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:08 10m! (10m)');
+ const before=v.text();
+ file.text=file.text.replace('2m Due','1m Due');
+ await p.daily.syncFile(file.path,{force:true});
+ assert.equal(v.text(),before);
+ assert.match(notices.join(' '),/09:05/);
+ assert.match(notices.join(' '),/Nessun posticipo/);
+ v.edit(v.text().replace('6m! (6m)','5m! (5m)'));
+ await p.daily.syncFile(v.file.path,{force:true});
+ assert.match(v.text(),/09:00 5m! \(5m\)/);
+ assert.match(v.text(),/09:08 10m/);
+ await p.onunload();
+});
+test('native routine: late tick cannot apply a stale click to the following step',async()=>{
+ const {p,advance,context,notices}=await nativeFixture();
+ await advance(1000);
+ const token=p.routines.view(p.active()).token;
+ await p.routines.perform(p.active(),'next',context.Date.now()+63000,token);
+ assert.equal(p.active().nativeRoutine.results.length,1);
+ assert.equal(p.active().nativeRoutine.results[0].ms,60000);
+ assert.equal(p.active().nativeRoutine.elapsed,3000);
+ assert.equal(notices.length,0);
+ await p.onunload();
+});
+test('native routine: time on the daily wins after a future manual reschedule',async()=>{
+ const {p,v,file,advance}=await nativeFixture();
+ v.edit(v.text().replace('+09:00','+10:10'));
+ await p.daily.syncFile(v.file.path,{force:true});
+ await advance(1000);
+ assert.equal(p.active(),null);
+ assert.equal(p.state.sessions[0].start,'10:10');
+ assert.equal(p.state.sessions[0].nativeRoutine.path,'Studio#Lettura');
+ await p.onunload();
+});
+test('native routine: a second occurrence has its own credits and the same source',async()=>{
+ const {p,v,advance,file}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:08 [[Studio#Lettura]]');
+ const reference=file.text;
+ await advance(1000);
+ await advance(360000);
+ await advance(120000);
+ await advance(28000);
+ assert.equal(p.active().start,'09:08');
+ assert.equal(p.routines.view(p.active()).task.label,'Uno');
+ await p.routines.perform(p.active(),'complete');
+ assert.equal(p.active().nativeRoutine.results[0].ms,28000);
+ assert.equal(p.state.history.find(r=>r.completed).nativeRoutine.results.length,3);
+ assert.equal(file.text,reference);
+ await p.onunload();
+});
+test('native routine: daily replay after completion preserves all outcomes and never consults Tasks',async()=>{
+ const {p,v,advance,file,PluginClass}=await nativeFixture();
+ await advance(1000);
+ await advance(10000);
+ await p.routines.perform(p.active(),'complete');
+ await advance(120000);
+ await advance(180000);
+ const snapshot=v.text(),reference=file.text;
+ await p.onunload();
+ const q=new PluginClass();
+ q.app=p.app;
+ q.app.plugins=new Proxy({},{get(){throw Error('No external task provider expected');}});
+ file.text=file.text.replace('2m Due','4m Due');
+ await q.onload();
+ await q.daily.initialize();
+ assert.equal(q.state.history.filter(r=>r.nativeRoutine).length,1);
+ assert.equal(q.state.history.find(r=>r.nativeRoutine).completedSeconds,310);
+ assert.equal(v.text(),snapshot);
+ assert.equal(q.state.history.find(r=>r.nativeRoutine).nativeRoutine.results[1].seconds,120);
+ assert.equal(file.text,reference.replace('2m Due','4m Due'));
+ await q.onunload();
+});
+test('native routine: markdown labels may contain spaces, punctuation and comment delimiters',async()=>{
+ const {p,v,advance}=await nativeFixture('+09:00 [[Studio#Lettura]]','1m Nota --> con % e à');
+ await advance(1000);
+ await advance(60000);
+ const row=p.state.history.find(r=>r.nativeRoutine);
+ assert.equal(row.nativeRoutine.results[0].label,'Nota --> con % e à');
+ assert.match(v.text(),/done=60s/);
+ assert.equal(row.completedSeconds,60);
+ await p.onunload();
+});
+test('native routine: a second routine keeps its metadata after cascading changes',async()=>{
+ const {p,v,advance}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 [[Studio#Lettura]]');
+ await advance(1000);
+ await advance(10000);
+ await p.togglePause();
+ await advance(19000);
+ await p.togglePause();
+ assert.match(v.text(),/\+09:06 .*start:19000/);
+ assert.equal(p.state.history.filter(r=>r.nativeRoutine).length,2);
+ await advance(350000);
+ await advance(1000);
+ assert.equal(p.routines.view(p.active()).remaining,59);
+ await p.onunload();
+});
+test('native routine: daily link without clock accepts a schedule through the ordinary planner',async()=>{
+ const {p,v,advance}=await nativeFixture('[[Studio#Lettura]]');
+ const row=p.state.history.find(r=>r.nativeRoutine),b=p.daily.bindings[row.registerBlock];
+ await p.daily.syncFile(v.file.path,{force:true});
+ assert.equal(p.state.sessions.length,0);
+ const updated=p.state.history.find(r=>r.nativeRoutine);
+ await replanSession(p.daily,updated.registerBlock,b.source,updated.sessionId,{start:new Date("2099-11-06T09:00:00")});
+ await advance(1000);
+ assert.equal(p.active().nativeRoutine.seconds,360);
+ await advance(10000);
+ await p.togglePause();
+ await advance(15000);
+ await p.togglePause();
+ await advance(350000);
+ assert.ok(p.state.history.some(r=>r.nativeRoutine&&r.completed&&r.completedSeconds===360));
+ await p.onunload();
+});
+test('native routine: interrupted on last step with no advance of the next slot',async()=>{
+ const {p,advance,v}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)');
+ await advance(1000);
+ await advance(180000);
+ await advance(40000);
+ await p.routines.perform(p.active(),'next');
+ const row=p.state.history.find(r=>r.nativeRoutine);
+ assert.equal(row.nativeRoutine.results.length,3);
+ assert.equal(row.nativeRoutine.results.at(-1).outcome,'interrotta');
+ assert.equal(row.completedSeconds,220);
+ assert.match(v.text(),/\+09:06 10m!/);
+ await p.onunload();
+});
+test('native routine: scheduled timer remains attached when next planned row is edited manually',async()=>{
+ const {p,advance,v}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)');
+ await advance(1000);
+ await advance(30000);
+ const token=p.routines.view(p.active()).token;
+ v.edit(v.text().replace('+09:06','+09:11'));
+ await p.daily.syncFile(v.file.path,{force:true});
+ assert.equal(p.routines.view(p.active()).token,token);
+ await advance(30000);
+ assert.equal(p.routines.view(p.active()).task.label,'Due');
+ assert.match(v.text(),/\+09:11 10m!/);
+ await p.onunload();
+});
+
+test('native routine: a bare parent heading uses the note estimate even with a child routine',async()=>{
+ const {p,v,file,advance}=await nativeFixture();
+ file.text='~~~tempvs\n@Studio 15m\n~~~\n'+file.text;
+ v.edit(v.text().replace(/^\+09:00 .*$/m,'+09:00 [[Studio#Madre]]'));
+ await p.daily.syncFile(v.file.path,{force:true});
+ assert.match(v.text(),/\+09:00 15m \(15m\) \[\[Studio#Madre\]\]/);
+ assert.equal(p.state.sessions[0].nativeRoutine,undefined);
+ await advance(1000);
+ assert.equal(p.active().headingTimer,undefined);
+ await p.onunload();
 });

@@ -333,3 +333,37 @@
 /* Row diagnostics are independent of syntax colors and never change text. */
 .cm-editor .tempvs-diagnostic-invalid { text-decoration: underline dashed var(--text-error); text-underline-offset: 3px; }
 .cm-editor .tempvs-diagnostic-incomplete { text-decoration: underline dotted var(--text-muted); text-underline-offset: 3px; }
+
+/* Task-first daily agenda; retain native checkbox and wrap narrow views. */
+.tempvs-agenda-task{display:flex;align-items:flex-start;gap:.5em;flex-wrap:wrap;margin:.25em 0;min-width:0}
+.tempvs-agenda-task-time{font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:var(--font-ui-small);overflow-wrap:anywhere}
+.tempvs-agenda-task-label{display:flex;align-items:flex-start;gap:.35em;flex:1;min-width:0;overflow-wrap:anywhere}
+.tempvs-agenda-task-label input{flex-shrink:0;margin-top:.2em}
+
+.tempvs-timer-summary,.tempvs-group-summary{min-width:0;overflow-wrap:anywhere}
+.tempvs-timer-summary{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.tempvs-timer-description{font-weight:600;white-space:pre-wrap}
+.tempvs-timer-task-summary,.tempvs-timer-summary small{font-size:var(--font-ui-small);color:var(--text-muted)}
+.tempvs-timer-reference{cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.tempvs-group-summary{border-inline-start:2px solid var(--background-modifier-border);padding-inline-start:8px}
+.tempvs-session-group button{max-width:100%;white-space:normal}
+
+/* Timer cards stay readable in narrow panes and with long task titles. */
+.tempvs-session-group{display:flex;flex-wrap:wrap;gap:6px;min-width:0;padding:8px 10px}
+.tempvs-session-group .tempvs-session-info{flex:1 1 100%;gap:4px;min-width:0}
+.tempvs-session-heading{min-width:0;gap:4px 10px}
+.tempvs-session-heading span,.tempvs-timer-task-summary,.tempvs-timer-description{min-width:0;overflow-wrap:anywhere}
+.tempvs-timer-summary{max-width:100%;line-height:1.35}
+.tempvs-timer-task-summary{white-space:normal}
+.tempvs-session-group > button{width:auto;min-width:36px;max-width:100%;height:auto;min-height:36px;overflow-wrap:anywhere}
+.tempvs-session-group > details{min-width:0;max-width:100%;flex:1 1 100%}
+.tempvs-resource-task-panel .tempvs-member-list,.tempvs-resource-task-panel .tempvs-member-list > div{min-width:0;max-width:100%}
+.tempvs-resource-task-panel .tempvs-member-list label{min-width:0;overflow-wrap:anywhere}
+.tempvs-resource-task-panel .tempvs-member-list label span{overflow-wrap:anywhere}
+@media (pointer:coarse){
+  .tempvs-session-group > button,.tempvs-timer-reference{min-height:44px}
+}
+.tempvs-task-sequence { overflow-wrap: anywhere; }
+.tempvs-sequence-context, .tempvs-sequence-next { font-size: var(--font-ui-small); }
+.tempvs-sequence-current:not(:empty) { margin-block: .4em; font-weight: 600; }
+.tempvs-task-sequence .tempvs-controls { justify-content: center; }

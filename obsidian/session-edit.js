@@ -5,6 +5,7 @@ import {unifiedAllocationRow} from './daily-allocations.js';
 import {isRegister,prepareDailyPlan,replayKey} from './daily-plan.js';
 import {legacyRecords} from './session-order.js';
 import {canonicalSessionLine} from './canonical-session.js';
+import {elasticChanges} from './elastic-timer.js';
 
 export function dayRecords(plugin,id){
  const binding=plugin.daily.bindings[id];
@@ -26,7 +27,7 @@ export function sessionLine(row,session,date){
   customBreakMinutes:session?.customBreakMinutes??row.customBreakMinutes});
  const wiki=notes.map(n=>'[['+n.path+(n.label&&n.path!==n.label?'|'+n.label:'')+']]').join(' ');
  const line=wiki?text.replace(/^- /,()=>'- '+wiki+' '):text;
- return row.members===undefined?line:withMembers(line,row.sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions);
+ return row.members===undefined?line:withMembers(line,row.sessionId,row.members,row.locked,row.continuous,row.pauseMode,row.actualWorkSeconds,row.cycleAttributions,row.resourceOrder);
 }
 // Materialize only affected shorthand groups. A legacy quick-plan is promoted as
 // a unit because mixing its historical grammar with register rows changes meaning.
@@ -48,7 +49,7 @@ export function replaceSessionRows(binding,records,sessions,replacements){
  return lines.join('\n');
 }
 export function liveTask(plugin,note){
- const t=plugin.taskSync.resolve(note);
+ const t=plugin.taskSync?.resolve(note);
  return t&&plugin.taskSync.files.get(t.path)?.find(task=>task.id===t.id&&!task.error);
 }
 export function assertCompatible(plugin,row,members,task){
@@ -121,7 +122,7 @@ export function editProspectiveMembers(daily,id,expected,key,from,to,mutate,guar
   const parts=prospectiveParts(row,session,from,to);
   const ids=parts.map((_,i)=>i?uid():key);
   const replacements=parts.map((part,i)=>{
-   const draft={...row,sessionId:ids[i],minutes:part.minutes,members:part.members,linkedNotes:part.linkedNotes,...(i?{cycleAttributions:undefined,actualWorkSeconds:undefined}:{})};
+   const draft={...row,resourceOrder:i?undefined:row.resourceOrder,sessionId:ids[i],minutes:part.minutes,members:part.members,linkedNotes:part.linkedNotes,...(i?{cycleAttributions:undefined,actualWorkSeconds:undefined}:{})};
    if(i===1){mutate(draft);if((draft.members.length>1||draft.members.some(m=>m.noBreak))&&draft.members.every(m=>m.seconds!=null))draft.continuous=true;}
    validateSequence(draft,Math.round(part.minutes*60),p.state.defaults);
    const timing={...session,timerStartedAt:new Date(part.from).toISOString(),timerEndsAt:new Date(part.to).toISOString(),
@@ -154,6 +155,7 @@ export function replanSession(daily,id,expected,key,{start,minutes,immediate=fal
   const duration=minutes??row.minutes;
   const seconds=Math.round(duration*60);
   if(!Number.isSafeInteger(seconds)||seconds<1||seconds>86400||duration!==seconds/60||(!Number.isSafeInteger(duration)&&duration!==row.minutes))throw Error('Mantieni la durata esatta esistente oppure indica minuti interi positivi.');
+  if(row.nativeRoutine?.at)throw Error('Routine già avviata: usa i controlli del timer.');
   const draft={...row,minutes:duration,cycleMinutes:duration};
   validateSequence(draft,seconds,p.state.defaults);
   const line=canonicalSessionLine(draft,null,b.date,at);
@@ -163,5 +165,27 @@ export function replanSession(daily,id,expected,key,{start,minutes,immediate=fal
   const budget=plan.budgets?.find(x=>x.areaId===row.areaId),old=b.budgets?.find(x=>x.areaId===row.areaId);
   if(budget&&budget.assigned>budget.seconds&&budget.assigned>(old?.assigned??0))throw Error('Budget dell’area insufficiente.');
   guard();await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
+ });
+}
+
+// All changes in one protected daily transaction; no cross-file writes.
+export function extendTaskSession(daily,key,seconds=60){
+ return daily.queue(async()=>{
+  const p=daily.plugin,session=p.state.sessions.find(s=>s.id===key);
+  const id=session?.noteBlockId,b=daily.bindings[id],at=Date.now();
+  if(!b)throw Error('Daily della sessione non disponibile.');
+  const ctx=await daily.context(b.path);
+  if(ctx?.block.source!==b.source)throw Error('La daily è cambiata. Sincronizzala prima di estendere.');
+  const records=dayRecords(p,id),row=records.find(r=>r.sessionId===key);
+  if(!row)throw Error('Sessione non disponibile.');
+  const changes=elasticChanges(p.state,id,key,seconds,at);
+  const replacements=new Map();
+  for(const [id,change] of changes){
+   const r=records.find(r=>r.sessionId===id);
+   replacements.set(id,[canonicalSessionLine({...r,minutes:change.minutes},null,b.date,new Date(change.start))]);
+  }
+  const source=replaceSessionRows(b,records,p.state.sessions,replacements);
+  const plan=prepareDailyPlan({source,date:b.date,blockId:id,state:p.state,previousSource:b.source,protectedBlockIds:daily.protectedBlocks(id),protectRegisterReplay:true,preserveRegisterHistory:true,registerEdit:{kind:'elastic',id:key,seconds,at,before:replayKey(row)},now:new Date(at)});
+  await daily.commit({...ctx,...plan,originalSource:b.source,preserveSource:true});
  });
 }

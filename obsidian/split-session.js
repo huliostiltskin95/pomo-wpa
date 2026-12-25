@@ -41,16 +41,17 @@ function splitSequence(original,parts,now){
  const oldPaths=(original.members||[]).map(m=>m.path);
  if(!Array.isArray(x.paths)||!Array.isArray(x.credited)||x.paths.length!==oldPaths.length||
     x.credited.length!==oldPaths.length||x.paths.some((p,i)=>p!==oldPaths[i])||
-    x.credited.some(n=>!Number.isFinite(n)||n<0)||!Number.isInteger(x.index)||x.index<0||x.index>oldPaths.length)
+    x.credited.some(n=>!Number.isFinite(n)||n<0)||x.elapsed!==undefined&&(!Array.isArray(x.elapsed)||x.elapsed.length!==oldPaths.length||x.elapsed.some((n,i)=>!Number.isFinite(n)||n<x.credited[i]))||!Number.isInteger(x.index)||x.index<0||x.index>oldPaths.length)
   throw Error('Stato della sequenza TEMPVS non rappresentabile.');
- if(!x.hold&&!x.index&&!x.credited.some(n=>n>0))return null;
+ if(!x.hold&&!x.index&&!(x.elapsed||x.credited).some(n=>n>0))return null;
  const first=parts[0],paths=(first.members||[]).map(m=>m.path);
  if(!first.continuous||now>+sessionBounds(first).end||
-    x.credited.some((n,i)=>n>0&&!paths.includes(oldPaths[i]))||
+    (x.elapsed||x.credited).some((n,i)=>n>0&&!paths.includes(oldPaths[i]))||
     (x.index<oldPaths.length&&!paths.includes(oldPaths[x.index]))||
     paths.some((p,i)=>!oldPaths.includes(p)||i>0&&oldPaths.indexOf(p)<=oldPaths.indexOf(paths[i-1])))
   throw Error('La divisione non può preservare esattamente il lavoro misurato e la sequenza TEMPVS.');
  return {paths,credited:paths.map(p=>x.credited[oldPaths.indexOf(p)]),
+  ...(x.elapsed?{elapsed:paths.map(p=>x.elapsed[oldPaths.indexOf(p)])}:{}),
   index:x.index===oldPaths.length?paths.length:paths.indexOf(oldPaths[x.index]),hold:!!x.hold};
 }
 export function preserveSplitTimerParts(original,parts,now=Date.now()){

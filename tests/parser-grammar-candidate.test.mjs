@@ -167,17 +167,26 @@ test('D009 ordinary allocation writers retain links and cycle durations under bo
 });
 
 import {materializeHeadings,headingMemberParts} from '../obsidian/heading-associations.js';
-test('D009 grouped heading materialization preserves siblings, IDs and task quotas',async()=>{
+test('D009 routine-only grouped materialization preserves siblings, IDs and task quotas',async()=>{
  const source='@Studio = 2h\n+09:00 1h [[Routine#Mattina|Alias]]\n+11:00 30m';
  const date='2090-10-10',blockId='heading-candidate',state=normalizeArchive({sessions:[]});
  let n=0,identified=0;
  const plan=prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,id:()=> 'heading-'+(++n)});
  assert.deepEqual(plan.records.map(r=>r.minutes),[30,30,30]);
- const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x30m ^a\n- [ ] B ⌚️1x15m ^b\n# Sera\n- [ ] C ⌚️1x5m ^c'};
+ const file={path:'Routine.md',text:'# Mattina\n- [ ] A ⌚️1x35m! ^a\n- [ ] B ⌚️1x10m! ^b\n# Sera\n- [ ] C ⌚️1x5m ^c'};
  const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
  const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified++;return t;}};
  const daily={plugin:{app:{vault},taskSync,state},readMarkdown:async f=>f.text};
  const context={file:{path:date+'.md'}};
+ // The new UI-Q04 contract explicitly supersedes materialization of ordinary and mixed scopes.
+ const routineText=file.text;
+ file.text=routineText.replace('35m!','35m');
+ assert.equal(await materializeHeadings(daily,plan,context),source);
+ assert.equal(identified,0);
+ file.text=routineText.replace('- [ ] A','- [x] A').replace('35m!','35m');
+ assert.equal(await materializeHeadings(daily,plan,context),source);
+ assert.equal(identified,0);
+ file.text=routineText;
  const resolved=await materializeHeadings(daily,plan,context);
  assert.equal(identified,2);
  assert.equal(resolved.split('\n').length,4);
@@ -188,7 +197,7 @@ test('D009 grouped heading materialization preserves siblings, IDs and task quot
   assert.deepEqual(replay.records.map(r=>r.minutes),[30,30,30]);
   assert.deepEqual(replay.records.slice(0,2).map(r=>r.sessionId),ids);
   assert.deepEqual(replay.records.slice(0,2).map(r=>r.members.map(m=>[m.path,m.seconds,m.portion])),[
-   [['Routine.md#^a',1500,true]],[['Routine.md#^a',300,true],['Routine.md#^b',900,true]]]);
+   [['Routine.md#^a',1800,true]],[['Routine.md#^a',300,true],['Routine.md#^b',600,true]]]);
   assert.ok(replay.records.slice(0,2).every(r=>r.linkedNotes[0].label==='Alias'));
   assert.ok(replay.records.every(r=>r.planned&&!r.completed));
   assert.equal(replay.budgets[0].assigned,5400);
@@ -256,7 +265,7 @@ test('heading assignments respect Tasks dates on each effective day across midni
  let n=0,identified=0;
  const plan=prepareDailyPlan({source,date,blockId,state,candidateGrammar:true,id:()=> 'date-'+(++n)});
  assert.deepEqual(plan.records.map(r=>r.date),[date,'2090-10-11']);
- const a='- [ ] A ⌚️1x25m ^a',b='- [ ] B ⌚️1x25m 🛫 2090-10-11 ⏳ 2090-10-11 ^b',c='- [ ] C ⌚️1x25m 🛫 2090-10-12 ^c';
+ const a='- [ ] A ⌚️1x25m! ^a',b='- [ ] B ⌚️1x25m! 🛫 2090-10-11 ⏳ 2090-10-11 ^b',c='- [ ] C ⌚️1x25m! 🛫 2090-10-12 ^c';
  const file={path:'Routine.md',text:['# Notte',a,b,c].join('\n')};
  const vault={getMarkdownFiles:()=>[file],getAbstractFileByPath:p=>p===file.path?file:null};
  const taskSync={index:(path,markdown)=>fileTasks(markdown,true).map(t=>({...t,path})),identify:async t=>{identified++;return t;}};
