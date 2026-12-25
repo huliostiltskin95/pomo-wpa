@@ -1,3 +1,10 @@
+## TEMPVS 1.3.2-beta.9 — Checklist nella scheda della sessione
+
+- La scheda mostra le attività in ordine e si aggiorna automaticamente con il timer.
+- Completa registra la conclusione anticipata. Avanti segna l’interruzione. Alla scadenza la spunta compare automaticamente.
+- Le attività ancora da svolgere rimangono visibili anche quando concludi prima la sessione. Il blocco tempvs-routine resta intatto.
+- Installa la prerelease nel vault di collaudo dopo averne salvato una copia.
+
 ## TEMPVS 1.3.2-beta.8 — Routine native
 
 - Inserisci un blocco `tempvs-routine` sotto un titolo e collega il titolo nella daily. La durata deriva dalla somma delle attività.

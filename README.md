@@ -2,7 +2,9 @@
 
 TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e routine nelle note quotidiane di Obsidian. La PWA separata non è più sviluppata; non utilizzare le vecchie istruzioni Dropbox o GitHub Pages. I dati del vault e le release esistenti non vengono cancellati.
 
-## 1.3.2-beta.8 · Routine native
+## 1.3.2-beta.9 · Routine native
+
+La scheda della sessione mostra una checklist in sola lettura. Il timer indica l’attività in corso o in pausa e aggiorna gli esiti alla scadenza, con Completa o con Avanti. La spunta indica il completamento, la croce un’interruzione e la casella vuota un’attività da svolgere. Gli esiti appartengono alla singola sessione della daily. La nota originale resta intatta.
 
 Nella nota Studio.md inserisci il blocco direttamente sotto il titolo.
 

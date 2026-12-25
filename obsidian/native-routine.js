@@ -66,6 +66,9 @@ export function readRun(line){
      !['interrotta','completata','completata in anticipo'].includes(r.outcome))||
     !Number.isSafeInteger(run.elapsed)||run.elapsed<0||!Number.isSafeInteger(run.pause)||run.pause<0||
     (line.match(/<!-- tempvs-run:/g)||[]).length!==1)throw Error('Consuntivo routine non valido.');
+ if(run.pendingSteps!==undefined&&(!run.end||!Array.isArray(run.pendingSteps)||
+    run.pendingSteps.some(step=>!step||typeof step.label!=='string'||!Number.isSafeInteger(step.seconds)||step.seconds<=0)||
+    sum(run.results)+sum(run.pendingSteps)!==run.seconds))throw Error('Attività residue della routine non valide.');
  if(measuredMs(run)>run.seconds*1000||run.results.reduce((n,r)=>n+r.seconds,0)>run.seconds)
   throw Error('Consuntivo superiore alla durata delle attività.');
  return run;
@@ -77,7 +80,14 @@ const sum=steps=>steps.reduce((n,x)=>n+x.seconds,0);
 const duration=seconds=>seconds%60?seconds+'s':seconds/60+'m';
 const ordinary=/^\s*(?:\+(\d\d:\d\d)?\s+)?(\[\[([^\[\]#|\n]+)(?:\|[^\[\]]+)?\]\])\s*$/;
 const direct=/^\s*(?:\+(\d\d:\d\d)?\s+)?(\[\[([^\[\]|\n]+#[^\[\]|\n]+)(?:\|[^\[\]]+)?\]\])\s*$/;
+// Preview is scoped to the daily because relative links can resolve differently.
+const previewKey=(source,path)=>JSON.stringify([source,path]);
+export function routinePreview(daily,source,path){
+ return daily.routinePreviews?.get(previewKey(source,path));
+}
 export async function resolveRoutine(daily,path,source){
+ const key=previewKey(source,path);
+ (daily.routinePreviews??=new Map()).delete(key);
  const at=path.indexOf('#');
  if(at<0||path[at+1]==='^')return null;
  const raw=path.slice(0,at),heading=path.slice(at+1);
@@ -88,6 +98,7 @@ export async function resolveRoutine(daily,path,source){
  const steps=headingRoutine(await daily.readMarkdown(file),heading);
  if(!steps)return null;
  (daily.routineSources??=new Map()).set(file.path,true);
+ daily.routinePreviews.set(key,steps);
  return {steps,seconds:sum(steps),file:file.path};
 }
 
@@ -101,7 +112,7 @@ export async function expandRoutines(daily,source,path){
   const saved=readRun(line);
   if(saved){
    // An offline or edited source must never make saved credits unreadable.
-   if(!saved.end){
+   if(!saved.end||(!saved.pendingSteps&&sum(saved.results)<saved.seconds)){
     try{await resolveRoutine(daily,saved.path,path);}
     catch(error){daily.plugin.routines?.warn(path+':'+i,error.message);}
    }
@@ -140,6 +151,8 @@ export function advanceRoutine(run,steps,at,action='tick'){
  if(index>=steps.length||at<next.at||run.end)return next;
  let delta=at-next.at;
  next.at=at;
+ // Early termination keeps the rest of the sequence as a read-only snapshot.
+ if(action==='finish'&&index+1<steps.length)next.pendingSteps=steps.slice(index+1);
  if(next.paused){
   next.pause+=delta;
   if(action==='finish'){

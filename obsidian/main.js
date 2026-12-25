@@ -1,6 +1,6 @@
 import {mountBreakResourcePicker,confirmBreakResource,breakSessionOptions} from './break-task-picker.js';
 import {RoutineControl} from './routine-control.js';
-import {routineSteps,measuredMs} from './native-routine.js';
+import {routineSteps,measuredMs,routinePreview} from './native-routine.js';
 import {orderedResourceNodes} from './resource-task-order.js';
 import {activeResource,resourceSequenceTotals,resourceSessionIdentity,resourceSessionSignature,resourceTasksComplete} from './resource-sequence.js';
 import {createResourceClock,advanceResourceClock,resourceClockPhase} from './resource-sequence-clock.js';
@@ -325,7 +325,32 @@ class TempvsView extends ItemView {
   }
   renderSessionControls(parent,row,session,block){
     if(row?.nativeRoutine){
-      for(const r of row.nativeRoutine.results)parent.createEl('small',{text:r.label+' · '+readableDuration(Math.round(r.ms/1000))+' · '+r.outcome});
+      const plugin=this.plugin;
+      const live=plugin.routines.current(session);
+      const run=live?.run??row.nativeRoutine;
+      const path=plugin.daily.bindings[block]?.path;
+      const steps=live?.steps??routinePreview(plugin.daily,path,run.path);
+      const recorded=run.results;
+      const pending=run.pendingSteps??steps?.slice(recorded.length)??[];
+      const list=parent.createEl('ul',{cls:'tempvs-routine-checklist',attr:{'aria-label':'Attività della routine'}});
+      const add=(task,state,caption,seconds)=>{
+        const item=list.createEl('li',{cls:'tempvs-routine-item'});
+        item.dataset.state=state;
+        const mark=item.createSpan({attr:{'aria-hidden':'true'}});
+        mark.textContent={done:'☑',interrupted:'⊠',pending:'☐',active:'▶',paused:'Ⅱ'}[state];
+        item.createSpan({cls:'tempvs-routine-label',text:task.label});
+        item.createEl('small',{text:caption+' · '+readableDuration(seconds)});
+      };
+      for(const result of recorded){
+        add(result,result.outcome==='interrotta'?'interrupted':'done',result.outcome,Math.round(result.ms/1000));
+      }
+      for(const [index,task] of pending.entries()){
+        const current=index===0&&!run.end&&(live||run.at);
+        const paused=current&&(run.paused||session?.paused);
+        add(task,current?(paused?'paused':'active'):'pending',current?(paused?'in pausa':'in corso'):'da svolgere',task.seconds);
+      }
+      if(!pending.length&&recorded.reduce((n,r)=>n+r.seconds,0)<run.seconds)
+        list.createEl('li',{text:'Elenco attività non disponibile. Verifica la nota collegata.'});
       return;
     }
 
@@ -512,7 +537,7 @@ class TempvsView extends ItemView {
     }));
     for(const group of groupSessions(sessions)){
       // Task allocations are chronological individual rows, even in a legacy group.
-      if(group.sessions.some(s=>membersOf(rows.get(s.id)||s).length)){
+      if(group.sessions.some(s=>s.nativeRoutine||membersOf(rows.get(s.id)||s).length)){
         for(const s of group.sessions)timeline.push({group:{...group,sessions:[s]},start:+sessionBounds(s).start});
       }else timeline.push({group,start:+sessionBounds(group.sessions[0]).start});
     }
@@ -557,6 +582,7 @@ class TempvsView extends ItemView {
         const notes=row.createEl('td');
         for(const note of record.linkedNotes||[])button(notes,note.label||note.path,()=>plugin.app.workspace.openLinkText(note.path,plugin.dailyNotes[record.registerBlock]?.path||'',false));
         if(!record.linkedNotes?.length)notes.textContent='—';
+        if(record.nativeRoutine)this.renderSessionControls(notes,record,null,record.registerBlock);
         continue;
       }
       body=null;
@@ -607,7 +633,7 @@ class TempvsView extends ItemView {
         const done=group.sessions.filter(s=>s.finished).length;
         info.createEl("small",{cls:"tempvs-muted",text:`${ids.length} ${ids.length===1?'sessione':'sessioni'} · ${durationLabel((end-start)/60000)} · ${done} concluse`+(current?' · '+(current.paused?'Focus sospeso':'In corso'):'')});
       }
-      if(ids.length===1)this.renderSessionControls(item,rows.get(first.id),first,block);
+      if(ids.length===1)this.renderSessionControls(first.nativeRoutine?info:item,rows.get(first.id),first,block);
       if(ids.length>1){
         const detail=info.createEl("details",{cls:"tempvs-session-cycles"});
         const key=ids.join('|');detail.open=expanded.has(key);

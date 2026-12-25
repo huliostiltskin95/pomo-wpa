@@ -78,3 +78,15 @@ test('routine: second-level durations and long names are parsed exactly',()=>{
   {label:'Una breve attività',seconds:30},{label:'Conclusione',seconds:4500}
  ]);
 });
+
+test('routine: early stop preserves untouched items independently of future template changes',()=>{
+ const run={version:1,path:'Studio#H',at:1000,elapsed:0,pause:0,results:[],seconds:360};
+ for(const paused of [true,false]){
+  const closed=advanceRoutine({...run,paused},steps,4200,'finish');
+  const saved=readRun('+09:00 [[Studio#H]]'+runSuffix(closed));
+  assert.equal(saved.results[0].outcome,'interrotta');
+  assert.deepEqual(saved.pendingSteps,steps.slice(1));
+  assert.equal(measuredMs(saved),paused?0:3200);
+  assert.throws(()=>readRun(runSuffix({...closed,pendingSteps:[steps[0]]})));
+ }
+});

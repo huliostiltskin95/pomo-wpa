@@ -90,23 +90,47 @@ try {
       };
       await plugin.daily.syncFile(file.path,{force:true});
       view.selectDay('2099-11-06');
-      await window.tickRoutine(1000);
+      plugin.refresh(true);
     });
+    const card=page.locator('.tempvs-routine-checklist').first();
+    const check=async expected=>{
+      await page.waitForFunction(states=>{
+        const list=document.querySelector('.tempvs-routine-checklist');
+        const items=Array.from(list?.children??[],el=>el.dataset.state);
+        return JSON.stringify(items)===JSON.stringify(states);
+      },expected,{timeout:2500});
+      assert.deepEqual(await card.locator('.tempvs-routine-label').allTextContents(),['Lettura','Elaborazione','Ripasso a voce']);
+    };
+    const source=()=>page.evaluate(()=>plugin.app.vault.getAbstractFileByPath('Studio.md').text);
+    const original=await source();
+    await check(['pending','pending','pending']);
+    await page.evaluate(()=>tickRoutine(1000));
     const sequence=page.locator('.tempvs-task-sequence');
     await sequence.getByText('Lettura',{exact:true}).waitFor({timeout:3000});
+    await check(['active','pending','pending']);
     await page.evaluate(()=>tickRoutine(40000));
     assert.equal(await page.locator('.tempvs-clock').first().textContent(),'01:20');
     await page.locator('.tempvs-pause-button').first().click();
     await page.evaluate(async()=>{await plugin.routines.pending;await tickRoutine(180000);});
+    await check(['paused','pending','pending']);
     assert.equal(await page.locator('.tempvs-clock').first().textContent(),'01:20');
     await page.locator('.tempvs-pause-button').first().click();
     await page.evaluate(async()=>{await plugin.routines.pending;await tickRoutine(5000);});
     await sequence.getByRole('button',{name:'Completa',exact:true}).click();
     await sequence.getByText('Elaborazione',{exact:true}).waitFor({timeout:3000});
+    await check(['done','active','pending']);
     await page.evaluate(()=>tickRoutine(3000));
     await sequence.getByRole('button',{name:'Avanti',exact:true}).click();
     await sequence.getByText('Ripasso a voce',{exact:true}).waitFor({timeout:3000});
+    await check(['done','interrupted','active']);
     await page.evaluate(()=>tickRoutine(180000));
+    await check(['done','interrupted','done']);
+    // TEMPVS can append a separate estimate ledger to this note.
+    assert.equal((await source()).split('\n\n')[0],original);
+    assert.deepEqual(await card.locator('small').allTextContents().then(lines=>lines.map(l=>l.split(' · ')[0])),
+      ['completata in anticipo','interrotta','completata']);
+    await page.evaluate(async()=>{await plugin.daily.syncFile(dailyNote.path,{force:true});plugin.refresh(true);});
+    await check(['done','interrupted','done']);
     const result=await page.evaluate(()=>({time:dailyNote.text,alerts:window.notices,steps:plugin.state.history.find(r=>r.nativeRoutine).nativeRoutine.results}));
     assert.deepEqual(result.steps.map(r=>r.ms),[45000,3000,180000]);
     assert.match(result.time,/done=228s/);
