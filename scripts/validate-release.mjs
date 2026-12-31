@@ -1,13 +1,16 @@
 import {readFileSync,statSync} from "node:fs";
 import assert from "node:assert/strict";
+import {stableVersion} from "./stable-version.mjs";
 const read=path=>JSON.parse(readFileSync(path,"utf8"));
 const root=read("manifest.json"), plugin=read("obsidian/manifest.json"), dist=read("obsidian/dist/manifest.json");
 assert.deepEqual(root,plugin);assert.deepEqual(dist,plugin);
 assert.equal(root.id,"tempo-pomodoro");assert.equal(root.isDesktopOnly,false);
-assert.match(root.version,/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/);
+stableVersion(root.version);
 assert.equal(read("versions.json")[root.version],root.minAppVersion);
 assert.equal(read("package.json").version,root.version);
 assert.equal(read("obsidian/package.json").version,root.version);
+assert.equal(read("package-lock.json").version,root.version);
+assert.equal(read("package-lock.json").packages[""].version,root.version);
 const tag=process.env.GITHUB_REF_TYPE==="tag"?process.env.GITHUB_REF_NAME:process.argv[2];
 if(tag)assert.equal(tag,root.version);
 for(const name of ["main.js","manifest.json","styles.css"])assert.ok(statSync("obsidian/dist/"+name).size>0);

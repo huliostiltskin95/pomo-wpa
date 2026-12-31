@@ -1,7 +1,5 @@
 name: Verify TEMPVS Obsidian
 on:
-  push:
-    branches: [main, 'refactor/obsidian-only', 'ui/**', 'parser/**', 'obsidian-release/**']
   pull_request:
     branches: [main]
   workflow_dispatch:

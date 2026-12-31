@@ -1,4 +1,8 @@
-# Sessioni articolate in task
+# Sessioni e routine native
+
+Da TEMPVS 2.0.0 le routine attive sono blocchi `tempvs-routine` collegati a un heading della daily. La durata deriva dalla somma delle attività; la checklist è un esito della singola sessione, senza modificare checkbox Markdown. Le attività avanzano automaticamente alla scadenza; Completa chiude in anticipo, Avanti interrompe. Una routine arretrata riaperta dopo la fascia termina al checkpoint osservato; le residue restano da svolgere. Vedi [README](../README.md) per esempio e aggiornamento.
+
+## Storico del vecchio modello task individuali (non operativo in 2.0.0)
 
 ## Sequenze esplicite e routine
 Le durate individuali costituiscono tempo di lavoro interno alla sessione e non producono pause fra le task. La sequenza e il regime di pausa sono indipendenti.
