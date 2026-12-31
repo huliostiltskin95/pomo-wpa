@@ -1505,6 +1505,25 @@ export default class TempvsPlugin extends Plugin {
     const defaults=JSON.parse(JSON.stringify(this.state.defaults));
     delete defaults.simple.noteEstimates;
     const now=Date.now();
+    // A daily without a persisted block identifier receives a new transient
+    // id on reindex. Recover only a unique observation for the exact same
+    // daily, schedule, routine and canonical checkpoint; never match by
+    // heading alone or reuse a checkpoint from another occurrence.
+    if(DAILY_AUTHORITY){
+      const routines=this.state.sessions.filter(s=>s.nativeRoutine&&!s.completed&&!s.finished&&!s.dailyRetired&&!s.manualSuperseded);
+      const identity=key=>{try{const fields=JSON.parse(key);return fields.length===6&&fields[0]==='routine'?JSON.stringify(fields.slice(0,5)):null;}catch{return null;}};
+      const signature=s=>JSON.stringify([identity(this.timerKey(s)),this.daily.bindings[s.noteBlockId]?.path,JSON.stringify(s.nativeRoutine)]);
+      for(const s of routines){
+        const key=this.timerKey(s),path=this.daily.bindings[s.noteBlockId]?.path;
+        if(!path||this.timerFlags[key]?.native||routines.filter(r=>signature(r)===signature(s)).length!==1)continue;
+        const matches=Object.entries(this.timerFlags).filter(([old,flag])=>old!==key&&identity(old)===identity(key)&&
+          flag.native?.path===path&&flag.native.source===JSON.stringify(s.nativeRoutine));
+        if(matches.length!==1)continue;
+        const [old,flags]=matches[0];
+        this.timerFlags[key]=flags;delete this.timerFlags[old];
+        s.actualSeconds=measuredMs(flags.native.run)/1000;s.paused=Boolean(flags.native.run.paused);
+      }
+    }
     const currentTimerKeys=DAILY_AUTHORITY?new Set(this.state.sessions.filter(s=>!s.completed&&!s.dailyRetired&&!s.manualSuperseded).map(s=>this.timerKey(s))):null;
     for(const [key,flags] of Object.entries(this.timerFlags))if(!flags.native&&!flags.headingTimer&&!flags.resourceClock&&flags.until<=now||currentTimerKeys&&!currentTimerKeys.has(key))delete this.timerFlags[key];
     for(const session of this.state.sessions){

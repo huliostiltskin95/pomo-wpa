@@ -2165,3 +2165,23 @@ test('native routine: the Finish command closes a paused run beyond its planned 
  assert.match(v.text(),/\+09:06 10m!/);
  await p.onunload();
 });
+
+test('native routine: a live checkpoint from a different daily is never adopted on reindex',async()=>{
+ const {p,v,advance,PluginClass,context,notices,getSaved}=await nativeFixture();
+ await advance(1000);await advance(60000);await advance(770);
+ await p.persist();await p.onunload();
+ const flag=Object.values(getSaved().timerFlags).find(f=>f.native);
+ assert.equal(flag.native.run.elapsed,770);
+ flag.native.path='Daily/another-day.md';
+ const RealDate=context.Date,future=RealDate.now()+5*86400000;
+ context.Date=class extends RealDate {constructor(...args){super(...(args.length?args:[future]));}static now(){return future;}};
+ const q=new PluginClass();q.app=p.app;
+ await q.onload();await q.daily.initialize();q.record();await q.routines.pending;
+ assert.equal(notices.length,0);
+ const run=q.state.history.find(r=>r.nativeRoutine).nativeRoutine;
+ assert.equal(run.results[0].ms,60000);
+ assert.equal(run.results[1].ms,0);
+ assert.equal(run.results[1].outcome,'interrotta');
+ assert.match(v.text(),/done=60s/);
+ assert.equal(q.active(),null);await q.onunload();
+});
