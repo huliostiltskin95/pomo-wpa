@@ -2117,3 +2117,51 @@ test('native routine: a bare parent heading uses the note estimate even with a c
  assert.equal(p.active().headingTimer,undefined);
  await p.onunload();
 });
+
+test('native routine: an abandoned historical run releases the timer without inventing credits or shifting the next slot',async()=>{
+ const {p,v,advance,file,PluginClass,context,notices}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)');
+ await advance(1000);
+ await advance(60000);
+ await advance(770);
+ // Save an active (not paused) checkpoint with the first step finished and
+ // a fraction of the second observed; then reopen several days later.
+ await p.persist();
+ const original=file.text;
+ await p.onunload();
+ const RealDate=context.Date,future=RealDate.now()+5*86400000;
+ context.Date=class extends RealDate {constructor(...args){super(...(args.length?args:[future]));}static now(){return future;}};
+ const q=new PluginClass();q.app=p.app;
+ await q.onload();await q.daily.initialize();q.record();await q.routines.pending;
+ assert.equal(notices.length,0);
+ const run=q.state.history.find(r=>r.nativeRoutine).nativeRoutine;
+ assert.ok(run.end<future);
+ assert.equal(run.results.length,2);
+ assert.equal(run.results[0].outcome,'completata');
+ assert.equal(run.results[1].outcome,'interrotta');
+ assert.equal(run.results[1].ms,770);
+ assert.deepEqual(Array.from(run.pendingSteps,s=>s.label),['Tre']);
+ assert.match(v.text(),/done=61s/);
+ assert.match(v.text(),/\+09:06 10m!/);
+ assert.equal(file.text,original);
+ assert.equal(q.active(),null);
+ const saved=v.text();await q.daily.initialize();q.record();await q.routines.pending;
+ assert.equal(v.text(),saved);
+ await q.onunload();
+});
+test('native routine: the Finish command closes a paused run beyond its planned end without extending the daily',async()=>{
+ const {p,v,advance,notices}=await nativeFixture('+09:00 [[Studio#Lettura]]\n+09:06 10m! (10m)');
+ await advance(1000);await advance(40123);await p.togglePause();
+ await advance(400000);
+ assert.ok(p.active().paused);
+ assert.match(v.text(),/\+09:06 10m!/);
+ await p.finish();
+ assert.equal(notices.length,0);
+ assert.equal(p.active()?.nativeRoutine,undefined);
+ const run=p.state.history.find(r=>r.nativeRoutine).nativeRoutine;
+ assert.equal(run.results[0].ms,40123);
+ assert.equal(run.results[0].outcome,'interrotta');
+ assert.equal(run.pendingSteps.length,2);
+ assert.match(v.text(),/done=40s/);
+ assert.match(v.text(),/\+09:06 10m!/);
+ await p.onunload();
+});

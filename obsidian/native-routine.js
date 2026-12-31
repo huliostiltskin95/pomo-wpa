@@ -212,7 +212,9 @@ export function routineSource(binding,records,sessions,session,run){
  const lines=binding.source.split(/\r?\n/);
  const active=records.find(r=>r.sessionId===session.id);
  if(!active||!active.nativeRoutine)throw Error('Routine non disponibile nella daily.');
- const extension=Math.max(0,Math.ceil(run.pause/1000)-(run.extended||0));
+ // Closing frees the timer; it never requires rescheduling unrelated rows.
+ // Already-applied extensions stay part of the historical reservation.
+ const extension=run.end?0:Math.max(0,Math.ceil(run.pause/1000)-(run.extended||0));
  const changes=shiftedRows(sessions,session,extension*1000);
  const updated={...run,extended:(run.extended||0)+extension};
  for(const [id,change] of changes){

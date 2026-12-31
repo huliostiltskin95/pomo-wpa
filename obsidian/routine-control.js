@@ -1,5 +1,5 @@
 import {Notice} from 'obsidian';
-import {sessionBounds} from '../core/tempo-core.js';
+import {localDateString,sessionBounds} from '../core/tempo-core.js';
 import {resolveRoutine,routineSource,advanceRoutine,measuredMs} from './native-routine.js';
 
 const keyOf=s=>JSON.stringify([s.noteBlockId,s.id,s.timerStartedAt,s.nativeRoutine.path]);
@@ -83,8 +83,14 @@ export class RoutineControl {
    return;
   }
   if(now<=live.run.at||this.blocked===keyOf(s))return;
+  // An intentional pause can be resumed on the same day. An abandoned
+  // pause must not hold subsequent days hostage or extend every second.
+  const end=sessionBounds(s).end;
+  if(live.run.paused&&now>=+end&&localDateString(new Date(now))!==localDateString(end)){
+   this.perform(s,'expire',now);return;
+  }
   const next=advanceRoutine(live.run,live.steps,now);
-  if(next.results.length!==live.run.results.length||next.paused&&now>=+sessionBounds(s).end-1000){
+  if(next.results.length!==live.run.results.length){
    this.perform(s,'tick',now);
   }else{
    live.run=next;
@@ -111,9 +117,9 @@ export class RoutineControl {
   if(!b||!row?.planned||!s.nativeRoutine||!sameRun(row.nativeRoutine,s.nativeRoutine)||p.state.sessions.find(t=>t.id===s.id)!==s)
    throw Error('Sessione cambiata: controlla la daily.');
   const key=keyOf(s);
-  let live=this.current(s);
+  let live=this.current(s),recover=false;
   if(!live){
-   if(action!=='start'&&action!=='resume')throw Error('Attendi il caricamento della routine.');
+   if(!['start','resume','finish'].includes(action))throw Error('Attendi il caricamento della routine.');
    const model=await resolveRoutine(daily,s.nativeRoutine.path,b.path);
    if(!model)throw Error('Blocco routine non trovato.');
    const steps=model.steps;
@@ -130,9 +136,12 @@ export class RoutineControl {
    if(flags?.source===JSON.stringify(stored)&&flags.path===b.path){
     Object.assign(run,flags.run);
    }
-   // No work credit for time outside Obsidian. A suspended clock still
-   // accounts for the complete wall gap before the next resume.
-   if(stored.at&&!run.paused){
+   // A previous run reopened after its reserved end must not capture the
+   // clock indefinitely or try to extend a historical daily by days.
+   // Close at the last observed checkpoint, not at the current wall time.
+   // An explicit Finish is also available before the live timer loads.
+   recover=!!stored.at&&(now>=+sessionBounds(s).end||action==='finish');
+   if(!recover&&stored.at&&!run.paused){
     run.pause+=Math.max(0,now-run.at);
     run.at=now;
    }
@@ -142,13 +151,16 @@ export class RoutineControl {
    live={steps,key,run};
   }
   if(expected&&expected!==live.key+':'+live.run.results.length)return;
-  if(live.run.paused&&!['resume','tick','finish','start'].includes(action))return;
-  if(!live.run.paused&&action==='resume')return;
+  if(live.run.paused&&!['resume','tick','finish','start','expire'].includes(action))return;
+  if(!recover&&!live.run.paused&&action==='resume')return;
   if(action==='start'&&s.nativeRoutine.at&&!live.run.paused&&now<live.run.at)
    throw Error('Orario di ripresa incoerente con la daily.');
   // Only checkpoint observed work. A timer suspended in the background
   // must not complete activities during an unobserved interval.
-  const next=advanceRoutine(live.run,live.steps,now,action);
+  const closingStale=recover||action==='expire';
+  const next=closingStale
+   ?advanceRoutine({...live.run,paused:true},live.steps,live.run.at,'finish')
+   :advanceRoutine(live.run,live.steps,now,action);
   if(action==='tick'&&next.at===live.run.at&&!next.end)return;
   const source=routineSource(b,p.state.history.filter(r=>r.registerBlock===id),p.state.sessions,s,next);
   const context=await daily.context(b.path);

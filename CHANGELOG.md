@@ -1,3 +1,10 @@
+## TEMPVS 1.3.2-beta.10 — Recupero delle routine scadute
+
+- Le attività avanzano alla scadenza anche senza premere Completa; la checklist resta in sola lettura.
+- Una routine rimasta aperta oltre la fascia e riaperta dopo un'interruzione si conclude all'ultimo checkpoint osservato. Le attività già registrate restano intatte; la parziale è interrotta e le residue restano da svolgere.
+- Concludi funziona anche dopo la scadenza e non riprogramma gli impegni successivi. La pausa nello stesso giorno resta recuperabile; una pausa abbandonata non blocca le giornate successive.
+- Versione BRAT di collaudo: 1.3.2-beta.10. La stabile 1.3.1 resta invariata; conservare un backup della daily.
+
 ## TEMPVS 1.3.2-beta.9 — Checklist nella scheda della sessione
 
 - La scheda mostra le attività in ordine e si aggiorna automaticamente con il timer.

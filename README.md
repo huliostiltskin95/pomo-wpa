@@ -2,7 +2,7 @@
 
 TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e routine nelle note quotidiane di Obsidian. La PWA separata non è più sviluppata; non utilizzare le vecchie istruzioni Dropbox o GitHub Pages. I dati del vault e le release esistenti non vengono cancellati.
 
-## 1.3.2-beta.9 · Routine native
+## 1.3.2-beta.10 · Routine native
 
 La scheda della sessione mostra una checklist in sola lettura. Il timer indica l’attività in corso o in pausa e aggiorna gli esiti alla scadenza, con Completa o con Avanti. La spunta indica il completamento, la croce un’interruzione e la casella vuota un’attività da svolgere. Gli esiti appartengono alla singola sessione della daily. La nota originale resta intatta.
 
@@ -26,7 +26,7 @@ Nella nota giornaliera usa il blocco seguente.
 
 La sequenza dura sei minuti. Senza orario la voce resta da programmare. Un link alla sezione madre lascia la sessione libera. Per una stima del file usa il suo blocco `tempvs`. Le task individuali Markdown escono dal flusso di pianificazione a partire dalla beta.8.
 
-Alla scadenza parte l’attività successiva. **Completa** registra la conclusione anticipata e **Avanti** l’interruzione. Una pausa posticipa gli impegni sovrapposti fino al primo spazio sufficiente. Il tempo guadagnato rimane libero. Dopo una modifica alla routine controlla l’avviso e correggi gli orari nella daily.
+Alla scadenza parte l’attività successiva, anche senza premere Completa. Alla riapertura di una routine rimasta aperta oltre la fascia prevista, TEMPVS conserva il tempo misurato e chiude all'ultimo checkpoint; l'attività parziale resta interrotta e le residue da svolgere. Concludi non estende retroattivamente la fascia o gli impegni successivi. Una pausa esplicita resta riprendibile nello stesso giorno. **Completa** registra la conclusione anticipata e **Avanti** l’interruzione. Una pausa posticipa gli impegni sovrapposti fino al primo spazio sufficiente. Il tempo guadagnato rimane libero. Dopo una modifica alla routine controlla l’avviso e correggi gli orari nella daily.
 
 Per il collaudo copia main.js, manifest.json e styles.css nella cartella del plugin tempo-pomodoro di un vault di prova con Obsidian chiuso.
 
