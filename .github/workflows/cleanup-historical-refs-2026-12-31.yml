@@ -1,0 +1,32 @@
+name: One-shot verified historical ref cleanup
+on:
+  push:
+    branches: ['maintenance/ref-cleanup-2026-12-31']
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: tempvs-historical-ref-cleanup-2026-12-31
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.event.created == true && github.ref == 'refs/heads/maintenance/ref-cleanup-2026-12-31'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Dry-run each exact approved ref before any deletion
+        run: python3 maintenance/cleanup-refs.py --dry-run
+      - name: Revalidate and remove only the approved branches
+        run: python3 maintenance/cleanup-refs.py --apply
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tempvs-ref-cleanup-audit
+          path: cleanup-results.json
+          if-no-files-found: warn

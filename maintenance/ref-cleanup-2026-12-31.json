@@ -1,0 +1,336 @@
+{
+  "repository": "huliostiltskin95/pomo-wpa",
+  "releaseVersion": "2.0.0",
+  "releaseCommit": "a9872f8e74c2d337c2970c1401152202771f27f7",
+  "expectedMain": "c0fcc6c6c9bd00ff714786cda9c3796685058520",
+  "maintenanceBranch": "maintenance/ref-cleanup-2026-12-31",
+  "auditIssue": 29,
+  "protectedBranches": [
+    "feature/tempvs-task-hierarchy",
+    "main",
+    "obsidian-release/0.10.0",
+    "obsidian-release/0.11.1",
+    "obsidian-release/1.1.0",
+    "refactor/tempvs-area-only",
+    "refactor/tempvs-canonical-daily",
+    "refactor/tempvs-parser-phase2-core",
+    "research/tempvs-shadow-archive",
+    "obsidian-release/1.3.2-beta.9",
+    "obsidian-release/1.3.2-beta.10",
+    "release/2.0.0-stable-only",
+    "fix/stable-release-draft-recovery",
+    "feat/immersive-focus-colors-v2",
+    "feat/manual-timer-end-time",
+    "feat/quiet-focus-design",
+    "feature/agenda-2-multivista",
+    "feature/planning-interval-areas-dropbox-20261115",
+    "feature/retrospective-session-ledger",
+    "feature/tempvs-ui-phase1-20261104",
+    "feature/tempvs-ui-phase2-20261104",
+    "feature/tempvs-ui-phase3-20261104",
+    "fix/pomodoro-aware-fill-20261104",
+    "obsidian-release/1.3.2-beta.4",
+    "refactor/shared-core",
+    "refactor/tempvs-parser-phase3",
+    "test/tempvs-beta5-final-smoke",
+    "ui/elastic-task-timer",
+    "ui/resource-first-tasks",
+    "ui/task-occurrences",
+    "verify/tempvs-0.10.0"
+  ],
+  "candidates": [
+    {
+      "branch": "brat-pilot/1.3.0-beta.1",
+      "sha": "19f2e8313134eac0f725dbf3488061771e54e042",
+      "anchor": "main"
+    },
+    {
+      "branch": "brat-pilot/1.3.0-beta.2",
+      "sha": "06e2d06e59ed8c28bb58e8de6893d598ad837828",
+      "anchor": "main"
+    },
+    {
+      "branch": "brat-pilot/1.3.0-beta.4",
+      "sha": "ab31f31c9ea9effdbac10b9648effa4f8a63b38b",
+      "anchor": "main"
+    },
+    {
+      "branch": "brat-pilot/1.3.0-beta.5",
+      "sha": "06683c9b315a5a9d771c5932a9abea6981ca19f9",
+      "anchor": "main"
+    },
+    {
+      "branch": "feat/focus-colors-flexible-cycles",
+      "sha": "0e28898ab8407cd0791e5631db27e3047c5313d0",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/coordinated-release-phase4",
+      "sha": "8092c53b760c691321137f0407b2314e17be9a5a",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/immersive-break-task-picker",
+      "sha": "9c279e079d2211bfa35cd2cc223dbbd9a84d1ad6",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/obsidian-dropbox-phase3",
+      "sha": "7e5c1da0f41f009a9f9e001b89a7b614fcc83c98",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/obsidian-integration-phase5",
+      "sha": "cd0b041fba4795c874abee59ea9a511804d8ba01",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/obsidian-plugin-phase2",
+      "sha": "3222d6a39ee6232e5a3af9a2f5bd625f287954a1",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/tempvs-1.1-retrospective",
+      "sha": "7d8b381ed4823c37b9adf8af02cf7ee5c8f1f3bc",
+      "anchor": "main"
+    },
+    {
+      "branch": "feature/tempvs-continuous-task-sequences",
+      "sha": "aa38384a46fd198d1752a2747d870e3fee306cb9",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.11.0",
+      "sha": "328559843b31255db318b1d6aa4cea780d4e59c2",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.5.37",
+      "sha": "695d87280571e1235641b3a789cd8180e2ebc939",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.5.38",
+      "sha": "17ff1ce83a711f497f3a6e17862b73d194d4bd41",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.5.39",
+      "sha": "591c04433b2da9126bba1779a7a209add8cf2b9a",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.5.40",
+      "sha": "bf5ef60ce16bac684fb6788ae2d56b036d7f11cc",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.6.0",
+      "sha": "0b71a4f54f47bfec27992f779e25879a8b248744",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.6.1",
+      "sha": "627cf1357b167e0285a5b8b23fbd76363844a5f1",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.7.0",
+      "sha": "e1593c728cd5d7b87309e6731840f0d082264249",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.7.1",
+      "sha": "95e468f78341bc6a6cabc4c52838f4f1a75a695b",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.0",
+      "sha": "a27a3a8f7e2a7b6ab88579b410ba18d59e9b4690",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.1",
+      "sha": "21f5a18d18f08f59919d5f5a3e64bf74f14acc34",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.10",
+      "sha": "76d964357c171062edf5584bd403557ecb6fd441",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.11",
+      "sha": "21a5fe7d63559554112bb7d2cd5aa5478cdfd40e",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.12",
+      "sha": "2669ec4e36f301bc3b6068aa135faaa0820d0cf9",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.13",
+      "sha": "dae0bac5b72d2e8f6eafc5dba3b359f55d67363f",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.14",
+      "sha": "8f8e27c87d00b0eeb20eba6782a5ce71eae26d61",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.15",
+      "sha": "02eaa9e1e22a243eac04a01b348037c23319110c",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.2",
+      "sha": "11bcef24ba739698268de52d627679f053e3afaf",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.3",
+      "sha": "ecf48b3e6d117175bc0e645a8877e21c33c37967",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.4",
+      "sha": "2dff71fcdb2541ba5619c0015b0d42570669475c",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.5",
+      "sha": "d2e8d2c8f45cc867d7e3d4b850ab66b13ac8ffcd",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.6",
+      "sha": "1dc1387440c54f56dfdc7b918f2cb404baeda048",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.7",
+      "sha": "b2ab831f515b416bfe71ca21243c2dc2c279dc8f",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.8",
+      "sha": "7494dd13f88661e4539c296495de7f8265250e30",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.8.9",
+      "sha": "18ec0e00f5a693610239f72456a4b87751d8d739",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.9.0",
+      "sha": "33f84f1c4298bb54bb8387745ccc89bd0fffbdaa",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/0.9.1",
+      "sha": "68c151c22725f72b65600181ed277d76af096e61",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/1.0.0",
+      "sha": "d66f7e110823d2cf7ff09b3bdb24d4fa66b33911",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/1.1.1",
+      "sha": "835f48e356d6cb29faf9024cf4c806c120d2e4d9",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/1.2.0",
+      "sha": "aa38384a46fd198d1752a2747d870e3fee306cb9",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/1.3.0",
+      "sha": "b310fdedfa8ee6477d124f86832d177369da03a3",
+      "anchor": "main"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.8",
+      "sha": "b9bbc8a60f338bf244a411baa19b164425c79942",
+      "anchor": "main"
+    },
+    {
+      "branch": "parser/daily-no-break",
+      "sha": "b9a5ef0cb72226b19ab6bdd0bb63ea5461c3b35e",
+      "anchor": "main"
+    },
+    {
+      "branch": "refactor/obsidian-only",
+      "sha": "93368c86cb91f89f436e94642954f235fbc9b0a7",
+      "anchor": "main"
+    },
+    {
+      "branch": "refactor/shared-core-platform-adapters",
+      "sha": "2209007e48ec324ac6db792e64333dae1e7650d9",
+      "anchor": "main"
+    },
+    {
+      "branch": "release-candidate/tempvs-1.3.0",
+      "sha": "b310fdedfa8ee6477d124f86832d177369da03a3",
+      "anchor": "main"
+    },
+    {
+      "branch": "test/tempvs-parser-baseline",
+      "sha": "ae43bf476b1f0da7b51800c997cd2be590733a31",
+      "anchor": "main"
+    },
+    {
+      "branch": "brat-pilot/1.3.0-beta.3",
+      "sha": "1085e0cd487f52ede9585ebab860f5c7c67ac1e4",
+      "anchor": "tag",
+      "tag": "1.3.0-beta.3"
+    },
+    {
+      "branch": "obsidian-release/1.3.1",
+      "sha": "4a97ddaa7b710b4e86ca526a5dc1812367bd5d72",
+      "anchor": "tag",
+      "tag": "1.3.1"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.1",
+      "sha": "db2d99da80192aa64533eb0f31f66272f2f11dab",
+      "anchor": "tag",
+      "tag": "1.3.2-beta.1"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.2",
+      "sha": "90a76de0c0bb38e945528e818c8ba81ee9f3f865",
+      "anchor": "tag",
+      "tag": "1.3.2-beta.2"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.3",
+      "sha": "8f4d3a5f2421d442e039059557cb2dcd19ccf379",
+      "anchor": "tag",
+      "tag": "1.3.2-beta.3"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.5",
+      "sha": "6236a7feaea6183a75b084d2c51ec30434c33cfd",
+      "anchor": "tag",
+      "tag": "1.3.2-beta.5"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.6",
+      "sha": "bfb4384d1ee50a06e8a4a13125cf8f1d6e328d67",
+      "anchor": "tag",
+      "tag": "1.3.2-beta.6"
+    },
+    {
+      "branch": "obsidian-release/1.3.2-beta.7",
+      "sha": "97cbd619024c12ba6a1ceaa7e018a4caf5fbeb43",
+      "anchor": "tag",
+      "tag": "1.3.2-beta.7"
+    }
+  ]
+}
