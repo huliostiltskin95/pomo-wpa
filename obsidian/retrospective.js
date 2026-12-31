@@ -1,11 +1,14 @@
-import {finalizeCycles} from './cycle-attribution.js';
+import {readResourceSequenceRow,resourceSequenceRow} from './resource-sequence-syntax.js';
+import {completeResource,activeResource,resourceSequenceTotals} from './resource-sequence.js';
+import {resourceCredits} from './resource-credits.js';
+import {finalizeCycles,headingTiming} from './cycle-attribution.js';
 import {withMembers,recordedShares,fileCredits} from './shared-sessions.js';
 import {sequenceSnapshot} from './task-sequence.js';
 import {noteLinks} from './notes-integration.js';
 import {canonicalDuration,formatCanonicalRow,isCanonicalDaily} from './canonical-daily.js';
 import {localDateString,sessionBounds,formatTime} from '../core/tempo-core.js';
 
-const metadata=/\s+<!-- tempvs-(?:start|allocation|tasks):[^]*? -->/g;
+const metadata=/\s+<!-- tempvs-(?:start|allocation|tasks|run):[^]*? -->/g;
 export function completionSuffix(text){
  const m=/\s+done(?:=(\d+)s)?(?=\s|$)(.*)$/i.exec(text);
  if(!m)return null;
@@ -16,12 +19,15 @@ export function completionSuffix(text){
  return {base:text.slice(0,m.index).trim(),linkedNotes:noteLinks(links),seconds};
 }
 export function completionOfLine(line){
- return /^\s*[+-]/.test(line)?completionSuffix(line.replace(metadata,'').trim()):null;
+ if(!/^\s*[+-]/.test(line))return null;
+ const sequence=/^\s*\+/.test(line)?readResourceSequenceRow(line):null;
+ return completionSuffix((sequence?.planning??line).replace(metadata,'').trim());
 }
 export function completedSlot(slot,completion){
  if(!slot.start)throw Error('Una sessione conclusa richiede un orario.');
  const gross=Math.round(slot.minutes*60),seconds=completion.seconds??gross;
- if(seconds<0||seconds>gross)throw Error('Il consuntivo non può superare la durata della sessione.');
+ if(slot.resourceSequence&&resourceSequenceTotals(slot.resourceSequence).work>seconds)throw Error('Crediti superiori al consuntivo globale.');
+ if(seconds<0||seconds>gross&&!headingTiming(slot.cycleAttributions))throw Error('Il consuntivo non può superare la durata della sessione.');
  return {...slot,planned:false,completed:true,completedSeconds:seconds,linkedNotes:completion.linkedNotes.length?completion.linkedNotes:slot.linkedNotes||[]};
 }
 export function decorateCompletion(line,row){
@@ -45,10 +51,27 @@ function compactLine(r,clock,count=1){
 }
 function individual(r,s,date,canonical,seconds,dailyAuthority=false){
  const clock=clockOf(s,date);
+ if(r.resourceSequence){
+  let sequence=s?.resourceSequence??r.resourceSequence;
+  const completed=seconds!==undefined||r.completed;
+  if(completed&&activeResource(sequence))sequence=completeResource(sequence,{manual:true});
+  const base=formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,visibleNoBreak:r.visibleNoBreak,...clock,id:'slot-'+r.sessionId});
+  return resourceSequenceRow(base,sequence,{completed,completedSeconds:seconds??r.completedSeconds??null});
+ }
  const plain=canonical&&dailyAuthority&&!r.locked&&r.members===undefined&&!r.continuous&&r.actualWorkSeconds===undefined&&r.cycleAttributions===undefined;
  const line=canonical?formatCanonicalRow({minutes:r.minutes,cycleMinutes:r.minutes,visibleNoBreak:r.visibleNoBreak,linkedNotes:seconds===undefined&&!r.completed?r.linkedNotes:[],...clock,id:plain?undefined:'slot-'+r.sessionId},{candidate:plain}):
   compactLine(r,clock)+' <!-- tempvs-allocation:slot-'+r.sessionId+' -->';
  const decorated=decorateCompletion(line,{...r,completed:seconds!==undefined||r.completed,completedSeconds:seconds??r.completedSeconds});
+ if(s?.headingTimer&&seconds!==undefined){
+  const timer=s.headingTimer;
+  const {cycles,work}=finalizeCycles(r,s,seconds);
+  if(!cycles.length)cycles.push({end:timer.doneAt,work:0,tasks:[],note:null});
+  const segments=[...(timer.history||[])];
+  if(timer.current)segments.push({...timer.current,elapsed:timer.elapsed,actual:timer.actual});
+  cycles[0].headingTiming={wallMs:timer.doneAt-+sessionBounds(s).start,suspendedMs:timer.suspendedMs,waitingMs:timer.waitingMs,
+   breakMs:timer.breakMs,budget:timer.budget,segments:segments.map(({label,path,seconds,elapsed,actual,mode})=>({label,path,seconds,elapsed,actual,mode}))};
+  return withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,work,cycles,r.resourceOrder);
+ }
  if(r.cycleAttributions!==undefined){const result=seconds===undefined?{cycles:r.cycleAttributions,work:r.actualWorkSeconds}:finalizeCycles(r,s,seconds);return withMembers(decorated,r.sessionId,r.members||[],r.locked,r.continuous,r.pauseMode,result.work,result.cycles);}
  const work=r.actualWorkSeconds??(r.continuous&&seconds!==undefined?Math.min(seconds,Math.max(0,Math.floor(s?.actualSeconds||0))):undefined);
  const members=r.actualWorkSeconds===undefined&&r.continuous&&seconds!==undefined?sequenceSnapshot(s,r.members||[],work):r.members;
@@ -98,14 +121,15 @@ export function expandCompletedRows(binding,records,sessions,completed,{dailyAut
  return lines.join('\n');
 }
 // Only explicit completed daily rows contribute to this derived ledger.
-export function retrospectiveTotals(state,bindingPath,resolve){
+export function retrospectiveTotals(state,bindingPath,resolve,{includeHeadingTimers=true}={}){
  const totals=new Map();
  for(const r of state.history){
   if(!r.completed||!r.registerBlock||!bindingPath(r.registerBlock))continue;
+  if(!includeHeadingTimers&&headingTiming(r.cycleAttributions))continue;
   const source=bindingPath(r.registerBlock),gross=r.completedSeconds??Math.round(r.minutes*60);
-  if(r.cycleAttributions!==undefined){for(const c of fileCredits(r,gross)){if(!c.path||!c.seconds)continue;const target=c.path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+c.seconds);totals.set(key,a);}continue;}
+  if(r.resourceSequence||r.cycleAttributions!==undefined){for(const c of fileCredits(r,gross)){if(!c.path||!c.seconds)continue;const target=c.path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+c.seconds);totals.set(key,a);}continue;}
   // Unresolved destinations still occupy their share; never credit it to another note.
-  if(r.members!==undefined){
+  if(r.members!==undefined&&(r.members.length||r.continuous||r.actualWorkSeconds!==undefined)){
    const {shares,residual}=recordedShares(r,gross);
    const add=(path,seconds)=>{if(!path||!seconds)return;const target=path.split('#')[0],key=resolve(target,source)||target.replace(/\.md$/i,'')+'.md';
     const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+seconds);totals.set(key,a);};
@@ -113,10 +137,9 @@ export function retrospectiveTotals(state,bindingPath,resolve){
    const notes=r.linkedNotes||[];if(notes.length===1)add(notes[0].path,residual);
    continue;
   }
-  const keys=[...new Set((r.linkedNotes||[]).map(n=>{const target=n.path.split('#')[0];return resolve(target,source)||target.replace(/\.md$/i,'')+'.md';}))].sort();
-  if(!keys.length)continue;
-  const each=Math.floor(gross/keys.length),remainder=gross%keys.length;
-  keys.forEach((key,i)=>{const a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+each+Number(i<remainder));totals.set(key,a);});
+  for(const c of resourceCredits(r.linkedNotes,gross,path=>resolve(path,source))){
+   const key=c.path.split('#')[0],a=totals.get(key)||new Map();a.set(r.area,(a.get(r.area)||0)+c.seconds);totals.set(key,a);
+  }
  }
  return totals;
 }

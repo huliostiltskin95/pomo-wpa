@@ -4,7 +4,7 @@ import {normalizeArchive} from '../core/tempo-simple.js';
 import {prepareDailyPlan,applyDailyPlan} from '../obsidian/daily-plan.js';
 import {creditedWork} from '../obsidian/daily-register.js';
 import {parseTask,taskTarget} from '../obsidian/task-syntax.js';
-import {splitCredit,fileCredits,readMembers,withMembers,distributeParts,recordedShares} from '../obsidian/shared-sessions.js';
+import {splitCredit,fileCredits,readMembers,withMembers,distributeParts,recordedShares,individualTaskShares} from '../obsidian/shared-sessions.js';
 import {assertCompatible,memberEdit} from '../obsidian/session-edit.js';
 import {alternate,propose,applyOrder} from '../obsidian/alternate.js';
 
@@ -69,4 +69,39 @@ test('recorded task shares survive daily completion and never exceed recorded gr
  assert.equal(row.members.length,2);
  const {shares,residual}=recordedShares(row,900);
  assert.deepEqual(shares.map(s=>s.share),[150,300]);assert.equal(residual,450);
+});
+
+test('individual heading credits distinguish modes and historical evidence',()=>{
+ const ordinary={...a,share:60};
+ const routine={...b,share:60};
+ const row={
+  minutes:5,completed:true,completedSeconds:120,actualWorkSeconds:120,
+  linkedNotes:[{path:'X#Focus',label:'Focus'}],
+  cycleAttributions:[{
+   end:1000,work:120,note:{path:'X#Focus',label:'Focus'},
+   tasks:[ordinary,routine].map(m=>({path:m.path,label:m.label,seconds:m.share})),
+   headingTiming:{
+    wallMs:120000,suspendedMs:0,waitingMs:0,breakMs:0,budget:300,
+    segments:[
+     {path:a.path,label:a.label,seconds:300,elapsed:60,actual:60,mode:'ordinary'},
+     {path:b.path,label:b.label,seconds:600,elapsed:60,actual:60,mode:'routine'}
+    ]
+   }
+  }]
+ };
+ assert.deepEqual(individualTaskShares(row,120).map(m=>m.path),[b.path]);
+ assert.equal(recordedShares(row,120).shares.length,2);
+ assert.equal(fileCredits(row,120).reduce((n,m)=>n+m.seconds,0),120);
+
+ const legacy=JSON.parse(JSON.stringify(row));
+ for(const s of legacy.cycleAttributions[0].headingTiming.segments)delete s.mode;
+ assert.deepEqual(individualTaskShares(legacy,120),[]);
+
+ const proven={...legacy,continuous:true,pauseMode:'off',
+  members:[a,b].map(m=>({...m,noBreak:true}))};
+ assert.equal(individualTaskShares(proven,120).length,2);
+
+ const invalid=JSON.parse(JSON.stringify(row));
+ invalid.cycleAttributions[0].headingTiming.segments[0].mode='unknown';
+ assert.throws(()=>individualTaskShares(invalid,120),/Tempi della sessione/);
 });

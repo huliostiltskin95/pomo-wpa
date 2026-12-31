@@ -1,3 +1,58 @@
+## TEMPVS 2.0.0 — Routine native e release stabili progressive
+
+- Promozione della versione 1.3.2-beta.10 già verificata: nessuna nuova migrazione o modifica del motore rispetto alla beta.10.
+- Le routine sono blocchi `tempvs-routine` sotto un heading, indipendenti dalle checkbox Markdown/Obsidian Tasks. La daily deriva la durata dalle attività e ospita i relativi esiti. La checklist si aggiorna automaticamente alla scadenza; Completa anticipa la chiusura, Avanti registra un'interruzione.
+- Recupero delle routine arretrate: conserva solo il tempo osservato, registra come interrotta l'attività parziale e lascia le residue da svolgere. Concludi non posticipa gli impegni successivi; gli snapshot compatibili sono riconciliati senza perdita o duplicazione.
+- **Compatibilità con la stabile 1.3.1:** le task individuali Markdown non vengono più pianificate/gestite dal Timer. Per le stime ordinarie usa un blocco `tempvs`; per le routine usa un blocco `tempvs-routine`. Il nuovo formato e i controlli sostituiscono il vecchio modello operativo: per questo il rilascio è major. Non riscrivere automaticamente le vecchie daily.
+- **Aggiornamento:** da 1.3.1 o precedente conserva un backup del vault, verifica le vecchie pianificazioni in un vault di prova e aggiorna in modo coordinato tutti i dispositivi prima di usare la nuova sintassi. Da 1.3.2-beta.10 è sufficiente selezionare la versione stabile/latest in BRAT e aggiornare tutti i lettori; nessuna conversione aggiuntiva. Non installare una versione precedente su daily già aggiornate.
+- Da ora in avanti GitHub pubblica soltanto release stabili MAJOR.MINOR.PATCH progressive, dopo verifica completa. Il collaudo di nuove modifiche avviene sui branch/PR e, quando necessario, in un vault di prova con gli artefatti CI. I tag e le release storiche restano disponibili per recupero. Il collaudo fisico sui propri dispositivi va distinto dai controlli automatici.
+
+## TEMPVS 1.3.2-beta.10 — Recupero delle routine scadute
+
+- Le attività avanzano alla scadenza anche senza premere Completa; la checklist resta in sola lettura.
+- Una routine rimasta aperta oltre la fascia e riaperta dopo un'interruzione si conclude all'ultimo checkpoint osservato. Le attività già registrate restano intatte; la parziale è interrotta e le residue restano da svolgere.
+- Concludi funziona anche dopo la scadenza e non riprogramma gli impegni successivi. La pausa nello stesso giorno resta recuperabile; una pausa abbandonata non blocca le giornate successive.
+- Versione BRAT di collaudo: 1.3.2-beta.10. La stabile 1.3.1 resta invariata; conservare un backup della daily.
+
+## TEMPVS 1.3.2-beta.9 — Checklist nella scheda della sessione
+
+- La scheda mostra le attività in ordine e si aggiorna automaticamente con il timer.
+- Completa registra la conclusione anticipata. Avanti segna l’interruzione. Alla scadenza la spunta compare automaticamente.
+- Le attività ancora da svolgere rimangono visibili anche quando concludi prima la sessione. Il blocco tempvs-routine resta intatto.
+- Installa la prerelease nel vault di collaudo dopo averne salvato una copia.
+
+## TEMPVS 1.3.2-beta.8 — Routine native
+
+- Inserisci un blocco `tempvs-routine` sotto un titolo e collega il titolo nella daily. La durata deriva dalla somma delle attività.
+- Il timer registra scadenza, completamento anticipato e interruzione. Alla ripresa sposta solo gli impegni sovrapposti.
+- Il supporto alle task individuali è stato rimosso. Per le stime dei file usa il blocco `tempvs`. Conserva una copia del vault prima della prova e verifica le vecchie pianificazioni in un vault separato.
+- Versione di collaudo. Il formato delle routine richiede la stessa versione su tutti i dispositivi.
+
+## 1.3.2-beta.7
+
+- Timer individuali per le task di un heading, sospensione manuale, sforamento esplicito e consuntivo nella daily.
+
+## TEMPVS 1.3.2-beta.6 — Layout Timer e riapertura task
+
+Schede leggibili a larghezze ridotte, test di riapertura e conservazione dei consuntivi.
+
+## TEMPVS 1.3.2-beta.5 — Aggiornamento task nel Timer
+
+Aggiorna il riepilogo dopo modifiche alle risorse e aggiornamenti della cache Obsidian.
+
+## TEMPVS 1.3.2-beta.4 — Riepilogo delle sessioni nel Timer
+
+Descrizioni, risorse navigabili e task visibili nelle schede e nei gruppi chiusi. Restano i limiti funzionali della beta.3.
+
+## TEMPVS 1.3.2-beta.1 — Agenda per task e ricorrenze
+
+- Nel pannello giornaliero le task aperte sostituiscono la riga generica della sessione: orari individuali nell’ordine delle quote già assegnate, con le pause rispettate nelle sequenze di lavoro. I controlli della sessione rimangono accessibili.
+- Completamento manuale tramite checkbox e API ufficiale di Obsidian Tasks. La ricorrenza successiva conserva stima e regola di ripetizione, ma non eredita il riferimento TEMPVS, i suoi orari o il suo marcatore di pianificazione. La daily e il consuntivo rimangono invariati.
+- Quando non restano task aperte, riappare la sessione ordinaria. Nessun arresto del timer o completamento implicito. Nessuna nuova grammatica o migrazione.
+- Richiede Obsidian Tasks attivo e compatibile con apiV1.executeToggleTaskDoneCommand; una transizione di stato non riconosciuta viene rifiutata senza salvare. I riferimenti storici rimangono consultabili nel dettaglio.
+
+**Prerelease BRAT per il collaudo personale.** La stabile 1.3.1 resta invariata. Provare una sessione singola, più task in una sessione, una ricorrenza e la riapertura del vault; controllare che le ore e i consuntivi non cambino. Backup consigliato.
+
 ## TEMPVS 1.3.1 — Sessioni daily senza pause
 
 - Suffisso `!` dopo la durata canonica: `+10:55 15m!`, `+08:00 1h! (1h)`, `+08:00 2h!`. Disattiva le pause automatiche senza cambiare durata lorda, orario o suddivisione.

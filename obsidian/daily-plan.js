@@ -1,4 +1,5 @@
 import {PILOT_PROFILE,DAILY_AUTHORITY} from './pilot-profile.js';
+import {elasticChanges,expectedElasticRow} from './elastic-timer.js';
 import {isCanonicalDaily} from './canonical-daily.js';
 import {bareSessionRow} from './shared-sessions.js';
 import {completionOfLine} from './retrospective.js';
@@ -197,15 +198,48 @@ function correctNoteWork(previous,seconds){
  return previous?.noteEstimateId?{[previous.noteEstimateId]:seconds}:{};
 }
 // Compare source-owned fields, not source positions or object key ordering.
-const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','focusMinutes','customBreakMinutes','cycleMinutes'];
+const replayFields=['areaId','area','date','start','minutes','planned','completed','completedSeconds','linkedNotes','members','locked','continuous','pauseMode','actualWorkSeconds','cycleAttributions','resourceOrder','focusMinutes','customBreakMinutes','cycleMinutes'];
 const replayValue=value=>Array.isArray(value)?value.map(replayValue):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,replayValue(value[k])])):value;
-export const replayKey=row=>JSON.stringify(replayFields.map(key=>replayValue(row[key])));
+export const replayKey=row=>JSON.stringify([...replayFields.map(key=>replayValue(row[key])),...(row.resourceSequence?[replayValue(row.resourceSequence)]:[])]);
 // Explicit writers authorize only their own record changes; automatic replay has no exception.
 export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  const registered=new Set(state.history.filter(h=>h.registerBlock===proposal.blockId).map(h=>h.sessionId));
  const preserved=new Set(),completions=new Map(proposal.registerCompletions||[]);
  const edit=proposal.registerEdit;
  const corrections=new Set(proposal.registerCorrectionIds||[]);
+ if(edit?.kind==='resource'){
+  const previous=state.history.filter(r=>r.registerBlock===proposal.blockId);
+  const old=previous.find(r=>r.sessionId===edit.id);
+  if(!old?.planned||replayKey(old)!==edit.before||proposal.records?.length!==previous.length||
+     completions.size||corrections.size)throw Error('La sequenza da modificare è cambiata.');
+  for(const row of previous){
+   const next=proposal.records.find(r=>r.sessionId===row.sessionId);
+   const adapted=edit.adapt?{members:undefined,locked:undefined,continuous:undefined,
+    pauseMode:row.visibleNoBreak?'off':undefined,resourceOrder:undefined}:{};
+   const expected=row===old?{...row,...adapted,resourceSequence:edit.next,linkedNotes:edit.next.resources.map(r=>r.note)}:row;
+   if(!next||replayKey(next)!==replayKey(expected))throw Error('La modifica altererebbe altre proprietà della sessione.');
+  }
+ }
+ if(edit?.kind==='elastic'){
+  const previous=state.history.filter(h=>h.registerBlock===proposal.blockId);
+  const old=previous.find(r=>r.sessionId===edit.id);
+  if(!old||replayKey(old)!==edit.before||completions.size||corrections.size||!proposal.records||proposal.records.length!==previous.length)
+   throw Error('La sessione da estendere è cambiata.');
+  const changes=elasticChanges(state,proposal.blockId,edit.id,edit.seconds,edit.at);
+  for(const row of previous){
+   const next=proposal.records.find(r=>r.sessionId===row.sessionId),change=changes.get(row.sessionId);
+   if(!next||replayKey(next)!==replayKey(change?expectedElasticRow(row,change):row)||Boolean(next.visibleNoBreak)!==Boolean(row.visibleNoBreak))
+    throw Error('L’estensione modificherebbe un’altra riga o le sue associazioni.');
+   if(change){
+    const s=proposal.sessions.find(s=>s.id===row.sessionId),bounds=s&&sessionBounds(s);
+    if(!bounds||+bounds.start!==change.start||+bounds.end!==change.end)throw Error('Orari dell’estensione non corrispondenti.');
+   }else{
+    const before=state.sessions.find(s=>s.id===row.sessionId),after=proposal.sessions.find(s=>s.id===row.sessionId);
+    if(before&&after&&+sessionBounds(before).start===+sessionBounds(after).start&&+sessionBounds(before).end===+sessionBounds(after).end)preserved.add(row.sessionId);
+   }
+  }
+  return preserved;
+ }
  // Explicit text replay is authoritative. A live, unchanged session keeps
  // its timer observations; a changed or removed slot has no residual credit.
  if(proposal.sourceAuthority&&!edit&&!completions.size&&!corrections.size){
@@ -213,6 +247,16 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
    const next=proposal.sessions.find(s=>s.id===old.id);
    const before=state.history.find(r=>r.sessionId===old.id&&r.registerBlock===proposal.blockId);
    const after=proposal.records?.find(r=>r.sessionId===old.id);
+   if(old.nativeRoutine?.at&&!old.finished&&before?.planned&&
+      (!after?.nativeRoutine||after.nativeRoutine.path!==before.nativeRoutine.path||
+       !next||+sessionBounds(next).start!==+sessionBounds(old).start||
+       !after.nativeRoutine.at||after.nativeRoutine.at<before.nativeRoutine.at||
+       after.nativeRoutine.results.length<before.nativeRoutine.results.length||
+       before.nativeRoutine.results.some((step,i)=>JSON.stringify(step)!==JSON.stringify(after.nativeRoutine.results[i]))))
+    throw Error('Routine in corso: conserva collegamento, inizio e consuntivo nella daily.');
+   if(old.resourceClock&&!old.finished&&before?.planned&&
+      (!after||!next||replayKey(before)!==replayKey(after)))
+    throw Error('La sequenza è in corso: concludi o cambia risorsa dal pannello TEMPVS.');
    if(!before||!after||!next||!proposal.retainObservationIds?.includes(old.id))continue;
    if(replayKey(before)===replayKey(after)&&!after.completed&&+sessionBounds(old).start===+sessionBounds(next).start&&+sessionBounds(old).end===+sessionBounds(next).end)preserved.add(old.id);
   }
@@ -224,7 +268,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
   if(previous.some(old=>!corrections.has(old.sessionId)&&!proposal.records.some(next=>next.sessionId===old.sessionId&&replayKey(old)===replayKey(next)))||
      proposal.records.some(next=>!registered.has(next.sessionId)))throw Error('La rettifica altererebbe un’altra sessione TEMPVS.');
  }
- if(edit){
+ if(edit&&edit.kind!=='resource'){
   const previous=state.history.filter(h=>h.registerBlock===proposal.blockId);
   const old=previous.find(h=>h.sessionId===edit.id),live=state.sessions.find(s=>s.id===edit.id);
   if(!old?.planned||!live||live.finished||live.completed||replayKey(old)!==edit.before)
@@ -244,6 +288,16 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
    if(!Number.isSafeInteger(edit.work)||edit.work<=0||phase.kind!=='break'||+phase.end!==edit.until||parts.length!==1||next.breakEnabled!==live.breakEnabled||next.workMinutes!==live.workMinutes||next.customBreakMinutes!==live.customBreakMinutes||
       Math.floor(live.actualSeconds||0)<edit.work||live.paused||+now>=edit.until)
     throw Error('La pausa o il consuntivo è cambiato.');
+  }else if(edit.kind==='routine-start'){
+   const next=parts[0],r=rows[0],members=r.members||[];
+   if(parts.length!==1||old.locked||old.conflict||old.continuous||old.members?.length||old.linkedNotes?.length!==1||
+      old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||
+      !Number.isFinite(edit.at)||edit.at<+original.start||edit.at>=+original.end||
+      +now<+original.start||+now-+original.start>15000||+now>=+original.end||live.paused||live.actualSeconds>0||
+      !r.continuous||r.pauseMode!=='off'||next.breakEnabled!==false||!members.length||
+      members.some(m=>m.noBreak!==true||!Number.isSafeInteger(m.seconds)||m.seconds<=0)||
+      replayKey(r)!==replayKey({...old,members,locked:Boolean(old.locked),continuous:true,pauseMode:'off'}))
+    throw Error('Avvio della routine non verificabile: la fascia o le task sono cambiate.');
   }else if(edit.kind!=='split'||parts.length<2)throw Error('Operazione esplicita non valida.');
   else if(old.actualWorkSeconds!==undefined||old.cycleAttributions!==undefined||(old.members||[]).some(m=>m.actualSeconds!==undefined))
    throw Error('La sessione contiene attribuzioni effettive: la divisione non può conservarle senza ambiguità.');
@@ -300,7 +354,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
    else if(completions.size&&previous?.completed)throw Error('La registrazione modificherebbe un altro consuntivo TEMPVS.');
    continue;
   }
-  if(!(old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
+  if(!(old.resourceClock||old.paused||old.actualSeconds>0||(+before.start<=+now&&+now<+before.end)))continue;
   if(!next||!record||+before.start!==+after.start||+before.end!==+after.end)
    throw Error('Una sessione TEMPVS è in corso: non rimuovere o modificare la sua fascia durante la sincronizzazione.');
   if(!previous)throw Error('Una sessione TEMPVS è in corso: impossibile riconciliare il timer senza il suo precedente record.');
@@ -312,7 +366,7 @@ export function assertRegisterReplaySafe(state,proposal,now=new Date()){
  return preserved;
 }
 
-export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,dailyAuthority=DAILY_AUTHORITY,sourceAuthority=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
+export function prepareDailyPlan({source,date,blockId,state,previousSource,protectedBlockIds,protectRegisterReplay=false,preserveRegisterHistory=false,registerCompletions=[],registerEdit,registerCorrectionIds=[],candidateGrammar,deferRegisterProtection=false,keepHeadingOpen,dailyAuthority=DAILY_AUTHORITY,sourceAuthority=false,now=new Date(),id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}){
  // Only a dedicated, side-effect-free edit preflight may defer the gate.
  // Its caller supplies the explicit edit descriptor to commit, which
  // reparses and verifies again before any mutation.
@@ -327,7 +381,7 @@ export function prepareDailyPlan({source,date,blockId,state,previousSource,prote
  const register=isRegister(source,areas)||(!source.split(/\r?\n/).some(line=>line.trim()&&!isReminder(line)&&!datePattern.test(line)&&!blockPattern.test(line))&&isRegister(previousSource,areas));
  if(register){
   blockIdentity(source);explicitDay(source);
-  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar,dailyAuthority,sourceAuthority,now}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar,dailyAuthority,sourceAuthority,authorityNow:now};
+  const proposal={...registerPlan({source,date,blockId,state,id,planningKey:archivePlanningKey(state),candidateGrammar,dailyAuthority,sourceAuthority,keepHeadingOpen,now}),previousSource,protectedBlockIds,protectRegisterReplay,preserveRegisterHistory,registerCompletions,registerEdit,registerCorrectionIds,candidateGrammar,dailyAuthority,sourceAuthority,authorityNow:now};
   if(protectRegisterReplay)assertRegisterReplaySafe(state,proposal,now);
   return proposal;
  }

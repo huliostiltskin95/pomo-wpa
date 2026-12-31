@@ -78,6 +78,10 @@ export class ImmersiveBreak{
     if(details.open)this.mountAttribution(panel,session,phase,()=>this.root===root&&details.open&&generation===current);
    });
   }
+  if(session.headingTimer&&this.onSuspend){
+   const suspend=append(main,'button','tempvs-immersive-suspend','Sospendi');suspend.type='button';
+   suspend.addEventListener('click',()=>this.onSuspend());
+  }
   const button=append(main,'button','tempvs-immersive-exit','Torna alle note');button.type='button';
   const instruction=append(main,'span','tempvs-immersive-instruction','Tieni premuto per '+this.settings.holdSeconds+' s');
   instruction.id='tempvs-immersive-instructions';button.setAttribute('aria-describedby',instruction.id);

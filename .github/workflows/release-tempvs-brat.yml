@@ -1,20 +1,20 @@
-name: Publish TEMPVS for Obsidian
+name: Publish stable TEMPVS for Obsidian
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: Explicitly approved new stable version
-        required: true
-        type: string
 permissions:
   contents: read
+concurrency:
+  group: tempvs-stable-main
+  cancel-in-progress: false
 jobs:
   verify:
-    if: github.ref_name == format('obsidian-release/{0}', inputs.version)
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/verify-obsidian.yml
   publish:
     needs: verify
-    if: needs.verify.result == 'success'
+    if: needs.verify.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -22,20 +22,61 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           name: tempvs-obsidian-verified
           path: release
-      - name: Publish explicitly authorized BRAT release
+      - name: Publish new stable release only after full verification
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
-          test "$GITHUB_REF_NAME" = "obsidian-release/$VERSION"
-          test "$(node -p "require('./manifest.json').version")" = "$VERSION"
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          VERSION="$(node -p "require('./manifest.json').version")"
+          node --input-type=module -e "import {stableVersion} from './scripts/stable-version.mjs'; stableVersion(process.argv[1]);" "$VERSION"
           test "$(node -p "require('./release/manifest.json').version")" = "$VERSION"
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite."
+          for file in main.js manifest.json styles.css; do test -s "release/$file"; done
+          # Before creating anything, distinguish an existing immutable release
+          # from an incomplete draft, and refuse a downgrade.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.prerelease] | @tsv' > releases.tsv
+          if awk -F '\t' -v tag="$VERSION" '$1==tag && $2=="false" && $3=="false" {found=1} END{exit !found}' releases.tsv; then
+            echo "Stable $VERSION already published; verified main without making another release."
+            exit 0
+          fi
+          if awk -F '\t' -v tag="$VERSION" '$1==tag {found=1} END{exit !found}' releases.tsv; then
+            echo "Version already exists as a draft or prerelease; refusing to overwrite." >&2
             exit 1
           fi
-          gh release create "$VERSION" release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --latest --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
+          awk -F '\t' '$2=="false" && $3=="false" {print $1}' releases.tsv | node scripts/stable-version.mjs "$VERSION"
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq ".[] | select(.ref == \"refs/tags/$VERSION\") | .object.sha")"
+          if [ -n "$existing" ]; then
+            echo "Tag already exists; refusing to reuse or overwrite it." >&2
+            exit 1
+          fi
+          sha256sum release/main.js release/manifest.json release/styles.css
+          # A draft is only internal staging, never visible to BRAT. Publish
+          # once every verified file has been uploaded and matched.
+          gh release create "$VERSION" release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --draft --latest=false --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
+          RELEASE_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$VERSION\") | .id")"
+          test -n "$RELEASE_ID"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release-info.json
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import {readFileSync} from "node:fs";
+            import {createHash} from "node:crypto";
+            const info=JSON.parse(readFileSync("release-info.json","utf8"));
+            assert.equal(info.draft,true);assert.equal(info.prerelease,false);
+            assert.equal(info.target_commitish,process.env.GITHUB_SHA);
+            assert.equal(info.assets.length,3);
+            for(const name of ["main.js","manifest.json","styles.css"]){
+              const data=readFileSync("release/"+name),asset=info.assets.find(a=>a.name===name);
+              assert.ok(asset);assert.equal(asset.state,"uploaded");assert.equal(asset.size,data.length);
+              assert.equal(asset.digest,"sha256:"+createHash("sha256").update(data).digest("hex"));
+            }
+          '
+          gh release edit "$VERSION" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$VERSION"

@@ -1,8 +1,9 @@
-## TEMPVS 1.3.1 — Sessioni daily senza pause
+## TEMPVS 2.0.0 — Routine native e release stabili progressive
 
-- Suffisso `!` dopo la durata canonica: `+10:55 15m!`, `+08:00 1h! (1h)`, `+08:00 2h!`. Disattiva le pause automatiche senza cambiare durata lorda, orario o suddivisione.
-- Scrittura coerente dalla scelta Pause: disattivate in Gestisci task, preservazione nei consuntivi e nelle sessioni derivate. Le vecchie righe e i metadati storici rimangono leggibili.
-- Guida interna, evidenziazione della sintassi e test di regressione aggiornati.
-- Nessuna modifica al modello delle task, nessuna migrazione del vault, nessuna PWA o Dropbox.
+- Promozione della versione 1.3.2-beta.10 già verificata: nessuna nuova migrazione o modifica del motore rispetto alla beta.10.
+- Le routine sono blocchi `tempvs-routine` sotto un heading, indipendenti dalle checkbox Markdown/Obsidian Tasks. La daily deriva la durata dalle attività e ospita i relativi esiti. La checklist si aggiorna automaticamente alla scadenza; Completa anticipa la chiusura, Avanti registra un'interruzione.
+- Recupero delle routine arretrate: conserva solo il tempo osservato, registra come interrotta l'attività parziale e lascia le residue da svolgere. Concludi non posticipa gli impegni successivi; gli snapshot compatibili sono riconciliati senza perdita o duplicazione.
+- **Compatibilità con la stabile 1.3.1:** le task individuali Markdown non vengono più pianificate/gestite dal Timer. Per le stime ordinarie usa un blocco `tempvs`; per le routine usa un blocco `tempvs-routine`. Il nuovo formato e i controlli sostituiscono il vecchio modello operativo: per questo il rilascio è major. Non riscrivere automaticamente le vecchie daily.
+- **Aggiornamento:** da 1.3.1 o precedente conserva un backup del vault, verifica le vecchie pianificazioni in un vault di prova e aggiorna in modo coordinato tutti i dispositivi prima di usare la nuova sintassi. Da 1.3.2-beta.10 è sufficiente selezionare la versione stabile/latest in BRAT e aggiornare tutti i lettori; nessuna conversione aggiuntiva. Non installare una versione precedente su daily già aggiornate.
+- Da ora in avanti GitHub pubblica soltanto release stabili MAJOR.MINOR.PATCH progressive, dopo verifica completa. Il collaudo di nuove modifiche avviene sui branch/PR e, quando necessario, in un vault di prova con gli artefatti CI. I tag e le release storiche restano disponibili per recupero. Il collaudo fisico sui propri dispositivi va distinto dai controlli automatici.
 
-**Aggiornamento coordinato:** aggiornare tutti i lettori del vault via BRAT prima di introdurre `!` nelle righe daily; 1.3.0 e precedenti non riconoscono questa forma. Conservare un backup. Il collaudo automatico non sostituisce la verifica sul dispositivo reale.

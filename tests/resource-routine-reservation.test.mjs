@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reservationShares,validateSequence,withMembers,fileCredits,recordedShares} from '../obsidian/shared-sessions.js';
+import {prepareDailyPlan} from '../obsidian/daily-plan.js';
+import {normalizeArchive} from '../core/tempo-simple.js';
+import {canonicalSessionLine} from '../obsidian/canonical-session.js';
+const members=[{path:'A.md#^a',label:'⌚ A',seconds:360,noBreak:true},{path:'A.md#^b',label:'⌚ B',seconds:600,noBreak:true}];
+test('routine estimates can exceed an explicit reservation without scaling or granting credits',()=>{
+ const row={minutes:15,continuous:true,pauseMode:'off',linkedNotes:[{path:'A',label:'A'}],members};
+ const result=reservationShares(row,900);
+ assert.equal(result.overrun,60);
+ assert.deepEqual(result.shares.map(m=>m.share),[360,600]);
+ assert.deepEqual(fileCredits(row,900),[]);
+ assert.throws(()=>reservationShares({...row,linkedNotes:[]},900),/Capacità insufficiente/);
+ const line=withMembers('+09:00 15m [[A]]','routine-short',members,false,true,'off');
+ const state=normalizeArchive({sessions:[]}),date='2099-01-01';
+ const plan=prepareDailyPlan({source:'@Studio = 1h\n'+line,date,blockId:'day',state,candidateGrammar:true});
+ const record=plan.records[0];
+ assert.equal(record.minutes,15);
+ assert.equal(plan.sessions[0].breakEnabled,false);
+ assert.deepEqual(record.members.map(m=>m.seconds),[360,600]);
+ assert.equal(validateSequence(record,900,{}).overrun,60);
+ assert.match(canonicalSessionLine(record,plan.sessions[0],date),/360s!.*600s!/);
+ const completed={...record,completed:true,actualWorkSeconds:450,members:members.map((m,i)=>({...m,actualSeconds:i?90:360}))};
+ assert.equal(recordedShares(completed,450).shares.reduce((n,m)=>n+m.share,0),450);
+});

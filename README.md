@@ -1,10 +1,40 @@
 # TEMPVS — Plugin per Obsidian
 
-TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e task nelle note quotidiane di Obsidian. La PWA separata non è più sviluppata; non utilizzare le vecchie istruzioni Dropbox o GitHub Pages. I dati del vault e le release esistenti non vengono cancellati.
+TEMPVS è un plugin personale per pianificare tempo lordo, sessioni e routine nelle note quotidiane di Obsidian. La PWA separata non è più sviluppata; non utilizzare le vecchie istruzioni Dropbox o GitHub Pages. I dati del vault e le release esistenti non vengono cancellati.
 
-## Installazione
+## 2.0.0 · Routine native
 
-In BRAT aggiungere `huliostiltskin95/pomo-wpa`. Aggiornare alla release stabile 1.3.1 su tutti i lettori del vault in modo coordinato.
+La scheda della sessione mostra una checklist in sola lettura. Il timer indica l’attività in corso o in pausa e aggiorna gli esiti alla scadenza, con Completa o con Avanti. La spunta indica il completamento, la croce un’interruzione e la casella vuota un’attività da svolgere. Gli esiti appartengono alla singola sessione della daily. La nota originale resta intatta.
+
+Nella nota Studio.md inserisci il blocco direttamente sotto il titolo.
+
+````markdown
+## Lettura
+```tempvs-routine
+2m Leggi
+1m Elabora
+3m Ripeti a voce
+```
+````
+
+Nella nota giornaliera usa il blocco seguente.
+
+```tempvs
+@Studio = 1h
++09:00 [[Studio#Lettura]]
+```
+
+La sequenza dura sei minuti. Senza orario la voce resta da programmare. Un link alla sezione madre lascia la sessione libera. Per una stima del file usa il suo blocco `tempvs`. Le task individuali Markdown non sono più pianificate dal Timer; restano indipendenti.
+
+Alla scadenza parte l’attività successiva, anche senza premere Completa. Alla riapertura di una routine rimasta aperta oltre la fascia prevista, TEMPVS conserva il tempo misurato e chiude all'ultimo checkpoint; l'attività parziale resta interrotta e le residue da svolgere. Concludi non estende retroattivamente la fascia o gli impegni successivi. Una pausa esplicita resta riprendibile nello stesso giorno. **Completa** registra la conclusione anticipata e **Avanti** l’interruzione. Una pausa posticipa gli impegni sovrapposti fino al primo spazio sufficiente. Il tempo guadagnato rimane libero. Dopo una modifica alla routine controlla l’avviso e correggi gli orari nella daily.
+
+Per il collaudo copia main.js, manifest.json e styles.css nella cartella del plugin tempo-pomodoro di un vault di prova con Obsidian chiuso.
+
+## Installazione e aggiornamento
+
+In BRAT aggiungere `huliostiltskin95/pomo-wpa` e selezionare l'ultima release stabile (Latest). Da 1.3.2-beta.10 non è necessaria alcuna conversione aggiuntiva. Da 1.3.1 o precedente conservare una copia del vault, verificare le vecchie pianificazioni in un vault di prova e aggiornare tutti i lettori in modo coordinato: le task Markdown non sono più gestite come timer individuali e le routine native usano un nuovo formato. [Note di rilascio](RELEASE-NOTES.md).
+
+## Documentazione delle versioni precedenti (storico)
 
 ## TEMPVS 1.3.1 · Guida del parser
 
@@ -49,3 +79,9 @@ La daily determina il tempo lordo trascorso e le attribuzioni: una correzione o 
 ## Documentazione e storico
 
 Le specifiche del plugin sono in `obsidian/` e `docs/OBSIDIAN_DAILY_TEMPVS.md`. I changelog e le istruzioni precedenti, anche quelli relativi alla PWA dismessa, sono conservati nel [tag 1.3.0](https://github.com/huliostiltskin95/pomo-wpa/tree/1.3.0) e nella cronologia Git. Non applicare le procedure storiche come istruzioni correnti.
+
+[Guida e cronologia del modello di routine](obsidian/TASK-SEQUENCES.md). La precedente pianificazione di task individuali è documentata soltanto per ricostruire il comportamento storico.
+
+## Politica release
+
+Solo versioni stabili progressive `MAJOR.MINOR.PATCH`. Preparare/testare le modifiche in branch e PR verso `main`; il workflow di pubblicazione verifica nuovamente ogni modifica integrata e crea la release stabile con i tre artefatti BRAT soltanto se la versione è nuova, superiore alle precedenti, e tutti i controlli sono verdi. [Procedura](docs/RELEASE-POLICY.md).
