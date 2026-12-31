@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      recovery_draft_id:
+        description: Optional existing draft release ID to verify and recover
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -22,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -32,6 +38,7 @@ jobs:
       - name: Publish new stable release only after full verification
         env:
           GH_TOKEN: ${{ github.token }}
+          RECOVERY_DRAFT_ID: ${{ inputs.recovery_draft_id || '' }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
@@ -39,37 +46,80 @@ jobs:
           node --input-type=module -e "import {stableVersion} from './scripts/stable-version.mjs'; stableVersion(process.argv[1]);" "$VERSION"
           test "$(node -p "require('./release/manifest.json').version")" = "$VERSION"
           for file in main.js manifest.json styles.css; do test -s "release/$file"; done
-          # Before creating anything, distinguish an existing immutable release
-          # from an incomplete draft, and refuse a downgrade.
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name,.draft,.prerelease] | @tsv' > releases.tsv
+          # Read the registry including drafts; a just-created draft may not be visible immediately.
+          read_registry(){
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > release-registry.json
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import {readFileSync} from "node:fs";
+              const pages=JSON.parse(readFileSync("release-registry.json","utf8"));
+              assert.ok(Array.isArray(pages));
+              for(const x of pages.flat()){
+                assert.ok(typeof x.tag_name==="string"&&typeof x.draft==="boolean"&&typeof x.prerelease==="boolean"&&Number.isSafeInteger(x.id));
+                console.log([x.tag_name,x.draft,x.prerelease,x.id].join("\t"));
+              }
+            ' > releases.tsv
+          }
+          read_registry
           if awk -F '\t' -v tag="$VERSION" '$1==tag && $2=="false" && $3=="false" {found=1} END{exit !found}' releases.tsv; then
             echo "Stable $VERSION already published; verified main without making another release."
             exit 0
           fi
-          if awk -F '\t' -v tag="$VERSION" '$1==tag {found=1} END{exit !found}' releases.tsv; then
-            echo "Version already exists as a draft or prerelease; refusing to overwrite." >&2
-            exit 1
-          fi
           awk -F '\t' '$2=="false" && $3=="false" {print $1}' releases.tsv | node scripts/stable-version.mjs "$VERSION"
-          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq ".[] | select(.ref == \"refs/tags/$VERSION\") | .object.sha")"
-          if [ -n "$existing" ]; then
-            echo "Tag already exists; refusing to reuse or overwrite it." >&2
-            exit 1
+          if awk -F '\t' -v tag="$VERSION" '$1==tag && $3=="true" {found=1} END{exit !found}' releases.tsv; then
+            echo "Version exists as a prerelease; refusing to overwrite." >&2; exit 1
           fi
-          sha256sum release/main.js release/manifest.json release/styles.css
-          # A draft is only internal staging, never visible to BRAT. Publish
-          # once every verified file has been uploaded and matched.
-          gh release create "$VERSION" release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --draft --latest=false --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
-          RELEASE_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$VERSION\") | .id")"
-          test -n "$RELEASE_ID"
+          RELEASE_ID="$(awk -F '\t' -v tag="$VERSION" '$1==tag && $2=="true" && $3=="false" {print $4}' releases.tsv)"
+          if [ -n "$RECOVERY_DRAFT_ID" ]; then
+            [[ "$RECOVERY_DRAFT_ID" =~ ^[0-9]+$ ]]
+            if [ -n "$RELEASE_ID" ] && [ "$RELEASE_ID" != "$RECOVERY_DRAFT_ID" ]; then
+              echo "Explicit recovery ID does not match the registry." >&2; exit 1
+            fi
+            RELEASE_ID="$RECOVERY_DRAFT_ID"
+          fi
+          if [ -z "$RELEASE_ID" ]; then
+            existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq ".[] | select(.ref == \"refs/tags/$VERSION\") | .object.sha")"
+            if [ -n "$existing" ]; then
+              echo "Tag already exists; refusing to reuse or overwrite it." >&2; exit 1
+            fi
+            gh release create "$VERSION" release/main.js release/manifest.json release/styles.css --target "$GITHUB_SHA" --draft --latest=false --title "TEMPVS $VERSION" --notes-file RELEASE-NOTES.md
+            for attempt in 1 2 3 4 5; do
+              read_registry
+              RELEASE_ID="$(awk -F '\t' -v tag="$VERSION" '$1==tag && $2=="true" && $3=="false" {print $4}' releases.tsv)"
+              [ -z "$RELEASE_ID" ] || break
+              sleep 3
+            done
+          else
+            echo "Resuming existing draft $VERSION without replacing any asset."
+          fi
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release-info.json
+          TARGET_SHA="$(node -p "require('./release-info.json').target_commitish")"
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Recovery of an ancestor commit is limited to a workflow/documentation-only repair, never a new build.
+          git merge-base --is-ancestor "$TARGET_SHA" "$GITHUB_SHA"
+          if [ "$TARGET_SHA" != "$GITHUB_SHA" ]; then
+            git diff --name-only "$TARGET_SHA" "$GITHUB_SHA" > changes-since-draft.txt
+            if grep -Ev '^(\.github/workflows/release-tempvs-brat\.yml|docs/RELEASE-POLICY\.md)$' changes-since-draft.txt; then
+              echo "Draft source differs from current verified source; refusing to publish." >&2; exit 1
+            fi
+          fi
+          # If a tag exists during recovery, it must already point to exactly the draft target.
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq ".[] | select(.ref == \"refs/tags/$VERSION\") | .object.sha")"
+          if [ -n "$existing" ] && [ "$existing" != "$TARGET_SHA" ]; then
+            echo "Draft tag differs from the verified release target." >&2; exit 1
+          fi
+          export TARGET_SHA VERSION
+          echo "Build/release target: $TARGET_SHA; workflow verification: $GITHUB_SHA"
+          sha256sum release/main.js release/manifest.json release/styles.css
           node --input-type=module -e '
             import assert from "node:assert/strict";
             import {readFileSync} from "node:fs";
             import {createHash} from "node:crypto";
             const info=JSON.parse(readFileSync("release-info.json","utf8"));
             assert.equal(info.draft,true);assert.equal(info.prerelease,false);
-            assert.equal(info.target_commitish,process.env.GITHUB_SHA);
+            assert.equal(info.tag_name,process.env.VERSION);
+            assert.equal(info.target_commitish,process.env.TARGET_SHA);
             assert.equal(info.assets.length,3);
             for(const name of ["main.js","manifest.json","styles.css"]){
               const data=readFileSync("release/"+name),asset=info.assets.find(a=>a.name===name);
@@ -77,6 +127,13 @@ jobs:
               assert.equal(asset.digest,"sha256:"+createHash("sha256").update(data).digest("hex"));
             }
           '
-          gh release edit "$VERSION" --draft=false --latest
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$VERSION"
+          # Promote the exact draft by ID, never by a newly resolved tag.
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true > published-info.json
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const x=JSON.parse(readFileSync("published-info.json","utf8")); assert.equal(x.draft,false); assert.equal(x.prerelease,false); assert.equal(x.tag_name,process.env.VERSION); assert.equal(x.target_commitish,process.env.TARGET_SHA);'
+          for attempt in 1 2 3 4 5; do
+            tag="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha 2>/dev/null || true)"
+            latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+            if [ "$tag" = "$TARGET_SHA" ] && [ "$latest" = "$VERSION" ]; then exit 0; fi
+            sleep 3
+          done
+          echo "Publication reported, but exact tag/latest verification did not converge." >&2; exit 1
